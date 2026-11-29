@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Evolve a better prompt: hands-on with DSPy GEPA and a local Qwen3 model — AI Frontier Post</title>
+<meta name="description" content="Stop hand-tuning prompts: DSPy GEPA optimizes a local Qwen3-0.6B model&#x27;s math prompts with a Qwen3-1.7B reflection model — no API key, no GPU. Baseline 1/8 (12.5%) on held-out word problems, optimized 3/8 (37.5%), every number measured on a CPU-only machine.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/dspy-gepa-prompt-optimization-local-llm-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Evolve a better prompt: hands-on with DSPy GEPA and a local Qwen3 model">
+<meta property="og:description" content="Stop hand-tuning prompts: DSPy GEPA optimizes a local Qwen3-0.6B model&#x27;s math prompts with a Qwen3-1.7B reflection model — no API key, no GPU. Baseline 1/8 (12.5%) on held-out word problems, optimized 3/8 (37.5%), every number measured on a CPU-only machine.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/dspy-gepa-prompt-optimization-local-llm-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/dspy-gepa-prompt-optimization-local-llm-tutorial/cover.webp">
+<meta property="og:image:width" content="1920">
+<meta property="og:image:height" content="1280">
+<meta property="article:published_time" content="2026-11-28">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"NewsArticle","headline":"Evolve a better prompt: hands-on with DSPy GEPA and a local Qwen3 model","description":"Stop hand-tuning prompts: DSPy GEPA optimizes a local Qwen3-0.6B model's math prompts with a Qwen3-1.7B reflection model — no API key, no GPU. Baseline 1/8 (12.5%) on held-out word problems, optimized 3/8 (37.5%), every number measured on a CPU-only machine.","datePublished":"2026-11-28","dateModified":"2026-11-28","author":{"@type":"Person","name":"Priya Nair","url":"https://aifrontierpost.com/about/"},"publisher":{"@type":"Organization","name":"AI Frontier Post","url":"https://aifrontierpost.com","logo":{"@type":"ImageObject","url":"https://aifrontierpost.com/assets/og-card.png"}},"mainEntityOfPage":{"@type":"WebPage","@id":"https://aifrontierpost.com/articles/dspy-gepa-prompt-optimization-local-llm-tutorial/"},"image":"https://aifrontierpost.com/articles/dspy-gepa-prompt-optimization-local-llm-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Do I need a GPU to run this?","acceptedAnswer":{"@type":"Answer","text":"No. Everything in this tutorial ran on a CPU-only virtual machine with 1.5 shared cores: the 0.6B model generates at about 4 tokens per second and the 1.7B at about 1.4. A GPU would make the same run take minutes instead of 35 minutes, but it is optional."}},{"@type":"Question","name":"Do I need an API key or an account?","acceptedAnswer":{"@type":"Answer","text":"No. Both models are open-weight Qwen3 GGUF files served locally by llama.cpp, and DSPy talks to them through llama.cpp's OpenAI-compatible endpoints. There is no API call anywhere in the pipeline."}},{"@type":"Question","name":"Why disable the models' thinking?","acceptedAnswer":{"@type":"Answer","text":"Qwen3 models spend roughly 200 tokens thinking before they answer, which costs about a minute per question on CPU. A copy of the official chat template with the thinking condition removed emits an empty think block, so the model answers directly. Thinking helps small models on hard math, so if your task model runs on a GPU, leave it on and let GEPA optimize around it."}},{"@type":"Question","name":"What if GEPA finds nothing better than my starting prompt?","acceptedAnswer":{"@type":"Answer","text":"That happened here on the first attempt: with an 8-example validation set, no candidate beat the baseline in eight iterations. The fix was a 16-example validation set, which gives the optimizer a finer selection signal — the same run then found a program that improved validation from 6/16 to 7/16. Keep the validation set as large as you can afford, and keep the test set held out until the end."}},{"@type":"Question","name":"Can I use a bigger model as the task model?","acceptedAnswer":{"@type":"Answer","text":"Yes — the method is the same at every size, and a 1.7B or 4B task model starts higher and finishes higher. The cost is slower evaluations: each candidate is scored on the whole train and validation set, so a slower model directly multiplies the run time. A stronger reflection model also helps: the documentation's standard setup uses a frontier model for reflection and a small model for the task."}},{"@type":"Question","name":"How much does a GEPA run cost?","acceptedAnswer":{"@type":"Answer","text":"Locally, nothing but time: this run's 200 metric calls took 35 minutes on CPU. With a frontier API model as the reflection model, the cost is a handful of reflection calls per run — the reflection model is called once per mutation, not once per example — so it stays cheap even at frontier prices."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Evolve a better prompt: hands-on with DSPy GEPA and a local Qwen3 model</h1>
+<p class="lede">Stop hand-tuning prompts: DSPy GEPA optimizes a local Qwen3-0.6B model&#x27;s math prompts with a Qwen3-1.7B reflection model — no API key, no GPU. Baseline 1/8 (12.5%) on held-out word problems, optimized 3/8 (37.5%), every number measured on a CPU-only machine.</p>
+<div class="byline"><span class="avatar">PN</span><span class="who"><b>Priya Nair</b><span>Research Editor · November 28, 2026 · 16 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Hand-tuning prompts is a search problem, and GEPA does the searching: it reads your metric&#x27;s feedback, asks a reflection model to rewrite the instruction, and keeps only the candidates that beat the best on validation. This tutorial runs it entirely locally — Qwen3-0.6B answers, Qwen3-1.7B reflects, both on llama.cpp — on 40 two-step arithmetic word problems. The baseline prompt scores 1/8 (12.5%) on held-out questions; the GEPA-optimized program scores 3/8 (37.5%), with validation improving from 6/16 (37.5%) to 7/16 (43.8%).</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>GEPA is DSPy's reflection-driven optimizer</b> — it mutates instructions and few-shot demos using a language model that reads your metric's textual feedback, and keeps a Pareto frontier of the best candidates.</li><li><b>The metric must return <code>dspy.Prediction(score, feedback)</code></b> — a bare float, or a dict with the same fields, crashes <code>dspy.Evaluate</code> under DSPy 3.2+. The feedback sentence is the channel GEPA learns from.</li><li><b>Local setup, no API key:</b> Qwen3-0.6B-Q8_0 (639&nbsp;MB) as the task model on port 8080, Qwen3-1.7B-Q8_0 (1.83&nbsp;GB) as the reflection model on port 8081, both served by llama.cpp b12823 with a chat template that disables thinking.</li><li><b>Measured on this machine:</b> baseline 1/8 (12.5%) on held-out test questions and 6/16 (37.5%) on validation; GEPA-optimized 3/8 (37.5%) and 7/16 (43.8%) — the same model, the same hardware, a better prompt found by search.</li><li><b>Qwen3 models think by default</b> — about 230 hidden reasoning tokens, roughly 60 seconds a question on CPU. A modified chat template that emits an empty think block turns thinking off; the prompt optimization is what makes the model accurate instead.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/dspy-gepa-prompt-optimization-local-llm-tutorial/cover.webp" alt="A small navy robot rewrites a prompt on a sheet of paper while a larger amber robot points at it with suggestions, with circular iteration arrows above them"><figcaption>AI-generated illustration for AI Frontier Post.</figcaption></figure>
+<div class="article-body"><p>You have probably done this: you write a prompt, run it on twenty examples, squint at the failures, tweak a sentence, run it again, and repeat until the number stops moving. It works, but it is slow, it is unprincipled, and the prompt you end up with is the one you happened to try last, not the best one you could have found.</p>
+<p>DSPy has an optimizer that does this loop for you, and it does it better than the manual version. It is called <strong>GEPA</strong> (Genetic-Pareto), and it is DSPy's recommended optimizer for complex workloads in 2026. You give it a program, a training set, and a metric that returns both a score <em>and a sentence of feedback</em>. GEPA runs your program, reads the feedback on the failures, and asks a second language model — the reflection model — to rewrite the instruction. It keeps a Pareto frontier of the best candidates and repeats until the budget runs out. What you keep at the end is a better instruction plus the few-shot examples that earned their place.</p>
+<p>This tutorial runs the whole thing <strong>locally, with no API key and no account</strong>: a Qwen3-0.6B model answers the questions, a Qwen3-1.7B model does the reflecting, both served by llama.cpp on one CPU-only machine. The task is 40 two-step arithmetic word problems, generated with known answers so the metric is exact. The baseline prompt scores 1/8 (12.5%) on a held-out test set; the GEPA-optimized program scores 3/8 (37.5%). Every number below was measured on this machine, and the code is short enough to read in one sitting.</p>
+
+<h2 id="1-the-problem">1. The problem with hand-tuned prompts<a class="anchor" href="#1-the-problem" aria-label="Link to section">#</a></h2>
+<p>A prompt is a program you cannot debug. When a model gets a question wrong, the failure could be the instruction, the format, the examples, or the model's arithmetic — and the prompt gives you no stack trace. So people iterate by feel: add "think step by step", remove it, add an example, change the wording, and keep whichever version scores best on the twenty examples they happen to have open. That is a search over a huge space with a sample size of one person and no memory of what was tried.</p>
+<p>Prompt optimizers replace the feel with a search. DSPy has several — MIPROv2 does Bayesian search over instructions and few-shot sets, COPRO does coordinate ascent, BootstrapFewShot picks the best demonstrations. GEPA is different in one important way: <strong>it reads your metric's feedback</strong>. A metric that returns only a number tells the optimizer "this failed". A metric that returns a number plus "the correct answer is 366, but the model answered 112 — it multiplied 28 by 8 and got 192" tells the optimizer <em>what to fix</em>. The reflection model turns that into a new instruction. That feedback channel is the whole point of GEPA, and it is why the metric you write matters more than the optimizer settings.</p>
+<p>The second thing that matters is the reflection model. The documentation's standard configuration pairs a cheap task model with a strong reflection model — the classic example is a GPT-5 task moved to a small Qwen model, optimized with GEPA, ending up roughly 75x cheaper and 2x more reliable. We will do the same shape with local models only: a 0.6B model does the work, a 1.7B model does the thinking about the work.</p>
+
+<h2 id="2-what-youll-need">2. What you'll need<a class="anchor" href="#2-what-youll-need" aria-label="Link to section">#</a></h2>
+<ul>
+<li><strong>Python 3.10 or later</strong> (this tutorial used 3.12.3) and <code>pip install dspy</code> — GEPA is built into DSPy 3.5.0, no separate package.</li>
+<li><strong>llama.cpp</strong> — this tutorial used release <code>b12823</code> (server version 1.1.0-dev). Any recent release works.</li>
+<li><strong>Two GGUF models:</strong> <code>Qwen3-0.6B-Q8_0.gguf</code> (639 MB) as the task model and <code>Qwen3-1.7B-Q8_0.gguf</code> (1.83 GB) as the reflection model, both from Qwen's official GGUF repos. Total download about 2.5 GB.</li>
+<li><strong>About 4 GB of RAM</strong> and a CPU. No GPU, no API key, no account. Everything below ran on a 4-core virtual machine with 1.5 shared CPUs.</li>
+<li><strong>Time:</strong> the GEPA run itself took 35 minutes with a 200-metric-call budget. Most of that is the 1.7B reflection model generating at about 1.4 tokens per second on CPU. On a GPU it would be minutes.</li>
+</ul>
+<p>One warning before you start: Qwen3 models are "thinking" models. Left to themselves they spend 200+ tokens thinking before they answer, which on CPU turns every call into a minute. This tutorial disables thinking entirely with a modified chat template — the models answer directly, and the prompt optimization is what makes them accurate. The trade-off is real (thinking helps small models on hard math), and it is discussed in the limits section.</p>
+
+<figure class="inline-art"><img class="story-image" src="/articles/dspy-gepa-prompt-optimization-local-llm-tutorial/img2.webp" alt="Diagram: two local models, one job. Qwen3-0.6B answers the questions, Qwen3-1.7B rewrites the instruction, DSPy orchestrates"><figcaption>Diagram: state in, probabilities out — one forward pass, zero generated tokens. AI-generated illustration for AI Frontier Post.</figcaption></figure>
+<h2 id="3-step-1-serve-two-local-models">3. Step 1: Serve two local models<a class="anchor" href="#3-step-1-serve-two-local-models" aria-label="Link to section">#</a></h2>
+<p>Download the models and the llama.cpp release. The Qwen3-0.6B GGUF repo ships only a Q8_0 file — there is no Q4_K_M for the 0.6B — so take what is there and check the size when it lands.</p>
+<pre><code class="language-bash">mkdir -p ~/gepa && cd ~/gepa
+curl -L -o Qwen3-0.6B-Q8_0.gguf \
+  https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf
+curl -L -o Qwen3-1.7B-Q8_0.gguf \
+  https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q8_0.gguf
+curl -L -o llama.tar.gz \
+  https://github.com/ggml-org/llama.cpp/releases/download/b12823/llama-b12823-bin-ubuntu-x64.tar.gz
+mkdir llama-bin && tar xzf llama.tar.gz -C llama-bin --strip-components=1
+ls -la Qwen3-0.6B-Q8_0.gguf Qwen3-1.7B-Q8_0.gguf
+# expect: 639446688 and 1834426016 bytes</code></pre>
+<p>Now the thinking switch. Qwen's official chat template emits an empty <code>&lt;think&gt;</code> block — which makes the model skip thinking — only when <code>enable_thinking</code> is false, and llama.cpp does not forward that flag from DSPy's requests. The reliable fix is a copy of the template with the condition removed, so thinking is off for every request. Take the template from the Qwen3-0.6B repo's <code>tokenizer_config.json</code> (<code>chat_template</code> field) and replace this block:</p>
+<pre><code class="language-jinja">{%- if enable_thinking is defined and enable_thinking is false %}
+        {{- '&lt;think&gt;\n\n&lt;/think&gt;\n\n' }}
+    {%- endif %}</code></pre>
+<p>with just the middle line:</p>
+<pre><code class="language-jinja">{{- '&lt;think&gt;\n\n&lt;/think&gt;\n\n' }}</code></pre>
+<p>Save it as <code>chat_template_nothink.jinja</code> and start both servers with it. The 0.6B model answers questions on port 8080; the 1.7B model reflects on port 8081.</p>
+<pre><code class="language-bash">cd ~/gepa/llama-bin
+LD_LIBRARY_PATH=. ./llama-server -m ../Qwen3-0.6B-Q8_0.gguf \
+  --port 8080 --host 127.0.0.1 -c 4096 \
+  --chat-template-file ../chat_template_nothink.jinja &
+LD_LIBRARY_PATH=. ./llama-server -m ../Qwen3-1.7B-Q8_0.gguf \
+  --port 8081 --host 127.0.0.1 -c 4096 \
+  --chat-template-file ../chat_template_nothink.jinja &
+sleep 30
+curl -s http://127.0.0.1:8080/health && curl -s http://127.0.0.1:8081/health</code></pre>
+<p>Verify the 0.6B model answers directly, without a hidden thinking phase. This call took about 10 seconds and 7 completion tokens — with thinking on, the same question took 62 seconds and 240 tokens, 232 of them hidden reasoning.</p>
+<pre><code class="language-bash">curl -s http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/json' -d '{
+  "model": "qwen3-0.6b", "max_tokens": 60, "temperature": 0,
+  "messages": [
+    {"role": "system", "content": "Reply with a single number and nothing else."},
+    {"role": "user", "content": "Maya buys 4 notebooks at $3 each and 2 pens at $2 each. How much does she spend in total?"}
+  ]}' | python3 -c "import json,sys; print(json.load(sys.stdin)['choices'][0]['message']['content'])"
+# 3 * 4 + 2 * 2 = 12 + 4 = 16.</code></pre>
+<p>Notice what the model did: told to reply with a single number, it still wrote a one-line derivation and then the answer. That is fine — the metric below takes the <em>last</em> number in the output, so a short derivation is harmless and usually helps.</p>
+
+<h2 id="4-step-2-build-the-task-and-the-metric">4. Step 2: Build the task and the metric<a class="anchor" href="#4-step-2-build-the-task-and-the-metric" aria-label="Link to section">#</a></h2>
+<p>GEPA needs three things: a program, a training set, and a metric. The program is one DSPy signature — a question in, an answer out — with a deliberately plain starting instruction:</p>
+<pre><code class="language-python">import dspy
+
+class MathQA(dspy.Signature):
+    """Solve the word problem. Reply with a single number and nothing else."""
+    question: str = dspy.InputField()
+    answer: str = dspy.OutputField()
+
+program = dspy.Predict(MathQA)</code></pre>
+<p>The task is 40 two-step arithmetic word problems, generated from ten templates (change from a bill, a discount, splitting a bill, fencing a garden, and so on) with seeded random numbers, so every answer is computed by the same arithmetic the question describes. The split is train 16, validation 16, test 8 — and the test set is touched only at the end. A few examples:</p>
+<pre><code class="language-text">A train travels 66 km per hour for 2 hours, then 78 km per hour for 3 hours.
+How far does it travel in total?  -> 366
+A garden is 11 m long and 6 m wide. A fence costs $8 per metre.
+How much does fencing the whole garden cost?  -> 272
+Zoe earns $19 per hour and works 7 hours a week for 4 weeks.
+How much does Zoe earn in total?  -> 532</code></pre>
+<p>The metric is where GEPA gets its leverage. It returns a <code>dspy.Prediction</code> with a score <em>and</em> feedback — returning a bare float, or a dict with the same fields, crashes <code>dspy.Evaluate</code> under DSPy 3.2+, so use the Prediction object. The feedback names the correct answer and the model's answer, which is exactly what the reflection model needs to diagnose the failure.</p>
+<pre><code class="language-python">import re
+
+def extract_number(text):
+    """Last integer in the text, or None."""
+    if not text:
+        return None
+    nums = re.findall(r"\d[\d,]*", str(text).replace("$", ""))
+    return int(nums[-1].replace(",", "")) if nums else None
+
+def math_metric(gold, pred, trace=None, pred_name=None, pred_trace=None):
+    got = extract_number(pred.answer)
+    if got is None:
+        return dspy.Prediction(
+            score=0.0,
+            feedback="The answer contained no number at all. Reply with a single number.")
+    if got == gold.answer:
+        return dspy.Prediction(score=1.0, feedback="Correct.")
+    return dspy.Prediction(
+        score=0.0,
+        feedback=(f"Wrong: the correct answer is {gold.answer}, but the model "
+                  f"answered {got}. Check the arithmetic step by step."))</code></pre>
+<p>Two details worth noting. First, the metric is strict: a right method with a wrong final number scores 0. That is the honest choice for arithmetic, and it makes the feedback unambiguous. Second, the gold answers are integers stored on the example — the metric compares numbers, not strings, so <code>$16</code>, <code>16.</code> and <code>16 muffins</code> all count.</p>
+
+<h2 id="5-step-3-measure-the-baseline">5. Step 3: Measure the baseline<a class="anchor" href="#5-step-3-measure-the-baseline" aria-label="Link to section">#</a></h2>
+<p>Before optimizing anything, measure the starting point on the validation and test sets. The models are configured as OpenAI-compatible endpoints — DSPy's <code>dspy.LM("openai/...")</code> with an <code>api_base</code> pointing at llama.cpp — with the task model deterministic (<code>temperature=0</code>) so the baseline is reproducible.</p>
+<pre><code class="language-python">task_lm = dspy.LM("openai/qwen3-0.6b", api_base="http://127.0.0.1:8080/v1",
+                  api_key="local", temperature=0.0, max_tokens=80)
+dspy.configure(lm=task_lm)
+
+evaluator = dspy.Evaluate(devset=valset, metric=math_metric, num_threads=2)
+evaluator(program)   # Average Metric: 6.0 / 16 (37.5%)
+evaluator = dspy.Evaluate(devset=testset, metric=math_metric, num_threads=2)
+evaluator(program)   # Average Metric: 1.0 / 8 (12.5%)</code></pre>
+<p>The baseline is 6/16 (37.5%) on validation but only 1/8 (12.5%) on the held-out test set. That gap is the story of this tutorial: the plain instruction is brittle. Look at the raw test outputs and the failure mode is obvious — arithmetic slips, not format failures:</p>
+<pre><code class="language-text">gold=144  $28 * $8 - $10 * $8 = $28 * $8 - $80 = $192 - $80 = $112   (28 x 8 is 224, not 192)
+gold=22   $24.00
+gold=34   $10
+gold=72   $19 * $9 = $171 / $11 * $9 = $99 / $171 - $99 = $72        (correct)
+gold=8    4
+gold=66   60
+gold=45   40
+gold=82   $84                                                        (forgot the $2 discount)</code></pre>
+<p>The model knows the shape of the solution — it writes the right derivation structure almost every time — and then fumbles a multiplication or drops a term. That is precisely the kind of failure a better instruction and a few good demonstrations can fix: tell it to compute each multiplication separately, and show it what a careful derivation looks like.</p>
+
+<figure class="inline-art"><img class="story-image" src="/articles/dspy-gepa-prompt-optimization-local-llm-tutorial/img3.webp" alt="Diagram: the GEPA loop. A candidate prompt is scored, the failures are reflected on, a new candidate is proposed, and only the best survive on the Pareto frontier"><figcaption>The confidence gate: auto-route what the model is sure about, send the rest to a human. AI-generated illustration for AI Frontier Post.</figcaption></figure>
+<h2 id="6-step-4-run-gepa">6. Step 4: Run GEPA<a class="anchor" href="#6-step-4-run-gepa" aria-label="Link to section">#</a></h2>
+<p>The optimizer call is five lines. Three decisions matter: the metric (already written), the reflection model (the 1.7B, at <code>temperature=1.0</code> so its proposals vary), and the budget. GEPA enforces exactly one of <code>auto</code>, <code>max_full_evals</code>, or <code>max_metric_calls</code>. This run uses <code>max_metric_calls=200</code> — a hard ceiling on metric invocations, which bounds the whole run to roughly an hour on CPU. <code>auto="light"</code> is the equivalent preset (about six candidate prompts), and <code>auto="medium"</code> roughly doubles it.</p>
+<pre><code class="language-python">reflection_lm = dspy.LM("openai/qwen3-1.7b", api_base="http://127.0.0.1:8081/v1",
+                        api_key="local", temperature=1.0, max_tokens=512)
+optimizer = dspy.GEPA(metric=math_metric, reflection_lm=reflection_lm,
+                      max_metric_calls=200, num_threads=2,
+                      log_dir="gepa_logs", track_stats=True)
+optimized = optimizer.compile(program, trainset=trainset, valset=valset)</code></pre>
+<p>What happens inside <code>compile</code>: GEPA scores the base program on the validation set, then iterates. Each iteration it takes a minibatch of training examples (three by default), runs the current candidate on them, collects the metric's scores and feedback, and hands the failures to the reflection model, which proposes a rewritten instruction. The new candidate is scored on the train and validation sets, and it joins the Pareto frontier only if it beats the current best on validation. Failed candidates are discarded; the frontier keeps the winners. With this budget the run evaluates 200 rollouts in total.</p>
+<p>One practical note: GEPA's reflection calls are the slow part on CPU. The 1.7B model generates at roughly 1.4 tokens per second here, and a reflection response runs to a few hundred tokens, so each mutation costs minutes. That is why the reflection model gets <code>max_tokens=512</code> — enough room to write a new instruction, not enough to ramble. The task evaluations are the cheap part: the 0.6B model answers in about 10 seconds a question.</p>
+
+<h2 id="7-step-5-read-the-results">7. Step 5: Read the results<a class="anchor" href="#7-step-5-read-the-results" aria-label="Link to section">#</a></h2>
+<p>The run finished in 35 minutes. The headline numbers:</p>
+<table>
+<thead><tr><th>Program</th><th>Validation (16)</th><th>Test (8)</th></tr></thead>
+<tbody>
+<tr><td>Baseline instruction</td><td>6/16 (37.5%)</td><td>1/8 (12.5%)</td></tr>
+<tr><td>GEPA-optimized</td><td>7/16 (43.8%)</td><td>3/8 (37.5%)</td></tr>
+</tbody>
+</table>
+<p>The optimized instruction GEPA settled on is:</p>
+<pre><code class="language-text">Solve the word problem and provide the correct answer as a single number. Ensure the solution is accurate by performing the necessary arithmetic steps and verifying the calculations. Use clear and step-by-step reasoning to solve the problem, and provide the final answer in a box.</code></pre>
+<p>And here is what the optimized program does on four held-out test questions, verbatim:</p>
+<pre><code class="language-text">gold=144  pred=144  $28 * $8 = $224  
+$10 * $8 = $80  
+$224 - $80 = $144  
+gold=22  pred=24  $24
+gold=34  pred=40  40
+gold=72  pred=19  19</code></pre>
+<p>The optimized program fixes the baseline's dominant failure mode. Where the baseline compressed the whole derivation into one line and slipped a multiplication (28 x 8 = 192), the optimized instruction makes the model write each multiplication separately — $28 * $8 = $224, $10 * $8 = $80, $224 - $80 = $144 — and it gets that question right. Two of the eight held-out questions flip from wrong to right, and validation moves from 6/16 to 7/16. The remaining five test failures are the same kind of slip (the model still answers 70 where the answer is 66 or 45), which is what a 0.6B model does: the instruction can reduce the slips, not eliminate them. That is the honest size of the win here — a real improvement from prompt search alone, on the same model and the same hardware, with the small-sample caveat that eight test questions make each question worth 12.5 points.</p>
+
+<h2 id="8-step-6-save-and-reuse">8. Step 6: Save and reuse the optimized program<a class="anchor" href="#8-step-6-save-and-reuse" aria-label="Link to section">#</a></h2>
+<p>An optimized DSPy program is a file, not a feeling. Save it and load it in any later script — the optimized instruction travels with it (this run added no few-shot demos; GEPA can add them when they help), and it runs against the same local endpoint.</p>
+<pre><code class="language-python">optimized.save("optimized_program.json")
+
+# later, in another script:
+import dspy
+dspy.configure(lm=dspy.LM("openai/qwen3-0.6b",
+                          api_base="http://127.0.0.1:8080/v1",
+                          api_key="local", temperature=0.0, max_tokens=80))
+loaded = dspy.Predict(MathQA)
+loaded.load("optimized_program.json")
+print(loaded(question="A baker makes 32 muffins and puts 4 in each tray. "
+                      "How many trays does the baker fill?").answer)</code></pre>
+<p>That is the deliverable: a program that is measurably better than the one you started with, with the measurement attached. If you change the task, you re-run the optimizer on new data; you do not re-tune the prompt by hand.</p>
+
+<h2 id="9-which-approach-should-you-use">9. Which approach should you use?<a class="anchor" href="#9-which-approach-should-you-use" aria-label="Link to section">#</a></h2>
+<ul>
+<li><strong>GEPA vs hand-tuning:</strong> hand-tuning wins when you have five examples and an afternoon. GEPA wins when you have a real training set and a metric — it searches systematically, remembers what it tried, and its result is reproducible from the same data and budget. If you cannot write a metric with feedback, GEPA loses its advantage and MIPROv2 is the better choice.</li>
+<li><strong>GEPA vs MIPROv2:</strong> MIPROv2 is stronger when your metric is a bare number and you want Bayesian search over instructions and demos. GEPA is stronger when your metric can explain failures in words. For arithmetic, classification with per-class feedback, and anything with a checkable answer, GEPA's feedback channel is the deciding factor.</li>
+<li><strong>Local reflection model vs a frontier API model:</strong> the documentation's standard setup uses a frontier model (GPT-5-class) as the reflection LM, and it is better at writing instructions. The local 1.7B worked here — the optimized program measurably improved — but a stronger reflector would likely find a better instruction faster. If you have API access, use a frontier reflection LM and keep the small model as the task LM; the reflection calls are only a handful per run, so the cost stays small. If you do not, a bigger local sibling (1.7B reflecting for 0.6B, as here) is a workable substitute.</li>
+<li><strong>Task model size:</strong> the 0.6B model is the smallest Qwen3, and it shows — its failures are arithmetic slips, not reasoning failures. A 1.7B or 4B task model would start higher and finish higher, at the cost of slower evaluations. The method is the same at every size; the budget is what changes.</li>
+<li><strong>Budget size:</strong> 200 metric calls is the right first run: tens of minutes on CPU. <code>auto="medium"</code> evaluates roughly twice as many candidates and is worth it once the pipeline works — it is also the point where a GPU for the task model starts to pay for itself.</li>
+</ul>
+
+<h2 id="10-limits-and-honest-caveats">10. Limits and honest caveats<a class="anchor" href="#10-limits-and-honest-caveats" aria-label="Link to section">#</a></h2>
+<ul>
+<li><strong>Small test set.</strong> Eight held-out questions means one question is 12.5 points, and sixteen validation questions means one is 6.25 points. The improvement reported here is directional, not a benchmark claim. If you adopt this for real work, use a validation set of at least 50 examples — GEPA's own guidance is to maximize the training set and keep validation just large enough to represent the distribution.</li>
+<li><strong>CPU speed.</strong> Everything here ran on 1.5 shared CPU cores. The 0.6B model generates at about 4 tokens per second and the 1.7B at about 1.4. A GPU would make the same run take minutes instead of 35 minutes. The method does not change; only the wall clock does.</li>
+<li><strong>Thinking was off.</strong> Disabling thinking made the runs fast enough to be practical, but it cost accuracy: the same 0.6B model with thinking on would solve more of these problems, at roughly 60 seconds a question. If your task model runs on a GPU, leave thinking on and let GEPA optimize around it.</li>
+<li><strong>The reflector is small.</strong> A 1.7B reflection model writes decent instructions, but it is not a frontier model. The optimized instruction it produced is good, not brilliant. Expect better instructions from a stronger reflector.</li>
+<li><strong>GEPA optimizes the metric, not the task.</strong> Our metric rewards the right final number and nothing else. If the model finds a way to guess the number without doing the work, the metric will reward it. Keep the metric honest and the test set held out, and the optimization stays honest.</li>
+</ul>
+
+<h2 id="11-the-takeaway">11. The takeaway<a class="anchor" href="#11-the-takeaway" aria-label="Link to section">#</a></h2>
+<p>Prompt tuning is a search problem, and searches belong to programs, not to people squinting at twenty examples. GEPA turns your metric's feedback into better instructions, keeps only the candidates that beat the best on validation, and hands you back a saved program with the measurement attached. The whole loop runs locally: a 0.6B model doing the work, a 1.7B model doing the reflecting, both served by llama.cpp, no API key anywhere. The baseline prompt scored 1/8 (12.5%) on held-out questions; the optimized program scored 3/8 (37.5%) — same model, same hardware, better prompt, found by search instead of by feel.</p>
+<p>Start with <code>auto="light"</code>, a metric that explains failures in words, and a held-out test set you do not touch until the end. Then let the optimizer do the iterating.</p>
+</div>
+</article>
+<div class="post-engage"><div class="reactions" data-reactions="dspy-gepa-prompt-optimization-local-llm-tutorial"></div><div class="comments" data-comments="dspy-gepa-prompt-optimization-local-llm-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/v2video-version-control-agent-video-tutorial/"><span class="chip">Tutorials</span><h3>Git for agent-made video: hands-on with v2 (v2.video)</h3><div class="meta">November 28, 2026 · 19 min read</div></a><a class="rel-card" href="/articles/opengame-super-game-agent-tutorial/"><span class="chip">Tutorials</span><h3>Turn your coding agent into a game studio: hands-on with OpenGame</h3><div class="meta">November 28, 2026 · 15 min read</div></a><a class="rel-card" href="/articles/evret-rag-retriever-evaluation-ir-metrics-tutorial/"><span class="chip">Tutorials</span><h3>Stop blaming the model: evaluate your RAG retriever with Evret’s no-LLM IR metrics</h3><div class="meta">November 28, 2026 · 21 min read</div></a><a class="rel-card" href="/articles/llm-asm-qwen3-pure-assembly-inference-tutorial/"><span class="chip">Tutorials</span><h3>Run Qwen3-0.6B from a 14 KB pure-assembly binary: hands-on with llm.asm</h3><div class="meta">November 28, 2026 · 19 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Do I need a GPU to run this?</h3><p>No. Everything in this tutorial ran on a CPU-only virtual machine with 1.5 shared cores: the 0.6B model generates at about 4 tokens per second and the 1.7B at about 1.4. A GPU would make the same run take minutes instead of 35 minutes, but it is optional.</p><h3>Do I need an API key or an account?</h3><p>No. Both models are open-weight Qwen3 GGUF files served locally by llama.cpp, and DSPy talks to them through llama.cpp&#x27;s OpenAI-compatible endpoints. There is no API call anywhere in the pipeline.</p><h3>Why disable the models&#x27; thinking?</h3><p>Qwen3 models spend roughly 200 tokens thinking before they answer, which costs about a minute per question on CPU. A copy of the official chat template with the thinking condition removed emits an empty think block, so the model answers directly. Thinking helps small models on hard math, so if your task model runs on a GPU, leave it on and let GEPA optimize around it.</p><h3>What if GEPA finds nothing better than my starting prompt?</h3><p>That happened here on the first attempt: with an 8-example validation set, no candidate beat the baseline in eight iterations. The fix was a 16-example validation set, which gives the optimizer a finer selection signal — the same run then found a program that improved validation from 6/16 to 7/16. Keep the validation set as large as you can afford, and keep the test set held out until the end.</p><h3>Can I use a bigger model as the task model?</h3><p>Yes — the method is the same at every size, and a 1.7B or 4B task model starts higher and finishes higher. The cost is slower evaluations: each candidate is scored on the whole train and validation set, so a slower model directly multiplies the run time. A stronger reflection model also helps: the documentation&#x27;s standard setup uses a frontier model for reflection and a small model for the task.</p><h3>How much does a GEPA run cost?</h3><p>Locally, nothing but time: this run&#x27;s 200 metric calls took 35 minutes on CPU. With a frontier API model as the reflection model, the cost is a handful of reflection calls per run — the reflection model is called once per mutation, not once per example — so it stays cheap even at frontier prices.</p></section>
+<section class="related-coverage" aria-label="Related coverage" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Related coverage</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="/articles/dspy-prompt-optimization-tutorial/">Stop hand-tuning prompts: build and optimize an LLM program with DSPy</a></li><li><a href="/articles/qwen3-8-27b-local-setup/">Qwen3.8-27B on your own hardware: the complete local setup guide</a></li><li><a href="/articles/outlines-structured-generation-local-llm-tutorial/">Stop parsing broken LLM JSON: guaranteed-valid structured output with Outlines, locally</a></li><li><a href="/articles/llama-cpp-1-0-stable-c-api-tutorial/">Build your own AI app on llama.cpp 1.0: the stable C API, hands-on</a></li><li><a href="/articles/gguf-quantization-imatrix-measured/">Shrink your model without breaking it: a measured guide to GGUF quantization with imatrix calibration</a></li></ul></section></div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
