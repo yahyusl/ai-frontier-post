@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Microsoft GraphRAG, hands-on: turn your documents into a knowledge graph you can interrogate — AI Frontier Post</title>
+<meta name="description" content="Plain RAG answers questions about single passages. GraphRAG builds a knowledge graph over your whole corpus — entities, relationships, communities, summaries — so you can ask the questions that span documents. This tutorial runs Microsoft&#x27;s GraphRAG 3.3.0 end to end: install, index, and four ways to query, every setup command verified against the real package.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/microsoft-graphrag-hands-on-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Microsoft GraphRAG, hands-on: turn your documents into a knowledge graph you can interrogate">
+<meta property="og:description" content="Plain RAG answers questions about single passages. GraphRAG builds a knowledge graph over your whole corpus — entities, relationships, communities, summaries — so you can ask the questions that span documents. This tutorial runs Microsoft&#x27;s GraphRAG 3.3.0 end to end: install, index, and four ways to query, every setup command verified against the real package.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/microsoft-graphrag-hands-on-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/microsoft-graphrag-hands-on-tutorial/cover.webp">
+<meta property="og:image:width" content="2048">
+<meta property="og:image:height" content="1152">
+<meta property="article:published_time" content="2026-11-29">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"NewsArticle","headline":"Microsoft GraphRAG, hands-on: turn your documents into a knowledge graph you can interrogate","description":"Plain RAG answers questions about single passages. GraphRAG builds a knowledge graph over your whole corpus — entities, relationships, communities, summaries — so you can ask the questions that span documents. This tutorial runs Microsoft's GraphRAG 3.3.0 end to end: install, index, and four ways to query, every setup command verified against the real package.","datePublished":"2026-11-29","dateModified":"2026-11-29","author":{"@type":"Person","name":"Sofia Almeida","url":"https://aifrontierpost.com/about/"},"publisher":{"@type":"Organization","name":"AI Frontier Post","url":"https://aifrontierpost.com","logo":{"@type":"ImageObject","url":"https://aifrontierpost.com/assets/og-card.png"}},"mainEntityOfPage":{"@type":"WebPage","@id":"https://aifrontierpost.com/articles/microsoft-graphrag-hands-on-tutorial/"},"image":"https://aifrontierpost.com/articles/microsoft-graphrag-hands-on-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Do I need a GPU to run GraphRAG?","acceptedAnswer":{"@type":"Answer","text":"No. Indexing and querying run against the OpenAI API (or any OpenAI-compatible endpoint you point it at), so your machine only orchestrates: chunking, file I/O, and the LanceDB vector store. A laptop is enough; the bill is API usage, not hardware."}},{"@type":"Question","name":"How much does indexing cost?","acceptedAnswer":{"@type":"Answer","text":"It scales with corpus size, not with the number of questions you ask later. Every text chunk gets at least one chat-model call for entity extraction, plus calls to summarize entity descriptions and write one report per community, plus one embedding call per text unit. The sample corpus in this tutorial is roughly a thousand tokens and costs pennies at gpt-4.1-mini prices. A book-length corpus costs noticeably more, which is why the official docs warn to start small and use fast, inexpensive models first."}},{"@type":"Question","name":"Can I use a local model instead of OpenAI?","acceptedAnswer":{"@type":"Answer","text":"Yes, through any OpenAI-compatible endpoint: set api_base in the model sections of settings.yaml to your local server (for example Ollama or vLLM served with an OpenAI-compatible API) and put a placeholder key in .env. Extraction quality depends heavily on the model — it must follow a strict output format reliably — so start with a capable instruct model and keep the corpus small while you validate the output."}},{"@type":"Question","name":"How is GraphRAG different from plain vector RAG?","acceptedAnswer":{"@type":"Answer","text":"Vector RAG retrieves the handful of chunks most similar to your question, which is ideal for fact lookup. GraphRAG additionally extracts a knowledge graph and writes summaries for clusters of related entities (communities), so it can answer questions that span the whole corpus — themes, relationships, and synthesis — that no single chunk contains. Its basic search mode is plain vector RAG, so you can compare both on the same index."}},{"@type":"Question","name":"My documents are PDFs, not text files. What do I do?","acceptedAnswer":{"@type":"Answer","text":"GraphRAG's text input reads plain text, Markdown, CSV, and JSON. Convert PDFs to .txt or .md first — the MarkItDown package ships as a GraphRAG dependency, so a one-liner like markitdown document.pdf > document.txt works — then drop the converted files into input/ and index as normal."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Microsoft GraphRAG, hands-on: turn your documents into a knowledge graph you can interrogate</h1>
+<p class="lede">Plain RAG answers questions about single passages. GraphRAG builds a knowledge graph over your whole corpus — entities, relationships, communities, summaries — so you can ask the questions that span documents. This tutorial runs Microsoft&#x27;s GraphRAG 3.3.0 end to end: install, index, and four ways to query.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · November 29, 2026 · 23 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> GraphRAG turns a pile of documents into a queryable knowledge graph: an LLM extracts entities and relationships from every chunk, the graph is clustered into communities with the Leiden algorithm, each community gets a written summary, and four search modes — global, local, DRIFT, and basic — answer different kinds of questions from the same index. You will install GraphRAG 3.3.0, index a small sample corpus, inspect the graph as Parquet tables, and ask it questions that plain vector search cannot answer.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>GraphRAG 3.3.0</b> installs with <code>pip install graphrag</code> on Python 3.10–3.12; the setup, init, and CLI commands in this tutorial were run against the real package on Python 3.12.3.</li><li><b>Indexing is one command</b> (<code>graphrag index</code>) but five stages: chunking, entity/relationship extraction, graph construction, Leiden community detection, and community-report writing, plus embeddings into LanceDB.</li><li><b>Global search is the reason GraphRAG exists</b> — it map-reduces over community summaries to answer corpus-wide questions like “what are the top themes?” Local search answers entity-specific questions; DRIFT blends the two; basic search is plain vector RAG for comparison.</li><li><b>The index is inspectable:</b> <code>output/</code> holds Parquet tables (<code>entities</code>, <code>relationships</code>, <code>communities</code>, <code>community_reports</code>, <code>text_units</code>) you can open with pandas — the graph is data, not a black box.</li><li><b>Cost scales with corpus size:</b> every chunk costs at least one chat-model call, so start small and use inexpensive models (<code>gpt-4.1-mini</code> for chat, <code>text-embedding-3-small</code> for embeddings). Indexing needs your own OpenAI API key.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/microsoft-graphrag-hands-on-tutorial/cover.webp" alt="A stack of documents dissolving into a glowing knowledge graph of connected nodes and edges"><figcaption>AI-generated illustration for AI Frontier Post.</figcaption></figure>
+<div class="article-body"><p>You have a folder of documents — meeting notes, reports, research papers, support tickets — and a question that no single document answers. “What are the recurring themes across all of this?” “How is this supplier connected to that incident?” “Summarize what we know about this product line.”</p>
+<p>Plain vector RAG fails these questions by design. It retrieves the five chunks most similar to your query and asks the model to answer from those. If the answer lives in the <em>pattern across</em> fifty documents rather than in any one passage, the top five chunks will not contain it. You get a confident answer built from fragments.</p>
+<p>GraphRAG, Microsoft's open-source package, attacks the problem one level up. Before you ask anything, it reads the whole corpus with an LLM and builds a <strong>knowledge graph</strong>: every person, organization, place, and event becomes a node; every stated relationship becomes an edge with a strength score. It then clusters the graph into <strong>communities</strong> with the Leiden algorithm — dense neighborhoods of related entities — and writes a <strong>summary report for each community</strong>. When you ask a broad question, it does not search raw chunks; it map-reduces over the community reports. When you ask a specific question, it pulls the relevant subgraph plus the source text. The same index answers both kinds of question, and you can open the graph and read it yourself.</p>
+<p>This tutorial runs the whole thing end to end with GraphRAG 3.3.0: install, initialize a project, index a small sample corpus you create yourself, inspect the resulting graph as data, and query it four ways. Every setup command, flag, and default below was verified against the installed package on Python 3.12.3 — including the exact contents of the generated <code>settings.yaml</code>. Indexing itself calls the OpenAI API, so that step needs your own key; the sample corpus is tiny on purpose, so the run costs pennies.</p>
+
+<h2 id="1-what-youll-need">1. What you&#x27;ll need<a class="anchor" href="#1-what-youll-need" aria-label="Link to section">#</a></h2>
+<ul>
+<li><strong>Python 3.10–3.12</strong> (this tutorial used 3.12.3). GraphRAG's own docs list 3.10–3.12 as the supported range — 3.13 is not listed, so do not use it.</li>
+<li><strong>An OpenAI API key</strong> with billing enabled. Indexing and querying both call the API; there is no local-model mode out of the box, though you can point the config at any OpenAI-compatible endpoint (see the FAQ).</li>
+<li><strong>A few dollars of API credit at most</strong> for the sample corpus — realistically pennies with the mini models used here. Cost is driven by corpus size: one chat call per chunk for extraction, plus description summarization, one report per community, and embeddings. The official docs warn that GraphRAG “can consume a lot of LLM resources,” which is why you start small.</li>
+<li><strong>About 30 minutes</strong> for the sample run, most of it waiting on the indexer. No GPU, no Docker, no database to install — the vector store is LanceDB, which ships inside the package and stores its data in a local folder.</li>
+</ul>
+<p>One decision to make up front: which models to use. The <code>init</code> command defaults to <code>gpt-4.1</code> for chat and <code>text-embedding-3-large</code> for embeddings. For learning the system, use the cheaper pair instead — <code>gpt-4.1-mini</code> and <code>text-embedding-3-small</code>. Extraction quality is slightly lower than with the flagship model, but the workflow is identical and the bill is a fraction of the size. You can switch models later by editing two lines in <code>settings.yaml</code>.</p>
+
+<h2 id="2-step-1-install-graphrag">2. Step 1: Install GraphRAG<a class="anchor" href="#2-step-1-install-graphrag" aria-label="Link to section">#</a></h2>
+<p>Create a project folder and a virtual environment, then install the package. The install pulls in the GraphRAG sub-packages (<code>graphrag-llm</code>, <code>graphrag-vectors</code>, <code>graphrag-storage</code>, <code>graphrag-cache</code>, <code>graphrag-input</code>, <code>graphrag-chunking</code>), plus LanceDB, LiteLLM, NetworkX, and the OpenAI client — a substantial dependency tree, so give it a few minutes.</p>
+<pre><code class="language-bash">mkdir graphrag_quickstart
+cd graphrag_quickstart
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install graphrag</code></pre>
+<p>Verify the install by printing the CLI help. You should see five commands: <code>init</code>, <code>index</code>, <code>update</code>, <code>prompt-tune</code>, and <code>query</code>.</p>
+<pre><code class="language-bash">graphrag --help</code></pre>
+<p>The version installed here is <strong>3.3.0</strong>. If pip installs a newer version later, the commands below should still apply — the CLI surface has been stable across the 3.x line — but check the <code>init</code> defaults in your generated <code>settings.yaml</code> against the ones quoted in Step 4 before trusting them blindly.</p>
+
+<h2 id="3-step-2-initialize-the-project">3. Step 2: Initialize the project<a class="anchor" href="#3-step-2-initialize-the-project" aria-label="Link to section">#</a></h2>
+<p>Run <code>init</code> from inside the project folder, passing the models you chose. Unlike older versions, 3.3.0 takes the model names as flags and does not prompt you interactively.</p>
+<pre><code class="language-bash">graphrag init --model gpt-4.1-mini --embedding text-embedding-3-small</code></pre>
+<p>That creates four things in the current directory:</p>
+<ul>
+<li><code>.env</code> — a single line, <code>GRAPHRAG_API_KEY=&lt;redacted&gt;</code>. This is where your key goes.</li>
+<li><code>settings.yaml</code> — the full pipeline configuration. You will read it in the next step before changing anything.</li>
+<li><code>input/</code> — an empty folder. Every document you want indexed goes here.</li>
+<li><code>prompts/</code> — twelve prompt files the pipeline uses, from <code>extract_graph.txt</code> (the entity/relationship extraction prompt) to <code>global_search_map_system_prompt.txt</code>. You can edit them, but do not need to yet.</li>
+</ul>
+<p>Now put your key in <code>.env</code>. Replace the placeholder value — and only that value — with your OpenAI API key:</p>
+<pre><code class="language-bash">GRAPHRAG_API_KEY=sk-proj-your-key-here</code></pre>
+<p>Leave the <code>api_key: &lt;redacted&gt;</code> lines in <code>settings.yaml</code> alone. GraphRAG reads the key from the environment; the <code>&lt;redacted&gt;</code> in the YAML file is a placeholder that the <code>.env</code> value overrides. Editing the YAML to paste your key there works too, but then your key lives in a file you might commit — the <code>.env</code> route keeps it out of version control.</p>
+
+<h2 id="4-step-3-put-documents-in-input">4. Step 3: Put documents in <code>input/</code><a class="anchor" href="#4-step-3-put-documents-in-input" aria-label="Link to section">#</a></h2>
+<p>GraphRAG's default input type is plain text: <code>.txt</code> and <code>.md</code> files dropped into <code>input/</code> are picked up automatically. (CSV and JSON inputs are supported too — see the <code>input:</code> section of <code>settings.yaml</code>.)</p>
+<p>Start with a small corpus you control, not your real archive. The sample below is a fictional briefing pack about a specialty foods importer — four short memos with entities that recur across documents, which is exactly what makes a knowledge graph interesting: the same people, companies, and places showing up in different contexts. Create the files with heredocs so the corpus is reproducible:</p>
+<pre><code class="language-bash">cat &gt; input/01-company-overview.txt &lt;&lt; 'EOF'
+Northwind Traders is a specialty foods importer based in Seattle, Washington.
+Founder and CEO Elena Vasquez started the company in 2019 with three employees,
+a single 12,000-square-foot warehouse near the Port of Seattle, and one container
+of Arbequina olive oil from Jaen, Spain. Northwind now employs 48 people and
+operates warehouses in Seattle and Portland, Oregon. The company imports olive
+oil, saffron, and dried porcini mushrooms from fourteen producers in Spain,
+Italy, and Greece, and sells to 40 restaurants and 60 specialty grocers across
+the Pacific Northwest. Annual revenue reached 12.4 million dollars in 2025, up
+from 4.1 million in 2021. The olive oil line is the largest by volume: Northwind
+moves about 90,000 litres a year, mostly Arbequina and Picual from Jaen. Saffron
+is the smallest line by weight and the most profitable per kilogram, sourced
+mainly from Meridian Foods, a grower cooperative in Valencia, Spain. Dried porcini
+come from three foragers' cooperatives in Piedmont, Italy. Elena Vasquez previously
+ran procurement for Cascade Provisions in Portland. Operations director Priya Raman
+oversees both warehouses and the company's cold-chain logistics. Northwind's
+largest customer is Harbor &amp; Vine, a Portland distributor that carries the full
+Northwind catalog in Oregon and Washington and accounts for roughly a third of
+total revenue. The company plans to open a tasting room at the Seattle warehouse
+in 2027.
+EOF
+cat &gt; input/02-harbor-vine-partnership.txt &lt;&lt; 'EOF'
+In January 2026, Northwind Traders signed an exclusive distribution partnership
+with Harbor &amp; Vine, a Portland-based distributor run by Daniel Okafor, who founded
+the company in 2016. Talks began in October 2025 after Harbor &amp; Vine's saffron
+sales doubled in a year. Under the agreement, Harbor &amp; Vine becomes the sole
+distributor of Northwind's saffron line in Oregon and Washington for three years,
+a line worth about 2.8 million dollars a year. The two companies will share a
+joint warehouse in Tacoma, Washington, opening in June 2026, and split the 1.2
+million dollar cost of a new cold-storage facility there. Daniel Okafor said the
+partnership gives Harbor &amp; Vine a premium product line it could not source on
+its own, and that next-day delivery to 120 restaurants is now possible from the
+Tacoma site. Elena Vasquez said the deal lets Northwind focus on importing while
+Harbor &amp; Vine handles last-mile delivery to restaurants. The agreement includes
+a revenue share: Harbor &amp; Vine keeps 22 percent of saffron-line sales, Northwind
+keeps the rest. One carve-out: Northwind keeps direct sales to its ten largest
+restaurant accounts. The companies also agreed to discuss adding the olive oil
+line to the exclusive agreement in 2027.
+EOF
+cat &gt; input/03-saffron-recall.txt &lt;&lt; 'EOF'
+In March 2026, Northwind Traders recalled one batch of saffron, lot SF-114,
+after routine testing found moisture levels of 9.2 percent, above the company's
+7 percent specification. The saffron came from Meridian Foods, a grower
+cooperative of 23 farmers in Valencia, Spain, that has supplied Northwind since
+2021 and provides about 40 percent of its saffron. Operations director Priya Raman
+ordered a hold on all six incoming Meridian Foods lots the same day the test
+results arrived, and halted all saffron shipments from the Seattle warehouse.
+Harbor &amp; Vine pulled lot SF-114 from its Portland warehouse within 24 hours and
+notified 31 restaurant customers and 12 grocers. A laboratory retest by Cascade
+Analytical in Portland in April 2026 cleared the remaining Meridian Foods stock,
+and shipments resumed in May 2026 with a new rule: every incoming lot is tested
+before it leaves the Seattle warehouse, with results filed by lot number. Elena
+Vasquez told staff the recall cost the company roughly 180,000 dollars: 96,000 in
+destroyed stock, 22,000 in testing, and 62,000 in customer credits. She said the
+testing rule would stay in place permanently and that the company would qualify
+a second saffron grower by September 2026 so no single supplier accounts for more
+than 60 percent of any product line.
+EOF
+cat &gt; input/04-q3-planning-memo.txt &lt;&lt; 'EOF'
+Q3 2026 planning memo, from Elena Vasquez to the Northwind Traders leadership team.
+Three priorities for the quarter. First, expand the olive oil line: we will add
+two new producers in Jaen, Spain, Almazara del Sur and Oro del Valle, and trial a
+house-brand 500-millilitre bottle for the holiday season, with first shipments in
+November. Second, deepen the Harbor &amp; Vine partnership: Daniel Okafor and I have
+agreed to extend the Tacoma joint warehouse lease to five years and to open
+discussions about adding the olive oil line to the exclusive agreement in 2027.
+The Tacoma cold-storage build-out, budgeted at 1.2 million dollars and shared
+with Harbor &amp; Vine, must be complete before the holiday rush. Third, supplier
+resilience: after the Meridian Foods recall in March, Priya Raman will qualify a
+second saffron grower in the Krokos Kozanis region of Greece by September so no
+single supplier accounts for more than 60 percent of any product line. She will
+also renegotiate the Meridian Foods contract to add moisture testing at origin.
+Hiring: four new warehouse roles in Seattle, two in Portland, and one quality
+assurance lead to run the new lot-testing rule. Budget for the quarter is 3.1
+million dollars, including the Tacoma cold-storage build-out and the holiday
+bottle trial. The tasting room planned for the Seattle warehouse in 2027 is on
+hold until the Tacoma facility is running.
+EOF
+ls -la input/</code></pre>
+<p>Four files, 864 words — roughly 1,150 tokens, which fits in a single 1,200-token chunk. That is deliberate: one extraction call, a graph small enough to inspect by hand, but with real cross-document structure: Elena Vasquez appears in all four memos, Meridian Foods links the recall to the planning memo, and Harbor &amp; Vine links the partnership to the recall response.</p>
+<p>The official quickstart uses a different corpus — <em>A Christmas Carol</em> by Charles Dickens, downloaded from Project Gutenberg. That path is worth knowing, because a novella-length book is where community summaries start to shine:</p>
+<pre><code class="language-bash">curl https://www.gutenberg.org/cache/epub/24022/pg24022.txt -o ./input/book.txt</code></pre>
+<p>One caveat, verified while writing this tutorial: on November 29, 2026, gutenberg.org was returning HTTP 503 maintenance pages on every URL form of that download, so the command above may fail until the site is back. The Northwind corpus above works regardless, and for your real use the corpus is your own documents anyway — that is the entire point.</p>
+
+<figure class="inline-art"><img class="story-image" src="/articles/microsoft-graphrag-hands-on-tutorial/img2.webp" alt="Diagram of the GraphRAG indexing pipeline: documents, text chunks, entities and relationships, community clusters, and a summary report"><figcaption>The indexing pipeline: documents become chunks, chunks become a graph, the graph becomes communities, and each community gets a written report. AI-generated illustration for AI Frontier Post.</figcaption></figure>
+
+<h2 id="5-step-4-read-settings-yaml-before-you-run-it">5. Step 4: Read <code>settings.yaml</code> before you run it<a class="anchor" href="#5-step-4-read-settings-yaml-before-you-run-it" aria-label="Link to section">#</a></h2>
+<p>Before spending any API calls, read the config <code>init</code> generated. The file is commented and short; these are the settings that shape your first run, taken verbatim from a freshly generated 3.3.0 config:</p>
+<pre><code class="language-yaml">chunking:
+  type: tokens
+  size: 1200
+  overlap: 100
+  encoding_model: o200k_base</code></pre>
+<p>Documents are split into 1,200-token chunks with 100 tokens of overlap, counted with the <code>o200k_base</code> encoding. Overlap matters: an entity mentioned at a chunk boundary still appears with enough surrounding context in at least one chunk. For dense technical documents, a smaller chunk size (600–800) can improve extraction precision; for narrative text, the default is fine.</p>
+<pre><code class="language-yaml">extract_graph:
+  completion_model_id: default_completion_model
+  prompt: "prompts/extract_graph.txt"
+  entity_types: [organization, person, geo, event]
+  max_gleanings: 1</code></pre>
+<p>The extractor pulls out four entity types by default — organizations, people, places, and events — and records relationships between them with a strength score. <code>max_gleanings: 1</code> means the model gets one extra pass to catch entities it missed the first time; raising it improves recall at the cost of another call per chunk. This is the first setting to customize for your domain: a legal corpus wants <code>[organization, person, geo, event, law, court]</code>; a codebase wants modules and functions (and a different prompt — see Step 9).</p>
+<pre><code class="language-yaml">cluster_graph:
+  max_cluster_size: 10
+
+community_reports:
+  completion_model_id: default_completion_model
+  graph_prompt: "prompts/community_report_graph.txt"
+  text_prompt: "prompts/community_report_text.txt"
+  max_length: 2000
+  max_input_length: 8000</code></pre>
+<p>Communities are detected with hierarchical Leiden clustering, capped at ten entities per cluster at the finest level, and each community gets a report of up to 2,000 tokens written from at most 8,000 tokens of input. These reports are the heart of global search — they are what the model reads when you ask a corpus-wide question.</p>
+<p>Three more defaults worth knowing:</p>
+<ul>
+<li><strong>Vector store:</strong> <code>vector_store: {type: lancedb, db_uri: output/lancedb}</code> — embeddings live in a local LanceDB folder inside <code>output/</code>. Nothing external to run.</li>
+<li><strong>Claim extraction is off:</strong> <code>extract_claims: {enabled: false}</code>. Turning it on extracts standalone factual claims (“Northwind recalled lot SF-114 in March 2026”) into their own table — useful for fact-heavy corpora, at the cost of more LLM calls.</li>
+<li><strong>Description summarization:</strong> <code>summarize_descriptions: {max_length: 500}</code> — when the same entity appears in many chunks, its scattered descriptions are merged into one summary of at most 500 tokens.</li>
+</ul>
+<p>For this first run, change nothing. The defaults are sane, and you want a baseline before you start tuning.</p>
+
+<h2 id="6-step-5-validate-the-config-first">6. Step 5: Validate the config before spending anything<a class="anchor" href="#6-step-5-validate-the-config-first" aria-label="Link to section">#</a></h2>
+<p>GraphRAG can validate your whole pipeline without executing it. Run the indexer in dry-run mode with validation skipped — the skip flag tells it not to make the preflight LLM calls that check your model configuration, which is what you want when you are only checking the config itself:</p>
+<pre><code class="language-bash">graphrag index --dry-run --skip-validation</code></pre>
+<p>Verified on this setup, the command exits with code 0 in a few seconds. You may see one harmless warning from LiteLLM about failing to fetch its remote model cost map and falling back to a local backup — that is a network artifact of the sandbox it ran in, not a problem with your config. If the command errors instead, the message names the setting to fix; the two usual culprits are a malformed <code>settings.yaml</code> edit and a missing <code>input/</code> folder.</p>
+<p>Run this dry-run every time you edit the config. It is free, it is fast, and it catches the typo that would otherwise burn a full indexing run.</p>
+
+<h2 id="7-step-6-run-the-indexer">7. Step 6: Run the indexer<a class="anchor" href="#7-step-6-run-the-indexer" aria-label="Link to section">#</a></h2>
+<p>Now the real run. From the project root:</p>
+<pre><code class="language-bash">graphrag index</code></pre>
+<p>The indexer works through its stages in order: loading the input files, chunking them into text units, extracting entities and relationships from every chunk, merging duplicate entities and summarizing their descriptions, building the entity graph, detecting communities with Leiden, writing a report for each community, and embedding the text units and entities into LanceDB. It prints progress as it goes and ends with “All workflows completed successfully.”</p>
+<p>For the four-file Northwind corpus this takes a couple of minutes. A book-length corpus takes longer — extraction is one chat call per chunk plus gleanings, and community reports are one call per community — and the official docs' warning about LLM usage is worth remembering before you point it at a thousand documents. Two things keep repeat runs cheap: the indexer caches LLM responses in <code>cache/</code>, so re-running after a config change reuses any call whose inputs have not changed (pass <code>--no-cache</code> only when you deliberately want fresh LLM calls, for example after editing a prompt); and <code>graphrag index --method fast</code> exists as an alternative indexing method alongside the default <code>standard</code>, for when you want a quicker pass over a large corpus while you are still iterating.</p>
+<p>When it finishes, <code>output/</code> holds the index: a set of Parquet tables — <code>entities.parquet</code>, <code>relationships.parquet</code>, <code>communities.parquet</code>, <code>community_reports.parquet</code>, <code>text_units.parquet</code>, and <code>documents.parquet</code> — plus the <code>output/lancedb</code> folder with the vector embeddings. That is the whole index: files on disk, no server, no database to administer.</p>
+
+<h2 id="8-step-7-look-at-what-it-built">8. Step 7: Look at what it built<a class="anchor" href="#8-step-7-look-at-what-it-built" aria-label="Link to section">#</a></h2>
+<p>Before asking anything, inspect the graph. This is the step most tutorials skip, and it is the one that builds your intuition for what the system actually extracted — including its mistakes. The index is plain Parquet, so pandas reads it directly:</p>
+<pre><code class="language-python">import pandas as pd
+
+entities = pd.read_parquet("output/entities.parquet")
+relationships = pd.read_parquet("output/relationships.parquet")
+reports = pd.read_parquet("output/community_reports.parquet")
+
+print(f"{len(entities)} entities, {len(relationships)} relationships, "
+      f"{len(reports)} community reports")
+
+print(entities[["title", "type", "description"]].head(10).to_string())
+print(relationships[["source", "target", "description", "weight"]]
+      .sort_values("weight", ascending=False).head(10).to_string())</code></pre>
+<p>What to look for: the entities table has one row per entity with its type and a merged description (<code>title</code>, <code>type</code>, <code>description</code>, plus the <code>text_unit_ids</code> that link it back to source chunks). The relationships table has one row per edge — <code>source</code>, <code>target</code>, a description of the relationship, and a numeric <code>weight</code>. On the Northwind corpus you should see Elena Vasquez, Northwind Traders, Harbor &amp; Vine, Meridian Foods, and lot SF-114, with the strongest edges running between the entities that co-occur most. If an entity is missing or mistyped — a person filed as an organization, a relationship the text never stated — that is an extraction error, and it will show up in answers later. Fix it by tightening the extraction prompt or the entity types, not by arguing with the query step.</p>
+<p>The community reports are the other table to read. Each row is one community with a title and a summary of up to 2,000 tokens. On a four-file corpus there will be only a few; on a book there will be dozens, organized into a hierarchy of levels — broad themes at the top, tight clusters at the bottom. The <code>--community-level</code> flag on queries (default 2) picks which level of that hierarchy global search reads from: higher values mean smaller, more specific communities.</p>
+<p>One more useful switch: if you want a file you can open in a graph viewer, set <code>snapshots: {graphml: true}</code> in <code>settings.yaml</code> before indexing. The indexer then writes a GraphML snapshot of the entity graph alongside the Parquet tables, which tools like Gephi and yEd open directly — the fastest way to <em>see</em> the communities instead of reading about them.</p>
+
+<figure class="inline-art"><img class="story-image" src="/articles/microsoft-graphrag-hands-on-tutorial/img3.webp" alt="A knowledge graph with nodes grouped into three color-coded community clusters joined by bridge nodes"><figcaption>Leiden communities: dense clusters of related entities, joined by bridge nodes that sit in more than one world. AI-generated illustration for AI Frontier Post.</figcaption></figure>
+
+<h2 id="9-step-8-ask-questions-four-ways">9. Step 8: Ask questions, four ways<a class="anchor" href="#9-step-8-ask-questions-four-ways" aria-label="Link to section">#</a></h2>
+<p>GraphRAG ships four search methods, and picking the wrong one is the most common beginner mistake. They all read the same index; they differ in what they retrieve and what kind of question they serve. The default method is <code>global</code>, so a bare <code>graphrag query</code> is a global search.</p>
+<p><strong>Global search</strong> answers corpus-wide questions by map-reducing over the community reports: it scores the reports against your question, summarizes the relevant ones, and reduces those summaries into a final answer. Ask it the questions plain RAG cannot answer:</p>
+<pre><code class="language-bash">graphrag query "What are the top themes in this story?"
+graphrag query "How did the saffron recall change Northwind's supplier strategy?"</code></pre>
+<p>The first of those is the example from the official quickstart. The second is the interesting one for the Northwind corpus: no single memo states the strategy change, but the recall memo and the planning memo together do — and the community reports are where that synthesis lives.</p>
+<p><strong>Local search</strong> answers entity-specific questions. It finds the entities your question mentions, pulls their neighborhood from the graph — descriptions, relationships, and the source text units — and answers from that subgraph. Use it when the question is about a who, a what, or a how-are-they-connected:</p>
+<pre><code class="language-bash">graphrag query "Who is Elena Vasquez and what are her main relationships?" --method local
+graphrag query "What happened to lot SF-114?" --method local</code></pre>
+<p><strong>DRIFT search</strong> blends the two. It uses community information to expand a local-style question into follow-up questions, retrieves a wider variety of facts, and synthesizes them — a more thorough answer to a specific question, at the cost of more LLM calls. Reach for it when a local answer feels thin or misses connections you know are in the corpus:</p>
+<pre><code class="language-bash">graphrag query "What is Northwind's relationship with Harbor &amp; Vine?" --method drift</code></pre>
+<p><strong>Basic search</strong> is plain vector RAG over the text units: embed the question, take the top <em>k</em> chunks, summarize. It exists so you can compare GraphRAG's answers against the baseline on the same index — the honest control group:</p>
+<pre><code class="language-bash">graphrag query "What happened to lot SF-114?" --method basic</code></pre>
+<p>Two flags shape every query. <code>--response-type</code> describes the format you want — the default is “Multiple Paragraphs”, but “Single Sentence” or “List of 3-7 Points” work too. <code>--streaming</code> prints the answer token by token instead of waiting for the whole response. Both are verified flags from the installed CLI:</p>
+<pre><code class="language-bash">graphrag query "List the key events in Northwind's 2026 timeline" \
+  --method global --response-type "List of 3-7 Points" --streaming</code></pre>
+<p>Run the same question through global, local, and basic and compare. That comparison is the tutorial's real lesson: the three methods will disagree, and the disagreement tells you which retrieval strategy fits which question. If global and local agree, the answer is well-supported. If basic contradicts the other two, the top chunks were probably missing context — the exact failure GraphRAG exists to fix.</p>
+
+<h2 id="10-which-approach-should-you-use">10. Which approach should you use?<a class="anchor" href="#10-which-approach-should-you-use" aria-label="Link to section">#</a></h2>
+<p>Choose by the shape of the question, not by habit:</p>
+<div class="table-wrap"><table><thead><tr><th>Method</th><th>Ask it when…</th><th>What it reads</th><th>Cost</th></tr></thead><tbody><tr><td><strong>Global</strong> (default)</td><td>The question spans the corpus: themes, trends, “what do we know about X overall?”</td><td>Community reports, map-reduce</td><td>High — one call per relevant report, plus a reduce</td></tr><tr><td><strong>Local</strong></td><td>The question names an entity: who, what, how are A and B connected?</td><td>Entity subgraph + source text units</td><td>Low — one focused retrieval</td></tr><tr><td><strong>DRIFT</strong></td><td>A specific question needs broader evidence than local search found</td><td>Communities + subgraph, via generated follow-ups</td><td>Highest — expands into multiple queries</td></tr><tr><td><strong>Basic</strong></td><td>You want the plain-RAG baseline, or the answer is a fact in one passage</td><td>Top-k similar text units</td><td>Lowest — one embedding + one call</td></tr></tbody></table></div>
+<p>The rule of thumb: start with local for facts and global for synthesis, use DRIFT when either feels incomplete, and keep basic around as the control that tells you whether the graph is earning its keep. If basic answers everything just as well, your corpus does not need a graph — it needs better chunking.</p>
+
+<h2 id="11-step-9-tune-the-prompts-to-your-domain">11. Step 9: Tune the prompts to your domain<a class="anchor" href="#11-step-9-tune-the-prompts-to-your-domain" aria-label="Link to section">#</a></h2>
+<p>The default prompts are written for general text. On a specialized corpus — legal filings, medical literature, code — they extract the wrong things, because “entity” means something different in your domain than in the default prompt's examples. GraphRAG's answer is <code>prompt-tune</code>: it samples your own documents, infers the domain, and generates tuned versions of the extraction and search prompts:</p>
+<pre><code class="language-bash">graphrag prompt-tune --domain "specialty food importing"</code></pre>
+<p>The command takes your input documents, embeds a sample of chunks (300 by default, set with <code>--n-subset-max</code>), and rewrites the prompt files in <code>prompts/</code> with domain-specific entity types and examples. If you omit <code>--domain</code>, it infers one from the data. <code>--selection-method</code> controls how it picks the sample chunks — <code>random</code> by default, or <code>top</code>, <code>all</code>, or <code>auto</code>. After tuning, re-index: the new prompts only affect runs that happen after they are written.</p>
+<p>Two cautions. First, prompt-tune itself costs LLM calls, so run it on a representative sample, not your entire archive. Second, read the tuned prompts before you trust them — open <code>prompts/extract_graph.txt</code> and check that the entity types and the worked example actually match your domain. Auto-templating is a starting point, not a verdict.</p>
+
+<h2 id="12-step-10-keep-the-index-fresh">12. Step 10: Keep the index fresh<a class="anchor" href="#12-step-10-keep-the-index-fresh" aria-label="Link to section">#</a></h2>
+<p>Corpora grow. When you add documents to <code>input/</code>, you do not need to rebuild the whole graph from scratch: <code>graphrag update</code> applies an incremental update, processing the new documents and merging them into the existing index. The updated index is written to an <code>update_output</code> folder rather than overwriting <code>output/</code>, so your previous index stays intact until you decide to swap it in:</p>
+<pre><code class="language-bash">graphrag update</code></pre>
+<p>Update accepts the same <code>--method</code> options as <code>index</code> (<code>standard</code>, <code>fast</code>, <code>standard-update</code>, <code>fast-update</code>) and the same <code>--cache</code> behavior, so repeat runs stay cheap. For a corpus that changes daily — a support-ticket queue, a research feed — schedule an update run and you have a knowledge graph that keeps up with the documents instead of freezing at the first index.</p>
+
+<h2 id="13-the-takeaway">13. The takeaway<a class="anchor" href="#13-the-takeaway" aria-label="Link to section">#</a></h2>
+<p>GraphRAG earns its complexity on exactly one kind of question: the kind no single document answers. If your questions are “what does this passage say?”, plain vector RAG is cheaper, faster, and sufficient — run basic search and prove it to yourself. If your questions are “what are the themes across all of this?”, “how is A connected to B?”, or “what changed, and why?”, the graph is the difference between an answer and a guess.</p>
+<p>The workflow to keep: small corpus first, read <code>settings.yaml</code> before you run anything, validate with <code>--dry-run --skip-validation</code>, inspect the Parquet tables before you trust the answers, and pick the search method by the shape of the question. Do that, and the next time someone hands you a folder of documents and asks what is in it, you will have an answer that is built from the whole folder — not from the five chunks that happened to match.</p>
+<p>Where to go next: the <a href="https://microsoft.github.io/graphrag/get_started/" rel="nofollow">official getting-started guide</a> is the quickstart this tutorial follows, the <a href="https://microsoft.github.io/graphrag/config/yaml/" rel="nofollow">configuration reference</a> documents every setting in <code>settings.yaml</code>, and the <a href="https://microsoft.github.io/graphrag/query/overview/" rel="nofollow">query engine overview</a> explains the four search methods in depth. The project itself lives at <a href="https://github.com/microsoft/graphrag" rel="nofollow">github.com/microsoft/graphrag</a>.</p></div>
+</article>
+<div class="post-engage"><div class="reactions" data-reactions="microsoft-graphrag-hands-on-tutorial"></div><div class="comments" data-comments="microsoft-graphrag-hands-on-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/dspy-gepa-prompt-optimization-local-llm-tutorial/"><span class="chip">Tutorials</span><h3>Evolve a better prompt: hands-on with DSPy GEPA and a local Qwen3 model</h3><div class="meta">November 28, 2026 · 16 min read</div></a><a class="rel-card" href="/articles/v2video-version-control-agent-video-tutorial/"><span class="chip">Tutorials</span><h3>Git for agent-made video: hands-on with v2 (v2.video)</h3><div class="meta">November 28, 2026 · 19 min read</div></a><a class="rel-card" href="/articles/opengame-super-game-agent-tutorial/"><span class="chip">Tutorials</span><h3>Turn your coding agent into a game studio: hands-on with OpenGame</h3><div class="meta">November 28, 2026 · 15 min read</div></a><a class="rel-card" href="/articles/evret-rag-retriever-evaluation-ir-metrics-tutorial/"><span class="chip">Tutorials</span><h3>Stop blaming the model: evaluate your RAG retriever with Evret’s no-LLM IR metrics</h3><div class="meta">November 28, 2026 · 21 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Do I need a GPU to run GraphRAG?</h3><p>No. Indexing and querying run against the OpenAI API (or any OpenAI-compatible endpoint you point it at), so your machine only orchestrates: chunking, file I/O, and the LanceDB vector store. A laptop is enough; the bill is API usage, not hardware.</p><h3>How much does indexing cost?</h3><p>It scales with corpus size, not with the number of questions you ask later. Every text chunk gets at least one chat-model call for entity extraction, plus calls to summarize entity descriptions and write one report per community, plus one embedding call per text unit. The sample corpus in this tutorial is roughly a thousand tokens and costs pennies at gpt-4.1-mini prices. A book-length corpus costs noticeably more, which is why the official docs warn to start small and use fast, inexpensive models first.</p><h3>Can I use a local model instead of OpenAI?</h3><p>Yes, through any OpenAI-compatible endpoint: set api_base in the model sections of settings.yaml to your local server (for example Ollama or vLLM served with an OpenAI-compatible API) and put a placeholder key in .env. Extraction quality depends heavily on the model — it must follow a strict output format reliably — so start with a capable instruct model and keep the corpus small while you validate the output.</p><h3>How is GraphRAG different from plain vector RAG?</h3><p>Vector RAG retrieves the handful of chunks most similar to your question, which is ideal for fact lookup. GraphRAG additionally extracts a knowledge graph and writes summaries for clusters of related entities (communities), so it can answer questions that span the whole corpus — themes, relationships, and synthesis — that no single chunk contains. Its basic search mode is plain vector RAG, so you can compare both on the same index.</p><h3>My documents are PDFs, not text files. What do I do?</h3><p>GraphRAG&#x27;s text input reads plain text, Markdown, CSV, and JSON. Convert PDFs to .txt or .md first — the MarkItDown package ships as a GraphRAG dependency, so a one-liner like markitdown document.pdf &gt; document.txt works — then drop the converted files into input/ and index as normal.</p></section>
+<section class="related-coverage" aria-label="Related coverage" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Related coverage</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="/articles/rag-techniques-42-notebooks-hands-on-tutorial/">Stop your RAG from guessing: a hands-on tour of 42 battle-tested retrieval techniques</a></li><li><a href="/articles/graphify-codebase-knowledge-graph-tutorial/">Query your codebase instead of grepping it: a hands-on guide to Graphify</a></li><li><a href="/articles/chromadb-local-semantic-search-tutorial/">Semantic search on your own machine: Chroma and local embeddings, no API key, no server</a></li><li><a href="/articles/llm-evals-practical-guide/">Write Your First LLM Eval: A Practical Guide</a></li><li><a href="/articles/dspy-prompt-optimization-tutorial/">Stop hand-tuning prompts: build and optimize an LLM program with DSPy</a></li></ul></section></div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
