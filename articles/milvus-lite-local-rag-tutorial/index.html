@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Build a local RAG pipeline with Milvus Lite: embeddings, BM25 hybrid search, and a working Q&amp;A app — AI Frontier Post</title>
+<meta name="description" content="No server, no Docker, no API key: Milvus Lite turns a folder into a vector database with BM25 built in. This tutorial builds a working RAG pipeline on your laptop — embeddings, hybrid search with RRF, metadata filters, and a prompt you can hand to any LLM — and measures each retrieval method on the same question.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/milvus-lite-local-rag-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Build a local RAG pipeline with Milvus Lite: embeddings, BM25 hybrid search, and a working Q&amp;A app">
+<meta property="og:description" content="No server, no Docker, no API key: Milvus Lite turns a folder into a vector database with BM25 built in. This tutorial builds a working RAG pipeline on your laptop — embeddings, hybrid search with RRF, metadata filters, and a prompt you can hand to any LLM — and measures each retrieval method on the same question.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/milvus-lite-local-rag-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/milvus-lite-local-rag-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="article:published_time" content="2026-11-30">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Build a local RAG pipeline with Milvus Lite: embeddings, BM25 hybrid search, and a working Q&A app", "description": "No server, no Docker, no API key: Milvus Lite turns a folder into a vector database with BM25 built in. This tutorial builds a working RAG pipeline on your laptop \u2014 embeddings, hybrid search with RRF, metadata filters, and a prompt you can hand to any LLM \u2014 and measures each retrieval method on the same question.", "datePublished": "2026-11-30", "dateModified": "2026-11-30", "author": {"@type": "Person", "name": "Priya Nair", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/milvus-lite-local-rag-tutorial/"}, "image": "https://aifrontierpost.com/articles/milvus-lite-local-rag-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "HowTo", "name": "Build a local RAG pipeline with Milvus Lite: embeddings, BM25 hybrid search, and a working Q&A app", "description": "No server, no Docker, no API key: Milvus Lite turns a folder into a vector database with BM25 built in. This tutorial builds a working RAG pipeline on your laptop \u2014 embeddings, hybrid search with RRF, metadata filters, and a prompt you can hand to any LLM \u2014 and measures each retrieval method on the same question.", "step": [{"@type": "HowToStep", "name": "Step 1: Install and set up the project", "text": "Create a virtual environment and install pymilvus with the milvus-lite extra plus sentence-transformers, pinned to PyMilvus 3.0.3 and Milvus Lite 3.2.2."}, {"@type": "HowToStep", "name": "Step 2: Load the embedding model and encode your documents", "text": "Load all-MiniLM-L6-v2, which produces 384-dimensional embeddings, and encode the corpus with normalize_embeddings=True so inner product equals cosine similarity."}, {"@type": "HowToStep", "name": "Step 3: Create the collection with a BM25 function", "text": "Declare the schema with dense and sparse vector fields, add a BM25 Function on the text field, and create AUTOINDEX and SPARSE_INVERTED_INDEX indexes."}, {"@type": "HowToStep", "name": "Step 4: Insert and verify", "text": "Insert the documents with their dense vectors; the BM25 function builds sparse vectors automatically. Confirm the row count is 12."}, {"@type": "HowToStep", "name": "Step 5: Dense-only search \u2014 the baseline", "text": "Embed the question and search the dense field to establish the baseline ranking."}, {"@type": "HowToStep", "name": "Step 6: BM25-only search", "text": "Search the sparse field with the raw query text and compare the exact-match ranking."}, {"@type": "HowToStep", "name": "Step 7: Hybrid search with RRF", "text": "Run both requests in one hybrid_search call fused with RRFRanker(60) and compare the merged ranking."}, {"@type": "HowToStep", "name": "Step 8: Add a metadata filter", "text": "Add an expr filter to each hybrid request so only documents in one category are candidates."}, {"@type": "HowToStep", "name": "Step 9: Assemble the RAG prompt and call your model", "text": "Join the top chunks into a grounded prompt and send it to any chat model; this is the only step that needs an API key."}, {"@type": "HowToStep", "name": "Step 10: Moving to production", "text": "Change the connection URI to reach Standalone, Distributed, or Zilliz Cloud, or export with milvus-lite dump."}]}</script><script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Do I need a GPU, an API key, or Docker for any of this?", "acceptedAnswer": {"@type": "Answer", "text": "No. Everything through Step 9 runs on CPU with free local libraries. Only the final language-model call needs a key, and you can point the assembled prompt at any chat model \u2014 including a local one."}}, {"@type": "Question", "name": "Why are the BM25 scores negative?", "acceptedAnswer": {"@type": "Answer", "text": "Milvus negates the BM25 score to present it as a distance, so the most negative value is the best match and results arrive sorted with the best first. Only the rank order matters, not the sign."}}, {"@type": "Question", "name": "Can I swap the embedding model?", "acceptedAnswer": {"@type": "Answer", "text": "Yes \u2014 any sentence-transformers model works, but set the collection's dim to that model's output size and rebuild the collection. Vectors from one model cannot be searched with another's; bge-small-en-v1.5 is also 384-dimensional, while bge-base-en-v1.5 is 768."}}, {"@type": "Question", "name": "What breaks first as my corpus grows?", "acceptedAnswer": {"@type": "Answer", "text": "Single-process writes and laptop disk and memory: Lite is designed for local workloads. Move the same MilvusClient code to Standalone or Distributed by changing the connection URI, or export with milvus-lite dump."}}, {"@type": "Question", "name": "How do I know hybrid search is actually better for my data?", "acceptedAnswer": {"@type": "Answer", "text": "Measure it: build a small set of questions with known-good documents and compute recall at k for dense-only, BM25-only, and hybrid. In Microsoft's Azure AI Search tests, hybrid beat both single methods on customer data; your query mix is the final judge."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Build a local RAG pipeline with Milvus Lite: embeddings, BM25 hybrid search, and a working Q&amp;A app</h1>
+<p class="lede">No server, no Docker, no API key: Milvus Lite turns a folder into a vector database with BM25 built in. This tutorial builds a working RAG pipeline on your laptop — embeddings, hybrid search with RRF, metadata filters, and a prompt you can hand to any LLM — and measures each retrieval method on the same question.</p>
+<div class="byline"><span class="avatar">PN</span><span class="who"><b>Priya Nair</b><span>Research Editor · November 30, 2026 · 15 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Milvus Lite 3.2.2 (PyMilvus 3.0.3) turns a folder into a vector database: point MilvusClient at a .db path, declare a BM25 function on your text field, and dense plus keyword search fuse in one hybrid_search call with RRF. On a 12-document test corpus, dense-only search ranked a near-miss first, BM25-only ranked the exact-match document first, and hybrid search returned the best mix of both — in about 10 seconds on CPU, with no server, GPU, or API key.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem">
+    <li>Milvus Lite 3.2.2 with PyMilvus 3.0.3; Python 3.10+. No server, Docker, GPU, or API key needed.</li>
+    <li>all-MiniLM-L6-v2 produces 384-dimensional embeddings — normalize them when searching with inner product.</li>
+    <li>A BM25 Function on the text field builds sparse vectors automatically on insert; there is no second engine to sync.</li>
+    <li>hybrid_search fuses dense and BM25 lists with RRF (default k=60); each request can carry its own metadata filter.</li>
+    <li>BM25 scores come back negative in Milvus — the most negative value is the best match; only the order matters.</li>
+    <li>Verified end to end: 12 documents embedded, inserted, and searched in 10.4 seconds on CPU.</li>
+</ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/milvus-lite-local-rag-tutorial/cover.webp" alt="Illustration of a local RAG pipeline: a laptop running a vector database, documents flowing into vector points, and a magnifying glass over ranked results"><figcaption>AI-generated illustration: a local RAG pipeline on a laptop — documents in, ranked answers out.</figcaption></figure>
+<div class="article-body"><p>Most RAG tutorials stop at the retrieval step — or they start with a hosted vector database that wants an account, an API key, and a credit card before you have written a line of code. Milvus Lite skips all of that: it is the same Milvus engine packaged as a Python library, storing vectors in a folder on your laptop. No server, no Docker, no key. And since the 3.x release, it ships with BM25 full-text search built in, so the hybrid search that usually takes two systems and a synchronization job is a single function call.</p>
+<p>This tutorial builds a complete local RAG pipeline with it — embeddings, hybrid search, metadata filters, and a prompt you can hand to any language model — and measures each retrieval method on the same question, so you can see what each one actually contributes. Every command and code block below was run end to end; the outputs shown are the real ones.</p>
+<h2 id="what-youll-need">What you'll need<a class="anchor" href="#what-youll-need" aria-label="Link to section">#</a></h2>
+<ul><li><strong>Python 3.10 or newer</strong> and <code>pip</code>. No GPU, no Docker, no accounts.</li><li><strong>About 1 GB of free disk</strong> — the Python packages (PyTorch plus the embedding model) are the heavy part.</li><li><strong>10 minutes.</strong> The full script runs in about 10 seconds on CPU once the packages are installed.</li><li><strong>Versions used here:</strong> PyMilvus 3.0.3, Milvus Lite 3.2.2, sentence-transformers 6.3.0, Python 3.12.</li></ul>
+<h2 id="step-1-install-and-set-up-the-project">Step 1: Install and set up the project<a class="anchor" href="#step-1-install-and-set-up-the-project" aria-label="Link to section">#</a></h2>
+<p>Create an isolated environment and install the three packages. The <code>milvus-lite</code> extra is what gives PyMilvus its local backend; installing <code>pymilvus</code> alone does not include it.</p>
+<pre><code class="language-bash">python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install "pymilvus[milvus-lite]==3.0.3" "milvus-lite==3.2.2" sentence-transformers</code></pre>
+<p>On Windows, name <code>milvus-lite</code> explicitly (as above) because pip skips the extra there. Verify the install before going further:</p>
+<pre><code class="language-bash">python -c "import pymilvus; print(pymilvus.__version__)"
+# 3.0.3</code></pre>
+<h2 id="step-2-load-the-embedding-model-and-encode-your-documents">Step 2: Load the embedding model and encode your documents<a class="anchor" href="#step-2-load-the-embedding-model-and-encode-your-documents" aria-label="Link to section">#</a></h2>
+<p>The embedding model turns text into dense vectors. This tutorial uses <code>all-MiniLM-L6-v2</code> — small, fast on CPU, and a standard default for local RAG. It produces 384-dimensional vectors, a number that matters in the next step because the collection's vector field must declare the same dimension.</p>
+<pre><code class="language-python">from sentence_transformers import SentenceTransformer
+
+model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
+texts = [d["text"] for d in DOCS]
+vectors = model.encode(texts, normalize_embeddings=True)
+print(vectors.shape)  # (12, 384)</code></pre>
+<p>Two details worth getting right. First, <code>normalize_embeddings=True</code>: the collection will use inner-product search, and with normalized vectors inner product equals cosine similarity, so the closest vectors are the most similar in meaning. Second, the corpus. For this tutorial it is twelve short documents about Milvus, retrieval, and RAG — small enough to read, varied enough that the three search methods return visibly different results:</p>
+<pre><code class="language-python">DOCS = [
+    {"title": "What Milvus Lite is", "category": "milvus",
+     "text": "Milvus Lite is a lightweight local backend for the Milvus Python SDK. It stores vectors in a local directory, needs no server or Docker, and is designed for development and small workloads on a laptop."},
+    {"title": "MilvusClient basics", "category": "milvus",
+     "text": "MilvusClient is the Python SDK entry point. Pass a local path ending in .db to open a Milvus Lite database, or pass a server URI and token to connect to Milvus Standalone, Distributed, or Zilliz Cloud with the same API."},
+    {"title": "Dense vectors and embeddings", "category": "retrieval",
+     "text": "A dense vector is a list of floating point numbers that represents the meaning of a piece of text. An embedding model such as all-MiniLM-L6-v2 turns each document into a 384-dimensional vector, and similar meanings land close together in that space."},
+    {"title": "Cosine similarity and inner product", "category": "retrieval",
+     "text": "Vector search ranks documents by a similarity metric. With normalized embeddings, inner product equals cosine similarity, so the closest vectors are the most similar in meaning. Milvus supports inner product, cosine, and L2 distance."},
+    {"title": "BM25 keyword search", "category": "retrieval",
+     "text": "BM25 is a classic ranking function for keyword search. It scores documents by how often the query terms appear, adjusted for document length, so exact terms such as product codes and error messages match even when no synonym is involved."},
+    {"title": "Reciprocal rank fusion", "category": "retrieval",
+     "text": "Reciprocal rank fusion, or RRF, merges ranked lists from different retrievers. Each hit scores one over k plus its rank in each list, with k usually 60, and the scores are summed. No score calibration is needed because only ranks are combined."},
+    {"title": "Hybrid search in Milvus", "category": "milvus",
+     "text": "Milvus hybrid search runs a dense vector request and a BM25 full-text request in one call and fuses them with RRF or a weighted ranker. The BM25 function builds sparse vectors automatically on insert, so there is no second search engine to keep in sync."},
+    {"title": "Chunking documents for RAG", "category": "rag",
+     "text": "Retrieval augmented generation works best on short chunks of 100 to 300 words. Split long documents at paragraph or heading boundaries, keep each chunk self-contained, and store the source title with every chunk so the answer can cite it."},
+    {"title": "Metadata filtering", "category": "milvus",
+     "text": "Milvus collections hold scalar fields alongside vectors, and search requests accept filter expressions such as category equals retrieval. Filters run before the vector search, so multi-tenant rules and access control are enforced inside the query."},
+    {"title": "When to use Milvus Standalone", "category": "milvus",
+     "text": "Move from Milvus Lite to Milvus Standalone or Distributed when the data no longer fits on one laptop, when several processes must write at once, or when you need authentication, roles, and high availability. The MilvusClient code stays the same; only the connection URI changes."},
+    {"title": "Evaluating retrieval quality", "category": "rag",
+     "text": "Measure retrieval with recall at k and nDCG on a small set of questions with known good documents. Compare dense-only, BM25-only, and hybrid search on the same questions before choosing a strategy, because the winner depends on the query mix."},
+    {"title": "Prompt assembly for RAG", "category": "rag",
+     "text": "A RAG answer prompt contains the user question plus the retrieved chunks, each labelled with its source. Instruct the model to answer only from the supplied context and to say it does not know when the context has no answer, which keeps hallucinations down."},
+]</code></pre>
+<p>For real documents, chunk first: split long files into 100–300-word pieces at paragraph or heading boundaries, keep each chunk self-contained, and store the source title with every chunk so answers can cite it.</p>
+<h2 id="step-3-create-the-collection-with-a-bm25-function">Step 3: Create the collection with a BM25 function<a class="anchor" href="#step-3-create-the-collection-with-a-bm25-function" aria-label="Link to section">#</a></h2>
+<p>This is the step that makes the tutorial work. The schema declares the usual fields — an auto-generated id, title and category text, the document text, and a 384-dimensional dense vector — plus a sparse vector field and a <strong>BM25 Function</strong> that fills it automatically from the text field on every insert.</p>
+<pre><code class="language-python">from pymilvus import MilvusClient, DataType, Function, FunctionType
+
+client = MilvusClient("./milvus_rag.db")
+
+schema = client.create_schema()
+schema.add_field("id", DataType.INT64, is_primary=True, auto_id=True)
+schema.add_field("title", DataType.VARCHAR, max_length=200)
+schema.add_field("category", DataType.VARCHAR, max_length=50)
+schema.add_field("text", DataType.VARCHAR, max_length=2000, enable_analyzer=True)
+schema.add_field("dense", DataType.FLOAT_VECTOR, dim=384)
+schema.add_field("sparse", DataType.SPARSE_FLOAT_VECTOR)
+schema.add_function(Function(
+    name="bm25", input_field_names=["text"],
+    output_field_names=["sparse"], function_type=FunctionType.BM25))
+
+index_params = client.prepare_index_params()
+index_params.add_index("dense", index_type="AUTOINDEX", metric_type="IP")
+index_params.add_index("sparse", index_type="SPARSE_INVERTED_INDEX", metric_type="BM25")
+
+client.create_collection("docs", schema=schema, index_params=index_params)</code></pre>
+<p>Three things to notice. <code>enable_analyzer=True</code> on the text field turns on Milvus's built-in text analysis, which tokenizes the text for BM25. The dense index uses <code>AUTOINDEX</code> with inner-product distance, matching the normalized embeddings from Step 2. And in Milvus Lite 3.x, the <code>./milvus_rag.db</code> path is a <em>directory</em> holding the database files, not a single file — reopen it with the same path later. One process owns a database directory at a time, and concurrent writes to the same collection are not supported, so treat Lite as a single-writer local store.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/milvus-lite-local-rag-tutorial/img2.webp" alt="Diagram of the RAG pipeline: documents become embeddings, are stored in Milvus Lite with vectors and a keyword index, then hybrid search returns a ranked list for the answer"><figcaption>AI-generated illustration: the pipeline this tutorial builds, from documents to a ranked answer.</figcaption></figure>
+<h2 id="step-4-insert-and-verify">Step 4: Insert and verify<a class="anchor" href="#step-4-insert-and-verify" aria-label="Link to section">#</a></h2>
+<p>Insert the twelve documents. Notice the rows carry no <code>sparse</code> value — the BM25 function computes it from <code>text</code> during the insert:</p>
+<pre><code class="language-python">data = [{"title": d["title"], "category": d["category"], "text": d["text"],
+         "dense": vectors[i].tolist()} for i, d in enumerate(DOCS)]
+res = client.insert(collection_name="docs", data=data)
+print(res["insert_count"])  # 12
+print(client.get_collection_stats("docs")["row_count"])  # 12</code></pre>
+<p>Both numbers come back as 12, confirming the collection holds every document. From here on, every search in this tutorial runs against this collection.</p>
+<h2 id="step-5-dense-only-search-the-baseline">Step 5: Dense-only search — the baseline<a class="anchor" href="#step-5-dense-only-search-the-baseline" aria-label="Link to section">#</a></h2>
+<p>Start with plain vector search so the later methods have something to beat. Embed the question with the same model, then search the dense field:</p>
+<pre><code class="language-python">query = "How do I combine keyword search and vector search in one query?"
+qvec = model.encode([query], normalize_embeddings=True)[0].tolist()
+
+res = client.search(collection_name="docs", data=[qvec],
+                    limit=3, output_fields=["title", "category"])
+for hit in res[0]:
+    print(f"{hit['distance']:.4f}  [{hit['entity']['category']}] {hit['entity']['title']}")</code></pre>
+<pre><code>0.4216  [milvus] Metadata filtering
+0.4090  [retrieval] Cosine similarity and inner product
+0.4077  [milvus] Hybrid search in Milvus</code></pre>
+<p>The right document is in the list — third — but the top hit is a near-miss about metadata filtering. Dense search understood the question's meaning, yet with only twelve documents the ranking is noisy: the distances are inner products on normalized vectors, so closer to 1 means more similar, and here the top three sit within 0.014 of each other. Keep that in mind when you read the hybrid result below.</p>
+<h2 id="step-6-bm25-only-search">Step 6: BM25-only search<a class="anchor" href="#step-6-bm25-only-search" aria-label="Link to section">#</a></h2>
+<p>Now the other half: search the sparse field with the raw query text, no embedding involved. Milvus scores it with the BM25 values the function built at insert time:</p>
+<pre><code class="language-python">res = client.search(collection_name="docs", data=[query],
+                    anns_field="sparse", limit=3,
+                    output_fields=["title", "category"])
+for hit in res[0]:
+    print(f"{hit['distance']:.4f}  [{hit['entity']['category']}] {hit['entity']['title']}")</code></pre>
+<pre><code>-7.4525  [retrieval] BM25 keyword search
+-5.6076  [milvus] Hybrid search in Milvus
+-5.1160  [milvus] Metadata filtering</code></pre>
+<p>BM25 ranks the exact-match document first: the query literally contains the words "keyword search", and the "BM25 keyword search" document contains them too. Two things about the numbers. First, BM25 scores come back <em>negative</em> — Milvus negates the BM25 score to present it as a distance, so the most negative value is the best match; only the order matters. Second, BM25 is blind to meaning: it would rank a document containing the words "vector search" above a better document that says the same thing with different words. That is exactly the gap dense search fills, and why the two belong together.</p>
+<h2 id="step-7-hybrid-search-with-rrf">Step 7: Hybrid search with RRF<a class="anchor" href="#step-7-hybrid-search-with-rrf" aria-label="Link to section">#</a></h2>
+<p>Hybrid search runs both requests in one call and fuses the two ranked lists with reciprocal rank fusion. Each hit scores <code>1 / (60 + rank)</code> in each list it appears in, and the scores are summed — the smoothing constant 60 is the default. Because only ranks are combined, no score calibration is needed between the two very different scoring systems:</p>
+<pre><code class="language-python">from pymilvus import AnnSearchRequest, RRFRanker
+
+reqs = [AnnSearchRequest([qvec], "dense", {"metric_type": "IP"}, limit=10),
+        AnnSearchRequest([query], "sparse", {}, limit=10)]
+res = client.hybrid_search(collection_name="docs", reqs=reqs,
+                           ranker=RRFRanker(60), limit=3,
+                           output_fields=["title", "text", "category"])
+for hit in res[0]:
+    print(f"{hit['distance']:.4f}  [{hit['entity']['category']}] {hit['entity']['title']}")</code></pre>
+<pre><code>0.0323  [milvus] Metadata filtering
+0.0320  [milvus] Hybrid search in Milvus
+0.0318  [retrieval] BM25 keyword search</code></pre>
+<p>The fused top three now contains the best of both methods: the dense list's near-miss, the document that actually answers the question, and the BM25 list's exact match. The two lists disagreed — dense put "Hybrid search in Milvus" third, BM25 put it second — and RRF reconciled them into a single ranked list without you tuning any weights. If you do want to tilt the balance, Milvus also offers a weighted ranker that normalizes each path's scores and applies per-path weights; research cited on Milvus's hybrid search page found weighted fusion beats RRF when you have a small labeled set to tune on.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/milvus-lite-local-rag-tutorial/img3.webp" alt="Illustration of hybrid search: a keyword search path and a semantic search path merging into one ranked list of documents"><figcaption>AI-generated illustration: keyword search and semantic search merge into one ranked list.</figcaption></figure>
+<h2 id="step-8-add-a-metadata-filter">Step 8: Add a metadata filter<a class="anchor" href="#step-8-add-a-metadata-filter" aria-label="Link to section">#</a></h2>
+<p>Real collections are rarely one flat pile of documents — they have tenants, owners, document types. Each hybrid request can carry its own filter expression, applied <em>before</em> the vector search, so the filter is enforced inside the query rather than by trimming results afterwards:</p>
+<pre><code class="language-python">reqs = [AnnSearchRequest([qvec], "dense", {"metric_type": "IP"}, limit=10,
+                         expr="category == 'retrieval'"),
+        AnnSearchRequest([query], "sparse", {}, limit=10,
+                         expr="category == 'retrieval'")]
+res = client.hybrid_search(collection_name="docs", reqs=reqs,
+                           ranker=RRFRanker(60), limit=3,
+                           output_fields=["title", "text", "category"])
+for hit in res[0]:
+    print(f"{hit['distance']:.4f}  [{hit['entity']['category']}] {hit['entity']['title']}")</code></pre>
+<pre><code>0.0325  [retrieval] Cosine similarity and inner product
+0.0325  [retrieval] BM25 keyword search
+0.0315  [retrieval] Dense vectors and embeddings</code></pre>
+<p>Every result now carries the <code>retrieval</code> category, and the ranking reshuffles accordingly — the filter changes which documents are candidates, not just which ones are displayed. This is the mechanism you would use for per-user or per-tenant scoping in a real app: one collection, one query, with the access rule in the <code>expr</code>.</p>
+<h2 id="step-9-assemble-the-rag-prompt-and-call-your-model">Step 9: Assemble the RAG prompt and call your model<a class="anchor" href="#step-9-assemble-the-rag-prompt-and-call-your-model" aria-label="Link to section">#</a></h2>
+<p>Retrieval is done; generation is a handoff. Join the top chunks, each labelled with its source title, into a prompt that tells the model to answer only from the supplied context:</p>
+<pre><code class="language-python">context = "\n\n".join(
+    f"[{h['entity']['title']}] {h['entity']['text']}" for h in res[0])
+prompt = (
+    "Answer the question using only the context below. "
+    "If the context does not contain the answer, say so.\n\n"
+    f"Context:\n{context}\n\nQuestion: {query}\nAnswer:")
+print(prompt)</code></pre>
+<pre><code>Answer the question using only the context below. If the context does not contain the answer, say so.
+
+Context:
+[Cosine similarity and inner product] Vector search ranks documents by a similarity metric. With normalized embeddings, inner product equals cosine similarity, so the closest vectors are the most similar in meaning. Milvus supports inner product, cosine, and L2 distance.
+
+[BM25 keyword search] BM25 is a classic ranking function for keyword search. It scores documents by how often the query terms appear, adjusted for document length, so exact terms such as product codes and error messages match even when no synonym is involved.
+
+[Dense vectors and embeddings] A dense vector is a list of floating point numbers that represents the meaning of a piece of text. An embedding model such as all-MiniLM-L6-v2 turns each document into a 384-dimensional vector, and similar meanings land close together in that space.
+
+Question: How do I combine keyword search and vector search in one query?
+Answer:</code></pre>
+<p>That prompt is the entire contract between retrieval and generation. Send it to any chat model — this is the only step that needs an API key, and the retrieval half does not care which model answers:</p>
+<pre><code class="language-python">from openai import OpenAI
+
+client = OpenAI()  # needs OPENAI_API_KEY
+answer = client.chat.completions.create(
+    model="gpt-6.2-sol",
+    messages=[{"role": "user", "content": prompt}],
+)
+print(answer.choices[0].message.content)</code></pre>
+<p>Swap in any model you like, including a local one served through an OpenAI-compatible endpoint — the blog's <a href="/articles/ollama-local-llm-hands-on-tutorial/">Ollama tutorial</a> covers that setup. When you are done, close the client so the database lock is released: <code>client.close()</code>.</p>
+<h2 id="step-10-moving-to-production">Step 10: Moving to production<a class="anchor" href="#step-10-moving-to-production" aria-label="Link to section">#</a></h2>
+<p>Lite is for local workloads, and the docs are explicit about its limits: one process owns a database directory, writes to a collection must be serialized, and there is no authentication, roles, or TLS, no binary, float16, bfloat16, or int8 vector fields, and no product-quantization indexes. When any of those stops being acceptable, you do not rewrite the pipeline — you change the connection. The same <code>MilvusClient</code> code works against Milvus Standalone, Distributed, or Zilliz Cloud by passing a server URI and token instead of a <code>.db</code> path:</p>
+<pre><code class="language-python">client = MilvusClient(uri="http://localhost:19530", token="root:Milvus")</code></pre>
+<p>To carry your data with you, export the collection with the documented dump tool (install the bulk-writer extra first, and close the client so the lock is released):</p>
+<pre><code class="language-bash">python -m pip install "pymilvus[bulk_writer]==3.0.3"
+milvus-lite dump -d ./milvus_rag.db -c docs -p ./data_dir</code></pre>
+<p>The dump writes Milvus BulkWriter JSON files you can import into a self-hosted deployment or Zilliz Cloud. And before you scale anything, measure: build a small set of questions with known-good documents, compute recall at k for dense-only, BM25-only, and hybrid, and let the numbers pick the strategy. The published evidence points the same way — in Microsoft's Azure AI Search tests, summarized on Milvus's hybrid search page, hybrid search beat keyword-only and vector-only retrieval on customer data (NDCG@3 of 48.4 versus 40.6 and 43.8), and Anthropic reported that combining contextual embeddings with contextual BM25 cut its top-20 retrieval failure rate from 5.7% to 2.9%. Hybrid is the default for a reason, but your query mix is the final judge.</p>
+<h2 id="which-approach-should-you-use">Which approach should you use?<a class="anchor" href="#which-approach-should-you-use" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>Situation</th><th>Best method</th></tr></thead><tbody><tr><td>Queries are paraphrases, synonyms, "meaning" questions</td><td>Dense-only search</td></tr><tr><td>Queries contain exact codes, names, or error strings</td><td>BM25-only search</td></tr><tr><td>Mixed real-world traffic, unknown split</td><td>Hybrid search with RRF (the default)</td></tr><tr><td>One path should dominate (e.g. catalog SKUs)</td><td>Hybrid search with a weighted ranker</td></tr><tr><td>Multi-tenant or per-user documents</td><td>Hybrid search with a per-request <code>expr</code> filter</td></tr><tr><td>100k+ documents, concurrent writers, auth</td><td>Milvus Standalone, Distributed, or Zilliz Cloud</td></tr></tbody></table></div>
+<h2 id="the-takeaway">The takeaway<a class="anchor" href="#the-takeaway" aria-label="Link to section">#</a></h2>
+<p>A RAG pipeline does not need infrastructure to be real. Milvus Lite gives you a genuine vector database — dense search, built-in BM25, hybrid fusion, metadata filters — as a Python library call, and the whole pipeline runs on a laptop in about ten seconds with no server, GPU, or API key. Start with hybrid search and RRF as the default, add per-request filters when your documents gain owners, measure recall on your own questions before tuning anything, and when the corpus outgrows the laptop, change the connection string — not the code.</p></div>
+</article>
+<div class="post-engage"><div class="reactions" data-reactions="milvus-lite-local-rag-tutorial"></div><div class="comments" data-comments="milvus-lite-local-rag-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/cc-switch-provider-manager-tutorial/"><span class="chip">Tutorials</span><h3>CC Switch, hands-on: run Claude Code, Codex, and Gemini CLI on any provider from one switchboard</h3><div class="meta">November 30, 2026 · 20 min read</div></a><a class="rel-card" href="/articles/captae-local-media-downloader-mcp-tutorial/"><span class="chip">Tutorials</span><h3>Captae, hands-on: a local media downloader your AI assistant can drive</h3><div class="meta">November 29, 2026 · 16 min read</div></a><a class="rel-card" href="/articles/antialgorithm-creative-originality-tutorial/"><span class="chip">Tutorials</span><h3>Stop getting the same poster as everyone else: hands-on with antialgorithm, the skill that pushes your agent off the average</h3><div class="meta">November 29, 2026 · 15 min read</div></a><a class="rel-card" href="/articles/openworker-andrew-ng-desktop-ai-coworker-tutorial/"><span class="chip">Tutorials</span><h3>Andrew Ng&#x27;s OpenWorker, hands-on: a desktop AI coworker that runs on your model, your machine</h3><div class="meta">November 29, 2026 · 17 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions">
+<h2>Frequently asked questions</h2>
+<h3>Do I need a GPU, an API key, or Docker for any of this?</h3>
+<p>No. Everything through Step 9 runs on CPU with free local libraries. Only the final language-model call needs a key, and you can point the assembled prompt at any chat model — including a local one.</p>
+<h3>Why are the BM25 scores negative?</h3>
+<p>Milvus negates the BM25 score to present it as a distance, so the most negative value is the best match and results arrive sorted with the best first. Only the rank order matters, not the sign.</p>
+<h3>Can I swap the embedding model?</h3>
+<p>Yes — any sentence-transformers model works, but set the collection&#x27;s dim to that model&#x27;s output size and rebuild the collection. Vectors from one model cannot be searched with another&#x27;s; bge-small-en-v1.5 is also 384-dimensional, while bge-base-en-v1.5 is 768.</p>
+<h3>What breaks first as my corpus grows?</h3>
+<p>Single-process writes and laptop disk and memory: Lite is designed for local workloads. Move the same MilvusClient code to Standalone or Distributed by changing the connection URI, or export with milvus-lite dump.</p>
+<h3>How do I know hybrid search is actually better for my data?</h3>
+<p>Measure it: build a small set of questions with known-good documents and compute recall at k for dense-only, BM25-only, and hybrid. In Microsoft&#x27;s Azure AI Search tests, hybrid beat both single methods on customer data; your query mix is the final judge.</p>
+</section>
+<section class="related-coverage" aria-label="Related coverage" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Related coverage</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="/articles/lancedb-hybrid-search-local-rag-tutorial/">Hybrid search with LanceDB: fix the exact-match misses in your local RAG pipeline</a></li><li><a href="/articles/chromadb-local-semantic-search-tutorial/">Semantic search on your own machine: Chroma and local embeddings, no API key, no server</a></li><li><a href="/articles/qdrant-local-vector-database-tutorial/">Give your RAG pipeline a real vector database: Qdrant, hybrid search, and filters, hands-on</a></li><li><a href="/articles/evret-rag-retriever-evaluation-ir-metrics-tutorial/">Stop blaming the model: evaluate your RAG retriever with Evret’s no-LLM IR metrics</a></li><li><a href="/articles/microsoft-graphrag-hands-on-tutorial/">Microsoft GraphRAG, hands-on: turn your documents into a knowledge graph you can interrogate</a></li></ul></section></div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
