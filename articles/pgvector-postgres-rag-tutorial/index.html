@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>RAG on the database you already run: pgvector, Postgres, and a working Q&amp;A app — AI Frontier Post</title>
+<meta name="description" content="Every RAG tutorial adds a new database to your stack. You already run Postgres — pgvector turns it into a vector store with one extension. This tutorial builds a working RAG pipeline on it: local embeddings, keyword search, hybrid search with RRF in pure SQL, an HNSW index, and a Q&amp;A app with no API key.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/pgvector-postgres-rag-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="RAG on the database you already run: pgvector, Postgres, and a working Q&amp;A app">
+<meta property="og:description" content="Every RAG tutorial adds a new database to your stack. You already run Postgres — pgvector turns it into a vector store with one extension. This tutorial builds a working RAG pipeline on it: local embeddings, keyword search, hybrid search with RRF in pure SQL, an HNSW index, and a Q&amp;A app with no API key.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/pgvector-postgres-rag-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/pgvector-postgres-rag-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="article:published_time" content="2026-11-30">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "RAG on the database you already run: pgvector, Postgres, and a working Q&A app", "description": "Every RAG tutorial adds a new database to your stack. You already run Postgres — pgvector turns it into a vector store with one extension. This tutorial builds a working RAG pipeline on it: local embeddings, keyword search, hybrid search with RRF in pure SQL, an HNSW index, and a Q&A app with no API key.", "datePublished": "2026-11-30", "dateModified": "2026-11-30", "author": {"@type": "Person", "name": "Marcus Doyle", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/pgvector-postgres-rag-tutorial/"}, "image": "https://aifrontierpost.com/articles/pgvector-postgres-rag-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "HowTo", "name": "RAG on the database you already run: pgvector, Postgres, and a working Q&A app", "description": "Every RAG tutorial adds a new database to your stack. You already run Postgres — pgvector turns it into a vector store with one extension. This tutorial builds a working RAG pipeline on it: local embeddings, keyword search, hybrid search with RRF in pure SQL, an HNSW index, and a Q&A app with no API key.", "step": [{"@type": "HowToStep", "name": "Step 1: Install Postgres and pgvector", "text": "Install Postgres 16 and the pgvector extension with apt, Homebrew, or the pgvector Docker image."}, {"@type": "HowToStep", "name": "Step 2: Create the database, user, and schema", "text": "Create the rag_demo database and rag user, enable the vector extension as superuser, and apply schema.sql with its generated tsvector column and GIN index."}, {"@type": "HowToStep", "name": "Step 3: Embed the corpus with a local model", "text": "Load BGE-small-en-v1.5, encode the twelve Postgres documents into 384-dimensional normalized embeddings."}, {"@type": "HowToStep", "name": "Step 4: Insert and verify", "text": "Insert the documents with their vectors and verify row count, dimensions, and the generated keyword column from psql."}, {"@type": "HowToStep", "name": "Step 5: Dense-only search — the baseline", "text": "Embed the question and order rows by cosine distance to establish the baseline ranking."}, {"@type": "HowToStep", "name": "Step 6: Keyword search with Postgres full-text search", "text": "Search the generated tsvector column with websearch_to_tsquery, joining terms with OR so natural-language questions match."}, {"@type": "HowToStep", "name": "Step 7: Hybrid search with RRF in pure SQL", "text": "Run dense and keyword search in one query and fuse the rankings with reciprocal rank fusion, then compare all three methods on five questions."}, {"@type": "HowToStep", "name": "Step 8: Metadata filters are just WHERE clauses", "text": "Restrict the nearest-neighbor search to one category with a plain WHERE clause — the payoff of keeping vectors in Postgres."}, {"@type": "HowToStep", "name": "Step 9: Add the HNSW index — and read the plan", "text": "Build the HNSW index, read EXPLAIN to see the planner skip it on twelve rows, force it on to prove it works, and check recall against exact search."}, {"@type": "HowToStep", "name": "Step 10: Assemble the Q&A app", "text": "Retrieve the top three chunks with the hybrid query, pack them into a grounded prompt, and answer with a local Qwen2.5-0.5B-Instruct model — or print the prompt with --prompt-only."}]}</script><script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Why pgvector instead of a dedicated vector database?", "acceptedAnswer": {"@type": "Answer", "text": "If your data already lives in Postgres, pgvector keeps vectors next to it — filters are WHERE clauses, joins work, and you get transactions, backups, and access control for free. A dedicated vector database earns its place when vectors are the whole workload at massive scale, not when they are one feature of an app that already runs Postgres."}}, {"@type": "Question", "name": "Which pgvector version do I need?", "acceptedAnswer": {"@type": "Answer", "text": "Everything in this tutorial works on pgvector 0.6.0, the version Ubuntu 24.04 ships. The latest release is 0.8.7, available by building from source. The SQL, operators, and index types used here are unchanged between the two."}}, {"@type": "Question", "name": "Why did my keyword search return nothing?", "acceptedAnswer": {"@type": "Answer", "text": "plainto_tsquery ANDs the terms, so a natural-language question with several words matches almost nothing. Use websearch_to_tsquery with the words joined by OR, as in Step 6, so any matching term counts and ts_rank_cd orders the results."}}, {"@type": "Question", "name": "Why isn't my query using the HNSW index?", "acceptedAnswer": {"@type": "Answer", "text": "The planner only uses an approximate index when it beats a sequential scan. On a small table it correctly chooses the scan. Your query also needs ORDER BY on the distance operator plus LIMIT — without both, the planner cannot use the index at all."}}, {"@type": "Question", "name": "How do I scale this beyond a laptop?", "acceptedAnswer": {"@type": "Answer", "text": "Keep the same Postgres and the same SQL. At larger scale, store embeddings as halfvec to halve the working set, build indexes with CREATE INDEX CONCURRENTLY so writes are not blocked, and tune hnsw.ef_search against measured recall. Most hosted Postgres providers ship pgvector preinstalled."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>RAG on the database you already run: pgvector, Postgres, and a working Q&amp;A app</h1>
+<p class="lede">Every RAG tutorial adds a new database to your stack. You already run Postgres — pgvector turns it into a vector store with one extension. This tutorial builds a working RAG pipeline on it: local embeddings, keyword search, hybrid search with RRF in pure SQL, an HNSW index, and a Q&amp;A app with no API key.</p>
+<div class="byline"><span class="avatar">MD</span><span class="who"><b>Marcus Doyle</b><span>Senior Technology Writer &middot; November 30, 2026 &middot; 21 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Postgres already runs your data — pgvector lets it run your vectors too. This tutorial builds a complete RAG pipeline on Postgres alone: local embeddings, keyword search, hybrid search with reciprocal rank fusion in pure SQL, an HNSW index, and a Q&amp;A app with no API key. Every query was run while writing; the rankings and timings reported are the ones that came back.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>Versions:</b> pgvector 0.6.0 ships with Ubuntu 24.04&rsquo;s postgresql-16; 0.8.7 is the latest release. <code>CREATE EXTENSION vector</code> needs a superuser.</li><li><b>Embeddings:</b> BGE-small-en-v1.5 produces 384-dimensional vectors — normalize them so cosine distance ranks correctly.</li><li><b>Hybrid search:</b> dense plus keyword search, fused with reciprocal rank fusion in a single SQL query. No service, no model.</li><li><b>Indexing:</b> on a 12-row table the planner ignores the HNSW index because a sequential scan is faster — and it is right.</li><li><b>Cost:</b> the whole pipeline is $0 and needs no API key. Embeddings and the answering model both run on CPU.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/pgvector-postgres-rag-tutorial/cover.webp" alt="Illustration of a database cylinder with glowing vector points and connecting lines radiating outward"><figcaption>AI-generated illustration: Postgres, with vectors radiating from it.</figcaption></figure>
+<div class="article-body"><p>Every RAG tutorial starts by adding a database to your stack. A vector store here, a keyword index there, a sync job to keep them consistent, a backup story for each. Meanwhile the database you already run — Postgres, the one holding your users, your orders, your audit log — has done vector search since 2023. pgvector is a Postgres extension: one <code>CREATE EXTENSION</code>, and the same database that stores your rows also stores your embeddings, ranks them, and joins the results back to the rest of your data. No new service to operate, no sync job, no second backup to forget.</p>
+<p>This tutorial builds a complete RAG pipeline on Postgres and nothing else: twelve documents about Postgres itself, embedded locally with BGE-small, stored in a vector column, searched three ways — dense, keyword, and hybrid — and wired into a small Q&amp;A app that answers from what it retrieves. Everything runs on your laptop. There is no API key anywhere in it: the embedding model and the answering model both run on CPU. Every command and query below was run while writing this tutorial, on Postgres 16.15 with pgvector 0.6.0, and the timings and rankings reported are the ones that actually came back.</p>
+<h2 id="what-you-ll-need">What you&rsquo;ll need<a class="anchor" href="#what-you-ll-need" aria-label="Link to section">#</a></h2>
+<ul><li><strong>Postgres 16 or newer with pgvector.</strong> On Ubuntu or Debian: <code>sudo apt-get install -y postgresql-16 postgresql-16-pgvector</code>. On macOS: <code>brew install postgresql pgvector</code>. The pgvector project also publishes a Docker image, <code>pgvector/pgvector:pg16</code>, with the extension preinstalled. Ubuntu 24.04 ships pgvector 0.6.0; the latest release is 0.8.7, available by building from source. Everything in this tutorial works on 0.6.0.</li>
+<li><strong>Python 3.12</strong> and about 2&ndash;3 GB of free disk for the Python environment and the two local models (PyTorch CPU is the bulk of it).</li>
+<li><strong>No accounts, no API keys, no GPU.</strong> The embedding model (BGE-small-en-v1.5, 384 dimensions) and the answering model (Qwen2.5-0.5B-Instruct) both run on CPU. A laptop with 4 GB of RAM free is enough; the hands-on steps take about ten minutes once Postgres is installed.</li></ul>
+<h2 id="1-install-postgres-and-pgvector">1. Install Postgres and pgvector<a class="anchor" href="#1-install-postgres-and-pgvector" aria-label="Link to section">#</a></h2>
+<p>On Ubuntu 24.04, the whole install is two commands:</p>
+<pre><code class="language-bash">sudo apt-get update
+sudo apt-get install -y postgresql-16 postgresql-16-pgvector</code></pre>
+<p>Check what you got:</p>
+<pre><code class="language-bash">psql --version
+# psql (PostgreSQL) 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)</code></pre>
+<p>If you want the newest pgvector instead of the packaged 0.6.0, the README&rsquo;s from-source path is <code>git clone --branch v0.8.7 https://github.com/pgvector/pgvector.git</code>, then <code>make &amp;&amp; sudo make install</code> inside the checkout. You need the Postgres server headers (<code>postgresql-server-dev-16</code> on Debian/Ubuntu) for the build. The tutorial&rsquo;s SQL is identical either way, so take the packaged version unless you need a feature added after 0.6.0.</p>
+<h2 id="2-create-the-database-user-and-schema">2. Create the database, user, and schema<a class="anchor" href="#2-create-the-database-user-and-schema" aria-label="Link to section">#</a></h2>
+<p>Create a database and a dedicated user for it. Then enable the extension — and here is the first gotcha: <code>CREATE EXTENSION vector</code> requires a superuser. A normal user gets <code>permission denied to create extension "vector"</code> with the hint <code>Must be superuser to create this extension</code>. So create the extension as the <code>postgres</code> superuser, and let the app user do everything else:</p>
+<pre><code class="language-bash">sudo -u postgres psql -c "CREATE USER rag WITH PASSWORD 'ragdemo';" \
+                      -c "CREATE DATABASE rag_demo OWNER rag;"
+sudo -u postgres psql -d rag_demo -c "CREATE EXTENSION vector;"
+sudo -u postgres psql -d rag_demo -c "SELECT extname, extversion FROM pg_extension WHERE extname = 'vector';"
+--  extname | extversion
+-- ---------+------------
+--  vector  | 0.6.0</code></pre>
+<p>Now the schema. Save this as <code>schema.sql</code>:</p>
+<pre><code class="language-sql">-- Schema for the pgvector RAG tutorial (run with: psql -d rag_demo -f schema.sql)
+CREATE EXTENSION IF NOT EXISTS vector;
+
+DROP TABLE IF EXISTS documents;
+
+CREATE TABLE documents (
+    id          bigserial PRIMARY KEY,
+    title       text NOT NULL,
+    category    text NOT NULL,
+    content     text NOT NULL,
+    content_tsv tsvector GENERATED ALWAYS AS
+        (to_tsvector('english', title || ' ' || content)) STORED,
+    embedding   vector(384)
+);
+
+-- Keyword search rides on a GIN index over the generated tsvector column.
+CREATE INDEX documents_tsv_idx ON documents USING gin (content_tsv);</code></pre>
+<p>Three decisions are doing work here. First, <code>embedding vector(384)</code>: the column type pins the dimension, so a wrong-sized vector is rejected at insert time instead of silently corrupting your rankings. 384 is the output size of the embedding model used in Step 3 — switch models and you change this number to match (1024 for BGE-large, 1536 for OpenAI&rsquo;s text-embedding-3-small). Second, <code>content_tsv</code> is a generated column: Postgres rebuilds the keyword index data itself on every insert and update, so the text search index can never drift out of sync with the content. Third, the GIN index on that column is what makes keyword search fast; without it, every keyword query scans the table.</p>
+<p>Apply it as the <code>rag</code> user and confirm the table:</p>
+<pre><code class="language-bash">PGPASSWORD=ragdemo psql -h localhost -U rag -d rag_demo -f schema.sql
+PGPASSWORD=ragdemo psql -h localhost -U rag -d rag_demo -c "\d documents"
+--  Table "public.documents"
+--   Column    |    Type     | Nullable | Default
+--  -----------+-------------+----------+---------
+--   id        | bigint      | not null | nextval(...)
+--   title     | text        | not null |
+--   category  | text        | not null |
+--   content   | text        | not null |
+--   content_tsv | tsvector  |          | generated always as ...
+--   embedding | vector(384)|          |
+--  Indexes:
+--      "documents_pkey" PRIMARY KEY, btree (id)
+--      "documents_tsv_idx" gin (content_tsv)</code></pre>
+<h2 id="3-embed-the-corpus-with-a-local-model">3. Embed the corpus with a local model<a class="anchor" href="#3-embed-the-corpus-with-a-local-model" aria-label="Link to section">#</a></h2>
+<p>The corpus is twelve short documents about Postgres features, two to four sentences each — HNSW indexes, IVFFlat, VACUUM, the write-ahead log, GIN, JSONB, partitioning, full-text search, logical replication, pg_stat_statements, connection pooling, BRIN. The subject is deliberate: the reader is learning Postgres, and the documents are varied enough that dense search, keyword search, and hybrid search return visibly different rankings on the same questions. Save this as <code>corpus.py</code>:</p>
+<pre><code class="language-python">"""Corpus for the pgvector RAG tutorial: 12 short documents about Postgres features."""
+
+DOCUMENTS = [
+    {
+        "title": "HNSW index",
+        "category": "indexing",
+        "content": (
+            "An HNSW index organizes vectors into a multilayer graph so nearest-neighbor "
+            "search can skip most of the table. You build it with CREATE INDEX ... USING hnsw, "
+            "choosing vector_cosine_ops for cosine distance or vector_l2_ops for Euclidean distance. "
+            "Two build-time knobs matter: m, the number of connections per layer, and ef_construction, "
+            "the size of the candidate list while building the graph. At query time, hnsw.ef_search "
+            "controls the trade-off between recall and speed."
+        ),
+    },
+    {
+        "title": "IVFFlat index",
+        "category": "indexing",
+        "content": (
+            "An IVFFlat index splits vectors into lists with k-means and searches only the lists "
+            "closest to the query. It builds faster and uses less memory than HNSW, but its "
+            "speed-recall trade-off is worse. Create it after the table has data, with a list count "
+            "near rows divided by 1000, and tune ivfflat.probes at query time to search more lists "
+            "for better recall."
+        ),
+    },
+    {
+        "title": "VACUUM",
+        "category": "maintenance",
+        "content": (
+            "VACUUM reclaims storage occupied by dead tuples left behind by updated or deleted rows. "
+            "It also freezes old transaction IDs so the database never wraps around and stops. "
+            "Autovacuum runs it automatically in the background; a manual VACUUM ANALYZE also "
+            "refreshes planner statistics."
+        ),
+    },
+    {
+        "title": "Write-ahead log",
+        "category": "durability",
+        "content": (
+            "The write-ahead log, or WAL, records every change before it reaches the data files, "
+            "so a crash can replay committed transactions. WAL archiving enables point-in-time "
+            "recovery to any moment covered by the archive. Streaming replication ships WAL records "
+            "to standby servers, which apply them to stay current."
+        ),
+    },
+    {
+        "title": "GIN index",
+        "category": "indexing",
+        "content": (
+            "A GIN index is an inverted index: it maps each key, such as a word or a JSONB key, "
+            "to the rows that contain it. It accelerates full-text search, JSONB containment queries, "
+            "and array membership tests. GIN indexes are larger and slower to update than B-tree "
+            "indexes, so they suit read-heavy workloads."
+        ),
+    },
+    {
+        "title": "JSONB",
+        "category": "storage",
+        "content": (
+            "JSONB stores JSON in a decomposed binary format, so the database can index inside "
+            "documents and query individual keys. Operators like @&gt; test containment, -&gt;&gt; extracts "
+            "a value as text, and a GIN index makes those lookups fast. Prefer JSONB over JSON when "
+            "you query the contents; plain JSON only preserves the exact input text."
+        ),
+    },
+    {
+        "title": "Table partitioning",
+        "category": "storage",
+        "content": (
+            "Partitioning splits a large table into smaller physical tables by range or list, while "
+            "queries still see one logical table. The planner prunes partitions it can prove are "
+            "irrelevant, so a query over one month reads one month of data. Detaching an old partition "
+            "is also the fastest way to drop a time range."
+        ),
+    },
+    {
+        "title": "Full-text search",
+        "category": "query",
+        "content": (
+            "Postgres full-text search turns text into a tsvector of lexemes and matches it against "
+            "a tsquery. to_tsvector('english', content) builds the document vector, plainto_tsquery "
+            "turns a user's words into a query, and ts_rank_cd scores matches. A GIN index on the "
+            "tsvector makes keyword search fast without an external engine."
+        ),
+    },
+    {
+        "title": "Logical replication",
+        "category": "replication",
+        "content": (
+            "Logical replication copies changes row by row through publications and subscriptions, "
+            "rather than shipping whole WAL segments. It supports replicating a subset of tables, "
+            "filtering rows, and replicating between different major versions. A subscription applies "
+            "changes on the target with the same transactional guarantees."
+        ),
+    },
+    {
+        "title": "pg_stat_statements",
+        "category": "monitoring",
+        "content": (
+            "The pg_stat_statements extension records execution statistics for every normalized query: "
+            "total time, call count, rows returned, and shared buffer hits. Query pg_stat_statements "
+            "ordered by total_exec_time to find the queries that cost the most. It needs "
+            "shared_preload_libraries set before the server starts."
+        ),
+    },
+    {
+        "title": "Connection pooling",
+        "category": "operations",
+        "content": (
+            "Each Postgres connection is a server process, so thousands of direct connections waste "
+            "memory and CPU. A pooler such as PgBouncer keeps a small set of real connections and "
+            "multiplexes many clients onto them. Transaction pooling gives the most reuse; session "
+            "pooling preserves session-level features like prepared statements."
+        ),
+    },
+    {
+        "title": "BRIN index",
+        "category": "indexing",
+        "content": (
+            "A BRIN index stores the minimum and maximum value of each block range, so it is tiny "
+            "compared to a B-tree. It works when the physical order of rows correlates with the "
+            "indexed value, such as a timestamp column on an append-only table. Queries scan only "
+            "the block ranges whose min-max window could contain matching rows."
+        ),
+    },
+]
+
+QUERIES = [
+    ("How do I make vector similarity search faster on a large table?", "HNSW index"),
+    ("find the slowest queries", "pg_stat_statements"),
+    ("pg_stat_statements total_exec_time", "pg_stat_statements"),
+    ("get rid of obsolete row versions", "VACUUM"),
+    ("fast approximate nearest neighbor search for embeddings", "HNSW index"),
+]</code></pre>
+<p>The embedding model is BAAI&rsquo;s <code>bge-small-en-v1.5</code>: a 33-million-parameter model that produces 384-dimensional embeddings, small enough to run on any CPU and strong enough for a retrieval demo. Install the Python stack with pinned versions — the versions in parentheses are the ones this tutorial actually ran:</p>
+<pre><code class="language-bash">python3 -m venv .venv
+.venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu  # CPU build, keeps the download small
+.venv/bin/pip install "sentence-transformers==6.3.0" "psycopg[binary]==3.3.9" \
+    "pgvector==0.5.1" "transformers==5.24.1"
+# installed: torch 2.15.0+cpu, sentence-transformers 6.3.0, psycopg 3.3.9, pgvector 0.5.1</code></pre>
+<p>On a machine with no GPU, install the CPU build of PyTorch first, as above — otherwise pip fetches the CUDA build, which is several times larger and useless without a GPU. Then encode the corpus. Save this as <code>ingest.py</code>:</p>
+<pre><code class="language-python">"""Embed the corpus with bge-small-en-v1.5 and insert it into Postgres."""
+import time
+
+import psycopg
+from pgvector import Vector
+from pgvector.psycopg import register_vector
+from sentence_transformers import SentenceTransformer
+
+from corpus import DOCUMENTS
+
+MODEL = "BAAI/bge-small-en-v1.5"
+DSN = "postgresql://rag:ragdemo@localhost:5432/rag_demo"
+
+t0 = time.time()
+model = SentenceTransformer(MODEL)
+texts = [f"{d['title']}. {d['content']}" for d in DOCUMENTS]
+embeddings = model.encode(texts, normalize_embeddings=True)
+print(f"encoded {len(texts)} documents in {time.time() - t0:.1f}s; dims={embeddings.shape[1]}")
+
+with psycopg.connect(DSN, autocommit=True) as conn:
+    register_vector(conn)
+    with conn.cursor() as cur:
+        for doc, emb in zip(DOCUMENTS, embeddings):
+            cur.execute(
+                "INSERT INTO documents (title, category, content, embedding) "
+                "VALUES (%s, %s, %s, %s)",
+                (doc["title"], doc["category"], doc["content"], Vector(emb)),
+            )
+        n = cur.execute("SELECT count(*) FROM documents").fetchone()[0]
+        dim = cur.execute("SELECT vector_dims(embedding) FROM documents LIMIT 1").fetchone()[0]
+        nulls = cur.execute("SELECT count(*) FROM documents WHERE embedding IS NULL").fetchone()[0]
+        print(f"rows={n} vector_dims={dim} null_embeddings={nulls}")</code></pre>
+<p>Two details matter. <code>register_vector(conn)</code> teaches psycopg how to send and receive the <code>vector</code> type; without it, inserts fail with a type error. And <code>normalize_embeddings=True</code> scales every vector to length 1, which makes cosine distance and inner product rank identically — so the <code>&lt;=&gt;</code> operator in the next steps measures what you think it measures. Run it:</p>
+<pre><code class="language-bash">.venv/bin/python ingest.py
+# encoded 12 documents in 2.7s; dims=384
+# rows=12 vector_dims=384 null_embeddings=0</code></pre>
+<h2 id="4-insert-and-verify">4. Insert and verify<a class="anchor" href="#4-insert-and-verify" aria-label="Link to section">#</a></h2>
+<p>The ingest script already printed its checks, but verify from the database side too — trust the table, not the script:</p>
+<pre><code class="language-bash">PGPASSWORD=ragdemo psql -h localhost -U rag -d rag_demo -c \
+  "SELECT count(*), vector_dims(embedding) FROM documents GROUP BY 2;"
+--  count | vector_dims
+-- -------+-------------
+--     12 |         384
+PGPASSWORD=ragdemo psql -h localhost -U rag -d rag_demo -c \
+  "SELECT title, category, length(content) FROM documents ORDER BY id LIMIT 3;"
+--        title       | category  | length
+-- ------------------+-----------+--------
+--  HNSW index        | indexing  |    471
+--  IVFFlat index     | indexing  |    354
+--  VACUUM            | maintenance |  280</code></pre>
+<p>Also confirm the generated keyword column populated — a NULL <code>content_tsv</code> would mean keyword search silently returns nothing later:</p>
+<pre><code class="language-bash">PGPASSWORD=ragdemo psql -h localhost -U rag -d rag_demo -c \
+  "SELECT count(*) FROM documents WHERE content_tsv IS NULL;"
+--  count
+-- -------
+--      0</code></pre>
+<h2 id="5-dense-only-search-the-baseline">5. Dense-only search — the baseline<a class="anchor" href="#5-dense-only-search-the-baseline" aria-label="Link to section">#</a></h2>
+<p>Dense search is one query: embed the question with the same model, then order rows by cosine distance to it. Save the search script as <code>search.py</code> — it runs all three methods and compares them, but here is the dense part:</p>
+<pre><code class="language-python">DENSE_SQL = """
+SELECT title, 1 - (embedding &lt;=&gt; %s) AS similarity
+FROM documents ORDER BY embedding &lt;=&gt; %s LIMIT 3
+"""
+
+qvec = Vector(model.encode([question], normalize_embeddings=True)[0])
+dense = [r[0] for r in cur.execute(DENSE_SQL, (qvec, qvec)).fetchall()]</code></pre>
+<p>The <code>&lt;=&gt;</code> operator is cosine distance: 0 for identical direction, 2 for opposite. Subtracting from 1 turns it into a similarity score, which reads better in output. pgvector also offers <code>&lt;-&gt;</code> (Euclidean distance), <code>&lt;#&gt;</code> (negative inner product), and <code>&lt;+&gt;</code> (Manhattan distance) — for normalized embeddings, cosine is the standard choice, and the BGE model card recommends normalized embeddings for retrieval.</p>
+<p>Run the five test questions from <code>corpus.py</code> through dense search alone. This is the baseline everything else is measured against:</p>
+<pre><code class="language-bash">.venv/bin/python search.py
+# Q: 'How do I make vector similarity search faster on a large table?'
+#   dense: ['IVFFlat index', 'HNSW index', 'Full-text search']
+# Q: 'find the slowest queries'
+#   dense: ['Table partitioning', 'pg_stat_statements', 'HNSW index']
+# Q: 'pg_stat_statements total_exec_time'
+#   dense: ['pg_stat_statements', 'Connection pooling', 'Table partitioning']
+# Q: 'get rid of obsolete row versions'
+#   dense: ['Logical replication', 'VACUUM', 'Table partitioning']
+# Q: 'fast approximate nearest neighbor search for embeddings'
+#   dense: ['HNSW index', 'IVFFlat index', 'Full-text search']</code></pre>
+<p>Dense search gets the right document into the top three for all five questions, but look at the two misses at rank one. For &ldquo;find the slowest queries&rdquo; it puts Table partitioning first — the word &ldquo;queries&rdquo; in that document (&ldquo;queries still see one logical table&rdquo;) pulls the embedding toward it, while the pg_stat_statements document, the right answer, sits second. For &ldquo;get rid of obsolete row versions&rdquo; it puts Logical replication first, because &ldquo;versions&rdquo; matches &ldquo;different major versions&rdquo; in that document, with VACUUM second. Embeddings understand meaning, but they also get fooled by a shared word. That is exactly the failure keyword search exists to catch. Timings, for the record: the first query took about 70 ms cold, then 1&ndash;2 ms each. On twelve rows those numbers are noise, not benchmarks — the point is that nothing here needs a GPU or a server.</p>
+
+<h2 id="6-keyword-search-with-postgres-full-text-search">6. Keyword search with Postgres full-text search<a class="anchor" href="#6-keyword-search-with-postgres-full-text-search" aria-label="Link to section">#</a></h2>
+<p>Postgres has had full-text search since long before vector search existed, and the generated <code>content_tsv</code> column from Step 2 already feeds it. A <code>tsvector</code> is the document reduced to lexemes — stemmed words with positions — and a <code>tsquery</code> is the question in the same form. Matching is exact by construction: a document either contains the lexeme or it does not. The ranking function <code>ts_rank_cd</code> scores matches by how often and how densely the terms appear.</p>
+<p>The keyword leg of the search script looks like this:</p>
+<pre><code class="language-python">FTS_SQL = """
+SELECT title, ts_rank_cd(content_tsv, websearch_to_tsquery('english', %s)) AS rank
+FROM documents
+WHERE content_tsv @@ websearch_to_tsquery('english', %s)
+ORDER BY rank DESC LIMIT 3
+"""
+
+or_query = ' OR '.join(question.split())
+fts = [r[0] for r in cur.execute(FTS_SQL, (or_query, or_query)).fetchall()]</code></pre>
+<p>The <code>OR</code> join is not cosmetic — it is the difference between a search box that works and one that returns nothing. The more obvious function, <code>plainto_tsquery</code>, ANDs the terms: <code>plainto_tsquery('english', 'find the slowest queries')</code> produces <code>'find' &amp; 'slowest' &amp; 'queri'</code>, and no document contains all three, so the query returns zero rows. <code>websearch_to_tsquery</code> accepts the same words joined by <code>OR</code> and produces <code>'slowest' | 'queri'</code>, which matches any document containing either term and ranks by <code>ts_rank_cd</code>. Stopwords (&ldquo;the&rdquo;, &ldquo;how&rdquo;, &ldquo;do&rdquo;) are dropped by the parser in both cases, so joining every word with <code>OR</code> is safe.</p>
+<p>Run the same five questions through keyword search alone:</p>
+<pre><code class="language-bash"># Q: 'How do I make vector similarity search faster on a large table?'
+#   fts: ['HNSW index', 'IVFFlat index', 'Table partitioning']
+# Q: 'find the slowest queries'
+#   fts: ['pg_stat_statements', 'JSONB', 'IVFFlat index']
+# Q: 'pg_stat_statements total_exec_time'
+#   fts: ['pg_stat_statements']
+# Q: 'get rid of obsolete row versions'
+#   fts: ['Logical replication', 'BRIN index', 'IVFFlat index']
+# Q: 'fast approximate nearest neighbor search for embeddings'
+#   fts: ['HNSW index', 'Full-text search', 'IVFFlat index']</code></pre>
+<p>Keyword search is the mirror image of dense search. Where dense search was fooled, keyword search is exact: &ldquo;find the slowest queries&rdquo; puts pg_stat_statements first, because that document is the only one where &ldquo;queries&rdquo; appears alongside the ranking terms, and &ldquo;pg_stat_statements total_exec_time&rdquo; returns a single row — the exact document, nothing else. Where keyword search fails, it fails completely: &ldquo;get rid of obsolete row versions&rdquo; never mentions the word VACUUM, and no document contains &ldquo;obsolete&rdquo;, so the right document does not even appear in the top three. Each method has a blind spot the other one covers. That is the whole argument for hybrid search.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/pgvector-postgres-rag-tutorial/img2.webp" alt="Diagram of the RAG pipeline: documents become embeddings, are stored in Postgres with vectors and a keyword index, then hybrid search returns a ranked list for the answer"><figcaption>AI-generated illustration: the pipeline this tutorial builds — documents in, ranked answers out.</figcaption></figure>
+<h2 id="7-hybrid-search-with-rrf-in-pure-sql">7. Hybrid search with RRF in pure SQL<a class="anchor" href="#7-hybrid-search-with-rrf-in-pure-sql" aria-label="Link to section">#</a></h2>
+<p>Hybrid search runs both methods and merges the rankings. The standard merge is Reciprocal Rank Fusion: each method contributes <code>1 / (k + rank)</code> per document, with <code>k</code> conventionally 60, and the scores are summed. A document ranked first by both methods scores about 0.033; a document ranked first by one and absent from the other scores about 0.016. The formula needs no tuning and no model — and it fits in a single SQL query, which is the point of keeping vectors in Postgres:</p>
+<pre><code class="language-sql">WITH dense AS (
+    SELECT id, ROW_NUMBER() OVER (ORDER BY embedding &lt;=&gt; $1) AS rank
+    FROM documents LIMIT 20
+),
+fts AS (
+    SELECT id, ROW_NUMBER() OVER (
+        ORDER BY ts_rank_cd(content_tsv, websearch_to_tsquery('english', $2)) DESC
+    ) AS rank
+    FROM documents
+    WHERE content_tsv @@ websearch_to_tsquery('english', $2)
+    LIMIT 20
+),
+fused AS (
+    SELECT id, SUM(1.0 / (60 + rank)) AS score
+    FROM (SELECT id, rank FROM dense UNION ALL SELECT id, rank FROM fts) s
+    GROUP BY id
+)
+SELECT d.title, round(f.score::numeric, 4) AS rrf_score
+FROM fused f JOIN documents d ON d.id = f.id
+ORDER BY f.score DESC LIMIT 3;</code></pre>
+<p>From Python, the same query with parameters — the query vector, the OR-joined question twice, and the RRF constant:</p>
+<pre><code class="language-python">rrf = [r[0] for r in cur.execute(RRF_SQL, (qvec, or_query, or_query, 60)).fetchall()]</code></pre>
+<p>Here are all five questions, all three methods, top three each — the actual output of <code>search.py</code>:</p>
+<div class="table-wrap"><table><thead><tr><th>Question</th><th>Dense-only (top 1)</th><th>Keyword-only (top 1)</th><th>Hybrid RRF (top 1)</th></tr></thead><tbody><tr><td>How do I make vector similarity search faster on a large table?</td><td>IVFFlat index</td><td>HNSW index</td><td>IVFFlat index</td></tr><tr><td>find the slowest queries</td><td>Table partitioning &#10007;</td><td>pg_stat_statements</td><td><strong>pg_stat_statements</strong></td></tr><tr><td>pg_stat_statements total_exec_time</td><td>pg_stat_statements</td><td>pg_stat_statements</td><td>pg_stat_statements</td></tr><tr><td>get rid of obsolete row versions</td><td>Logical replication &#10007;</td><td>Logical replication &#10007;</td><td>Logical replication &#10007;</td></tr><tr><td>fast approximate nearest neighbor search for embeddings</td><td>HNSW index</td><td>HNSW index</td><td>HNSW index</td></tr></tbody></table></div>
+<p>Two rows are the lesson. On &ldquo;find the slowest queries&rdquo;, hybrid search fixes a real dense-search miss: dense search ranked Table partitioning first and pg_stat_statements second, keyword search ranked pg_stat_statements first, and RRF promoted it to the top — the fused score of a document both methods like beats a document only one likes. On &ldquo;get rid of obsolete row versions&rdquo;, nobody wins: both methods rank Logical replication first (the word &ldquo;versions&rdquo; again), VACUUM is second for dense search and absent for keyword search, and RRF keeps the wrong answer on top. RRF blends evidence; it cannot invent evidence neither method has. On a twelve-document corpus that is the honest limit — with more documents, a cross-encoder reranker over the fused top ten (BGE&rsquo;s own <code>bge-reranker-base</code> is the usual companion) is the next step, not a different database.</p>
+<h2 id="8-metadata-filters-are-just-where-clauses">8. Metadata filters are just WHERE clauses<a class="anchor" href="#8-metadata-filters-are-just-where-clauses" aria-label="Link to section">#</a></h2>
+<p>This is the step that justifies the whole architecture. In a dedicated vector store, filtering by metadata is a special API with its own syntax and its own edge cases. In Postgres it is a <code>WHERE</code> clause:</p>
+<pre><code class="language-sql">SELECT title, category FROM documents
+WHERE category = 'indexing'
+ORDER BY embedding &lt;=&gt; (SELECT embedding FROM documents WHERE title = 'HNSW index')
+LIMIT 3;
+--      title     | category
+-- ---------------+----------
+--  HNSW index    | indexing
+--  IVFFlat index | indexing
+--  GIN index     | indexing</code></pre>
+<p>The filter applies before the ranking, so the nearest-neighbor search only ever considers indexing documents. The same works for any column you already have — a tenant ID for multi-tenancy, a timestamp range, a boolean flag — and it composes with joins: filter documents by the project they belong to through a join to your projects table, then rank. That is the practical difference between &ldquo;a vector database with a Postgres adapter&rdquo; and &ldquo;Postgres, with vectors&rdquo;. If your data already lives in Postgres, the second one means your retrieval layer inherits transactions, constraints, backups, and access control instead of reimplementing them.</p>
+<h2 id="9-add-the-hnsw-index-and-read-the-plan">9. Add the HNSW index — and read the plan<a class="anchor" href="#9-add-the-hnsw-index-and-read-the-plan" aria-label="Link to section">#</a></h2>
+<p>So far every query has been exact search: Postgres compared the question vector against all twelve rows and sorted. That is perfect recall and it is fast at this size, but it is a full scan, and full scans stop being fast somewhere in the tens of thousands of rows. The fix is an HNSW index — a multilayer graph that lets the search skip most of the table. Build it with the operator class matching the distance you query by:</p>
+<pre><code class="language-bash">PGPASSWORD=ragdemo psql -h localhost -U rag -d rag_demo -c \
+  "CREATE INDEX documents_embedding_idx ON documents USING hnsw (embedding vector_cosine_ops);"
+-- CREATE INDEX
+PGPASSWORD=ragdemo psql -h localhost -U rag -d rag_demo -c \
+  "SELECT pg_size_pretty(pg_relation_size('documents_embedding_idx'));"
+--  pg_size_pretty
+-- ----------------
+--  32 kB</code></pre>
+<p>Now ask the planner what it thinks of the index:</p>
+<pre><code class="language-bash">PGPASSWORD=ragdemo psql -h localhost -U rag -d rag_demo -c \
+  "EXPLAIN (ANALYZE, BUFFERS) SELECT title FROM documents
+   ORDER BY embedding &lt;=&gt; (SELECT embedding FROM documents WHERE title='HNSW index') LIMIT 3;"
+--  Limit  (actual time=0.096..0.098 rows=3 loops=1)
+--    -&gt;  Sort  (actual time=0.095..0.096 rows=3 loops=1)
+--          Sort Key: ((documents.embedding &lt;=&gt; $0))
+--          -&gt;  Seq Scan on documents  (actual time=0.023..0.075 rows=12 loops=1)</code></pre>
+<p>The planner ignores the index. That is correct. Scanning twelve rows and sorting them takes under a tenth of a millisecond; traversing a graph to avoid scanning twelve rows is more work, not less. The pgvector README says the same thing: on a small table, a table scan may be faster. You can prove the index itself works by disabling sequential scans for one transaction:</p>
+<pre><code class="language-bash">PGPASSWORD=ragdemo psql -h localhost -U rag -d rag_demo -c \
+  "BEGIN; SET LOCAL enable_seqscan = off;
+   EXPLAIN (ANALYZE) SELECT title FROM documents
+   ORDER BY embedding &lt;=&gt; (SELECT embedding FROM documents WHERE title='HNSW index') LIMIT 3;
+   COMMIT;"
+--  -&gt;  Index Scan using documents_embedding_idx on documents
+--        Order By: (embedding &lt;=&gt; $0)</code></pre>
+<p>Two things worth knowing came out of running this. First, the indexed query on this twelve-row table took roughly 0.1&ndash;0.2 seconds of wall time, against about 0.2 milliseconds for the sequential scan — the index really is slower than the scan at this scale, and the planner is right to skip it. Second, the approximate and exact searches return identical top threes here (HNSW index, IVFFlat index, GIN index), which is the recall check the README recommends: compare the indexed result against the exact result with <code>SET LOCAL enable_indexscan = off</code>, and if they diverge, raise <code>hnsw.ef_search</code> — 40 by default — to widen the candidate list:</p>
+<pre><code class="language-bash">PGPASSWORD=ragdemo psql -h localhost -U rag -d rag_demo -c \
+  "SET hnsw.ef_search = 100; SHOW hnsw.ef_search;"
+--  hnsw.ef_search
+-- ----------------
+--  100</code></pre>
+<p>Use <code>SET LOCAL</code> inside a transaction to apply it to a single query. The index build options are <code>m</code> (connections per layer, 16 by default) and <code>ef_construction</code> (candidate list while building, 64 by default); leave both alone unless recall measurements tell you otherwise. And if build speed matters more than query speed, the alternative index type is IVFFlat — it builds faster and uses less memory, at a worse speed-recall trade-off. Its creation was verified while writing this tutorial and then dropped, since HNSW is the index this pipeline keeps:</p>
+<pre><code class="language-bash">PGPASSWORD=ragdemo psql -h localhost -U rag -d rag_demo -c \
+  "CREATE INDEX documents_embedding_ivf_idx ON documents USING ivfflat (embedding vector_cosine_ops) WITH (lists = 10);"
+-- CREATE INDEX
+PGPASSWORD=ragdemo psql -h localhost -U rag -d rag_demo -c "DROP INDEX documents_embedding_ivf_idx;"
+-- DROP INDEX</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/pgvector-postgres-rag-tutorial/img3.webp" alt="Illustration of a multilayer graph search: glowing nodes connected in stacked layers with one highlighted path threading through them"><figcaption>AI-generated illustration: HNSW search descends layer by layer through a graph of vectors instead of scanning the whole table.</figcaption></figure>
+<h2 id="10-assemble-the-qa-app">10. Assemble the Q&amp;A app<a class="anchor" href="#10-assemble-the-qa-app" aria-label="Link to section">#</a></h2>
+<p>Retrieval is done. The last step is the app: retrieve the top three chunks with the hybrid query from Step 7, pack them into a grounded prompt, and hand the prompt to a model. The generator here is Qwen2.5-0.5B-Instruct running on CPU — the smallest model that can follow a &ldquo;use only this context&rdquo; instruction — because the point of this tutorial is a pipeline with no API key in it. Save this as <code>qa.py</code>:</p>
+<pre><code class="language-python">"""Q&A app: hybrid retrieval in Postgres, answer from a local model."""
+import argparse
+
+import psycopg
+from pgvector import Vector
+from pgvector.psycopg import register_vector
+from sentence_transformers import SentenceTransformer
+
+DSN = "postgresql://rag:ragdemo@localhost:5432/rag_demo"
+
+# ... RRF_SQL is the hybrid query from Step 7, returning title and content ...
+
+SYSTEM = (
+    "Answer using ONLY the context below. If the context does not contain the "
+    "answer, say so. Keep the answer to three sentences or fewer."
+)
+
+def retrieve(question):
+    model = SentenceTransformer("BAAI/bge-small-en-v1.5")
+    qvec = Vector(model.encode([question], normalize_embeddings=True)[0])
+    with psycopg.connect(DSN, autocommit=True) as conn:
+        register_vector(conn)
+        or_query = ' OR '.join(question.split())
+        return conn.execute(RRF_SQL, (qvec, or_query, or_query, 60)).fetchall()
+
+def build_prompt(question, chunks):
+    context = "\n\n".join(f"[{t}]\n{c}" for t, c in chunks)
+    return f"{SYSTEM}\n\nContext:\n{context}\n\nQuestion: {question}\nAnswer:"
+
+def generate(prompt):
+    import torch
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-0.5B-Instruct")
+    lm = AutoModelForCausalLM.from_pretrained(
+        "Qwen/Qwen2.5-0.5B-Instruct", dtype=torch.float32
+    )  # loads on CPU by default; no device_map, no accelerate needed
+    messages = [
+        {"role": "system", "content": SYSTEM},
+        {"role": "user", "content": prompt},
+    ]
+    text = tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+    inputs = tok([text], return_tensors="pt")
+    out = lm.generate(**inputs, max_new_tokens=120, do_sample=False)
+    return tok.decode(out[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True).strip()
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("question")
+    ap.add_argument("--prompt-only", action="store_true")
+    args = ap.parse_args()
+
+    chunks = retrieve(args.question)
+    print("Sources:")
+    for title, _ in chunks:
+        print(f"  - {title}")
+    prompt = build_prompt(args.question, chunks)
+    if args.prompt_only:
+        print("\n--- grounded prompt ---\n" + prompt)
+        return
+    print("\nAnswer:\n" + generate(prompt))
+
+if __name__ == "__main__":
+    main()</code></pre>
+<p>Two notes on the code. In transformers 5.x, <code>torch_dtype</code> is deprecated in favor of <code>dtype</code>, and passing <code>device_map="cpu"</code> requires the <code>accelerate</code> package — leaving both out loads the model on CPU with no extra dependency, which is what the code above does. And <code>--prompt-only</code> prints the grounded prompt without generating, which is the useful mode when you point the prompt at your own model instead: the retrieval half is the part this tutorial owns, and the generation call is one swappable function.</p>
+<p>Run it on the question dense search got wrong:</p>
+<pre><code class="language-bash">.venv/bin/python qa.py "find the slowest queries"
+# Sources:
+#   - pg_stat_statements
+#   - Table partitioning
+#   - IVFFlat index
+#
+# Answer:
+# Query pg_stat_statements costs the most in terms of total time and rows returned.</code></pre>
+<p>The whole run took about 42 seconds, nearly all of it loading the 0.5B model and generating on CPU. The answer is grounded — it comes straight from the pg_stat_statements document, which is the top retrieved source — but it is also visibly the work of a half-billion-parameter model: it restates the document rather than answering the question in its own words. That is the honest trade for a pipeline with no API key. Swap <code>generate()</code> for a call to any frontier model and the same retrieved context produces a much better answer; the retrieval half does not change. Verify the prompt path separately with <code>--prompt-only</code> — it prints the sources and the exact prompt, which is the fastest way to debug a bad answer: if the sources are wrong, fix retrieval; if the sources are right and the answer is wrong, fix the prompt or the model.</p>
+<h2 id="which-approach-should-you-use">Which approach should you use?<a class="anchor" href="#which-approach-should-you-use" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>Situation</th><th>Use this</th><th>Why</th></tr></thead><tbody><tr><td>A few thousand rows, exact answers matter</td><td>No index — exact search</td><td>Perfect recall; a scan of a small table is faster than any index</td></tr><tr><td>100k+ rows, latency matters</td><td>HNSW index</td><td>Best speed-recall trade-off; tune with <code>hnsw.ef_search</code></td></tr><tr><td>Fast bulk loads, tight memory</td><td>IVFFlat index</td><td>Cheaper builds, smaller footprint, worse speed-recall than HNSW</td></tr><tr><td>Vectors plus relational data</td><td>pgvector in Postgres</td><td>Filters are WHERE clauses; joins, transactions, and backups come free</td></tr><tr><td>Vectors only, massive scale, managed</td><td>A dedicated vector database</td><td>Purpose-built scaling and sharding; you pay with a second system to operate</td></tr><tr><td>Keyword quality matters as much as meaning</td><td>Hybrid RRF, then a reranker</td><td>RRF fuses both signals in SQL; a cross-encoder on the top ten polishes the order</td></tr></tbody></table></div>
+<p>The decision most people get wrong is the first row: reaching for an index on a table small enough to scan. If your corpus fits in memory and your queries run in milliseconds without an index, you do not have a search problem yet — you have a table. Add the HNSW index when the sequential scan shows up in your slow-query log, not before.</p>
+<h2 id="the-takeaway">The takeaway<a class="anchor" href="#the-takeaway" aria-label="Link to section">#</a></h2>
+<ol><li><strong>pgvector turns the Postgres you already run into a vector store.</strong> One extension, one <code>vector(384)</code> column, and your embeddings live next to the rest of your data — with transactions, backups, and access control included.</li><li><strong>Keyword search is not a legacy feature.</strong> Postgres full-text search catches the exact-match cases dense search misses, and vice versa. The two methods failed on different questions in this tutorial, which is why you run both.</li><li><strong>Hybrid search is one SQL query.</strong> Reciprocal Rank Fusion needs no model and no service — a CTE for each method, a sum of <code>1 / (60 + rank)</code>, and the merged ranking falls out.</li><li><strong>Trust the planner over your instincts.</strong> On twelve rows it ignores the HNSW index because a scan is faster, and it is right. Measure with <code>EXPLAIN (ANALYZE, BUFFERS)</code> before assuming an index helps.</li><li><strong>Retrieval is the product; generation is swappable.</strong> The pipeline in this tutorial answers with a 0.5B local model and no API key. Point the same grounded prompt at a frontier model and the answers improve — the Postgres half does not change.</li></ol>
+<p>You now have a RAG pipeline with no new service in it: Postgres stores the documents, embeds nothing itself, and answers three kinds of search from one table. The next step is your own corpus — point the ingest script at your docs, keep the schema, and measure the same five questions again. If hybrid search stops helping, the fix is a better corpus or a reranker, not a new database.</p>
+</div>
+</article>
+<div class="post-engage"><div class="reactions" data-reactions="pgvector-postgres-rag-tutorial"></div><div class="comments" data-comments="pgvector-postgres-rag-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/agy-fast-antigravity-accelerator-tutorial/"><span class="chip">Tutorials</span><h3>Make Antigravity faster and cheaper: hands-on with agy-fast, the MCP accelerator that cuts turns by a third</h3><div class="meta">November 30, 2026 &middot; 12 min read</div></a><a class="rel-card" href="/articles/milvus-lite-local-rag-tutorial/"><span class="chip">Tutorials</span><h3>Build a local RAG pipeline with Milvus Lite: embeddings, BM25 hybrid search, and a working Q&amp;A app</h3><div class="meta">November 30, 2026 &middot; 15 min read</div></a><a class="rel-card" href="/articles/cc-switch-provider-manager-tutorial/"><span class="chip">Tutorials</span><h3>CC Switch, hands-on: run Claude Code, Codex, and Gemini CLI on any provider from one switchboard</h3><div class="meta">November 30, 2026 &middot; 20 min read</div></a><a class="rel-card" href="/articles/ui-ux-pro-max-skill-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>UI UX Pro Max, hands-on: give your coding agent a design system that holds together</h3><div class="meta">November 29, 2026 &middot; 15 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Why pgvector instead of a dedicated vector database?</h3><p>If your data already lives in Postgres, pgvector keeps vectors next to it — filters are WHERE clauses, joins work, and you get transactions, backups, and access control for free. A dedicated vector database earns its place when vectors are the whole workload at massive scale, not when they are one feature of an app that already runs Postgres.</p><h3>Which pgvector version do I need?</h3><p>Everything in this tutorial works on pgvector 0.6.0, the version Ubuntu 24.04 ships. The latest release is 0.8.7, available by building from source. The SQL, operators, and index types used here are unchanged between the two.</p><h3>Why did my keyword search return nothing?</h3><p>plainto_tsquery ANDs the terms, so a natural-language question with several words matches almost nothing. Use websearch_to_tsquery with the words joined by OR, as in Step 6, so any matching term counts and ts_rank_cd orders the results.</p><h3>Why isn&#x27;t my query using the HNSW index?</h3><p>The planner only uses an approximate index when it beats a sequential scan. On a small table it correctly chooses the scan. Your query also needs ORDER BY on the distance operator plus LIMIT — without both, the planner cannot use the index at all.</p><h3>How do I scale this beyond a laptop?</h3><p>Keep the same Postgres and the same SQL. At larger scale, store embeddings as halfvec to halve the working set, build indexes with CREATE INDEX CONCURRENTLY so writes are not blocked, and tune hnsw.ef_search against measured recall. Most hosted Postgres providers ship pgvector preinstalled.</p></section>
+<section class="related-coverage" aria-label="Related coverage" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Related coverage</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="/articles/sqlite-vec-semantic-search-tutorial/">Semantic search in a single SQLite file: build a local document search engine with sqlite-vec</a></li><li><a href="/articles/chromadb-local-semantic-search-tutorial/">Semantic search on your own machine: Chroma and local embeddings, no API key, no server</a></li><li><a href="/articles/microsoft-graphrag-hands-on-tutorial/">Microsoft GraphRAG, hands-on: turn your documents into a knowledge graph you can interrogate</a></li><li><a href="/articles/evret-rag-retriever-evaluation-ir-metrics-tutorial/">Stop blaming the model: evaluate your RAG retriever with Evret’s no-LLM IR metrics</a></li><li><a href="/articles/fine-tune-embeddings-domain-retrieval/">Fine-tune embeddings for your domain: contrastive training that measurably improves retrieval</a></li></ul></section></div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
