@@ -115,8 +115,8 @@ def _fetch_supabase(package, name):
     return [(m, o, round(a, 1)) for m, (o, a) in rows]
 
 
-def fetch_tb40():
-    return _fetch_supabase("terminal-bench/terminal-bench", "4-0-0")
+def fetch_tb41():
+    return _fetch_supabase("terminal-bench/terminal-bench", "4-1-0")
 
 
 def fetch_tbscience():
@@ -198,8 +198,12 @@ FC_ORGS = {
     "GLM-5.3": "Z AI",
     "DeepSeek V4.1 Flash": "DeepSeek",
     "Gemini 4 Carbon": "Google",
+    "Gemini 4 Neon": "Google",
     "Gemini 3.8 Flash": "Google",
     "Muse Spark 1.3": "Meta",
+    "GPT-6.2 Astra": "OpenAI",
+    "GPT-6.2 Sol": "OpenAI",
+    "SWE-2.1": "Cognition",
 }
 
 
@@ -227,12 +231,15 @@ def fetch_frontiercode():
 # which lists runs per effort variant; take best-per-model from its table.
 AB_ORGS = {
     "Gemini 4 Argon": "Google",
+    "Gemini 4 Neon": "Google",
     "Gemini 4 Carbon": "Google",
     "Claude Sonnet 5.5": "Anthropic",
     "Claude Opus 5.5": "Anthropic",
     "Claude Fable 5.2": "Anthropic",
     "Claude Haiku 5.5": "Anthropic",
     "GPT-6 Astra": "OpenAI",
+    "GPT-6.2 Astra": "OpenAI",
+    "Gemini 4 Hydrogen": "Google",
 }
 
 
@@ -262,7 +269,7 @@ def fetch_automationbench():
 
 FETCHERS = {
     "aa": fetch_aa,
-    "tb": fetch_tb40,
+    "tb": fetch_tb41,
     "hle": fetch_hle,
     "fc": fetch_frontiercode,
     "ab": fetch_automationbench,
