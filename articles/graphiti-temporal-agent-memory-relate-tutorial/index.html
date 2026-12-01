@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Give your agent a memory that knows what changed when: Graphiti and Relate, hands-on — AI Frontier Post</title>
+<meta name="description" content="Your agent answers from stale facts because RAG retrieves passages, not the truth as it stands now. Graphiti builds a temporal knowledge graph that invalidates old facts instead of deleting them — and with the embedded Relate database, the whole thing runs in one Python process. Wired up with OpenAI and with a local Ollama model, with real output proving the invalidation works.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/graphiti-temporal-agent-memory-relate-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Give your agent a memory that knows what changed when: Graphiti and Relate, hands-on">
+<meta property="og:description" content="Your agent answers from stale facts because RAG retrieves passages, not the truth as it stands now. Graphiti builds a temporal knowledge graph that invalidates old facts instead of deleting them — and with the embedded Relate database, the whole thing runs in one Python process.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/graphiti-temporal-agent-memory-relate-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/graphiti-temporal-agent-memory-relate-tutorial/cover.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="article:published_time" content="2026-12-01">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Give your agent a memory that knows what changed when: Graphiti and Relate, hands-on", "description": "Your agent answers from stale facts because RAG retrieves passages, not the truth as it stands now. Graphiti builds a temporal knowledge graph that invalidates old facts instead of deleting them — and with the embedded Relate database, the whole thing runs in one Python process. This tutorial wires it up with OpenAI and with a local Ollama model, and proves, with real output, that a superseded fact gets invalidated.", "datePublished": "2026-12-01", "dateModified": "2026-12-01", "author": {"@type": "Person", "name": "Priya Nair", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/graphiti-temporal-agent-memory-relate-tutorial/"}, "image": "https://aifrontierpost.com/articles/graphiti-temporal-agent-memory-relate-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Do I need Neo4j to use Graphiti?", "acceptedAnswer": {"@type": "Answer", "text": "No. Graphiti 0.32.1 ships a Relate backend: an embedded graph database that lives inside your Python process as a single file. Install graphiti-core[relate], point RelateDriver at a file path, and there is no server, no container, and no credentials. Neo4j and FalkorDB remain options for production deployments, and one feature — identity_properties — is supported only by those two, not by Relate."}}, {"@type": "Question", "name": "Will a small local model work with Graphiti?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, with two settings that matter: temperature 0 and json_schema structured output, which Ollama enforces via constrained decoding. At the defaults, a 3B model returned the JSON Schema itself instead of data, hallucinated entities never mentioned in the episodes, and over-fired on contradiction detection. With the two settings fixed, the same 3B model extracted the facts, caught the contradiction, and invalidated the old fact exactly. Use the most capable model you can run; the Graphiti README warns that very small models frequently emit JSON that does not match the requested schema."}}, {"@type": "Question", "name": "How is Graphiti different from mem0 or Microsoft GraphRAG?", "acceptedAnswer": {"@type": "Answer", "text": "GraphRAG builds a graph over a static document corpus with community summaries and answers corpus-wide questions; it is rebuilt in batches when the corpus changes. mem0 stores memories as facts and preferences and rewrites them when they change. Graphiti stores facts as edges with validity windows in a temporal knowledge graph, so a superseded fact is invalidated rather than deleted or rewritten, and the graph can answer what is true now and what was true then from the same data. Pick Graphiti when your agent operates on facts that keep changing — support, operations, personal assistants."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Give your agent a memory that knows what changed when: Graphiti and Relate, hands-on</h1>
+<p class="lede">Your agent answers from stale facts because RAG retrieves passages, not the truth as it stands now. Graphiti builds a temporal knowledge graph that invalidates old facts instead of deleting them — and with the embedded Relate database, the whole thing runs in one Python process.</p>
+<div class="byline"><span class="avatar">PN</span><span class="who"><b>Priya Nair</b><span>Research Editor · December 1, 2026 · 18 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Graphiti turns a conversation into a temporal knowledge graph: entities and facts, each with a validity window, traced back to the episodes they came from. When a fact changes, the old one is invalidated, not deleted. Version 0.32.1 adds an embedded Relate backend, so the whole thing runs in one Python process with no database server. This tutorial builds a working temporal memory for a fictional support agent, first with OpenAI, then with a fully local Ollama setup — and proves, with real output, that a superseded fact gets invalidated.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>The problem:</b> RAG retrieves passages, and passages don't know they expired. A support agent answering from a three-week-old chat log will confidently state the customer's old laptop, old plan, old deadline.</li><li><b>The fix:</b> Graphiti (Zep's open-source temporal knowledge graph, Apache-2.0) stores each fact as an edge with <code>valid_at</code> / <code>invalid_at</code> timestamps. A new fact that contradicts an old one invalidates it; the history stays queryable.</li><li><b>What's new:</b> graphiti-core 0.32.1 ships the Relate backend — an embedded graph database in a single file. No Neo4j, no Docker, no credentials for the first run.</li><li><b>Two paths:</b> OpenAI (the default: set <code>OPENAI_API_KEY</code> and go) or fully local with Ollama (Qwen2.5:3b + nomic-embed-text). Every output in this tutorial comes from the local run, which took about 22 minutes on a small CPU-only machine.</li><li><b>Small-model warning:</b> a 3B local model only works with <code>temperature=0</code> and <code>json_schema</code> structured output. At the defaults it returned the JSON Schema itself, hallucinated entities, and over-fired on contradictions. Step 6 shows each failure and its fix.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/graphiti-temporal-agent-memory-relate-tutorial/cover.webp" alt="A knowledge graph whose nodes fade from grey on the left to bright cyan and orange on the right, suggesting facts changing over time"><figcaption>AI-generated illustration for AI Frontier Post.</figcaption></figure>
+<div class="article-body"><p>Ask your support agent what laptop a customer uses and it will answer confidently — from a chat log three weeks old. The customer switched laptops since. The agent isn't lying; it is remembering the wrong version of the truth.</p>
+<p>Retrieval-augmented generation stores passages. Passages don't know they expired. What an agent needs is a memory that tracks <em>when</em> each fact was true — and when it stopped being true. That is what Zep's open-source Graphiti builds: a temporal knowledge graph. Entities, relationships, and facts, each with a validity window, all traced back to the raw episodes they came from. When a fact changes, the old one is invalidated, not deleted, so the agent can answer "what is true now?" and "what was true then?" from the same graph.</p>
+<p>The idea comes from Zep's paper, "Zep: A Temporal Knowledge Graph Architecture for Agent Memory" (arXiv:2501.13956). The paper reports, on its own benchmarks, 94.8% accuracy on the Deep Memory Retrieval task against 93.4% for the MemGPT baseline, up to 18.5% higher accuracy on LongMemEval, and roughly 90% lower latency — vendor-reported numbers, but the architecture is what matters here: a bi-temporal model where every fact carries both the time it was true in the world and the time it was recorded.</p>
+<p>Until recently, trying Graphiti meant standing up Neo4j or FalkorDB first — a server, a container, credentials. Graphiti 0.32.1 changes the on-ramp: the new Relate backend is an embedded graph database that lives inside your Python process. No server, no container, one file on disk. This tutorial builds a working temporal memory for a fictional support agent, first with OpenAI, then with a fully local Ollama setup — and proves, with real output, that a superseded fact gets invalidated instead of silently lingering.</p>
+<h2 id="what-you-ll-need">What you'll need<a class="anchor" href="#what-you-ll-need" aria-label="Link to section">#</a></h2>
+<ul><li><strong>Python 3.11 or newer.</strong> Relate requires 3.11+; the walkthrough uses 3.12.</li><li><strong>pip and a virtual environment.</strong> Nothing in this tutorial installs anything system-wide.</li><li><strong>Either an OpenAI API key</strong> (the fast path; the demo costs pennies) <strong>or Ollama</strong> with about 2.5 GB free for a local 3B model and an embedding model.</li><li><strong>About 45 minutes</strong> if you take the local path on a modest machine (the three-episode demo took about 22 minutes on a 1.5-CPU virtual machine; a desktop CPU will be faster). The OpenAI path runs in about a minute.</li></ul>
+<p>Versions used here, all verified against the packages as installed: graphiti-core 0.32.1, relate-db 1.0.1, Ollama 0.40.19, Qwen2.5:3b, nomic-embed-text. Graphiti is Apache-2.0, from <code>getzep/graphiti</code> on GitHub, which had about 33,200 stars at the time of writing.</p>
+<h2 id="1-install-graphiti-with-the-relate-backend">1. Install Graphiti with the Relate backend<a class="anchor" href="#1-install-graphiti-with-the-relate-backend" aria-label="Link to section">#</a></h2>
+<p>Create a virtual environment and install Graphiti with the Relate extra. The extra pulls in <code>relate-db</code>, the embedded database; without it, <code>RelateDriver</code> is not available.</p>
+<pre><code class="language-bash">python3 -m venv .venv
+source .venv/bin/activate
+pip install "graphiti-core[relate]==0.32.1"</code></pre>
+<p>Confirm the install and the versions before going further. A quick import check also verifies that Relate's native library loads on your platform:</p>
+<pre><code class="language-bash">python -c "import graphiti_core, relate; print('graphiti-core OK'); print('relate OK')"</code></pre>
+<p>One note before you run anything: Graphiti collects anonymous usage telemetry — a random UUID, your OS, Python version, and configuration choices, never your data, keys, or content. Opt out with an environment variable:</p>
+<pre><code class="language-bash">export GRAPHITI_TELEMETRY_ENABLED=false</code></pre>
+<p>Set it in your shell and also inside your script, so the setting survives however the script is launched.</p>
+<h2 id="2-pick-your-llm-openai-or-ollama-on-your-own-machine">2. Pick your LLM: OpenAI, or Ollama on your own machine<a class="anchor" href="#2-pick-your-llm-openai-or-ollama-on-your-own-machine" aria-label="Link to section">#</a></h2>
+<p>Graphiti needs three model clients: an LLM to extract entities and facts and to judge duplicates and contradictions, an embedder for vector search, and a cross-encoder to rerank results. If you pass none of them, Graphiti builds default OpenAI clients — the LLM defaults to <code>gpt-6-luna</code> for both the main model and the smaller model, and the embedder defaults to <code>text-embedding-3-small</code> (1,024 dimensions). All the OpenAI path needs is a key:</p>
+<pre><code class="language-bash">export OPENAI_API_KEY="sk-..."</code></pre>
+<pre><code class="language-python">from graphiti_core import Graphiti
+from graphiti_core.driver.relate_driver import RelateDriver
+
+# Defaults: OpenAI LLM (gpt-6-luna) + text-embedding-3-small.
+# No llm_client / embedder / cross_encoder arguments needed.
+graphiti = Graphiti(graph_driver=RelateDriver("support.relate"))</code></pre>
+<p>The local path takes more wiring, and it is the path every output in this tutorial comes from. Install Ollama, pull a small instruction model and an embedding model, and start the server:</p>
+<pre><code class="language-bash">ollama pull qwen2.5:3b
+ollama pull nomic-embed-text
+ollama serve</code></pre>
+<p>Qwen2.5:3b is about 2.1 GB; nomic-embed-text is 84 MB and produces 768-dimensional vectors. Then construct the clients explicitly. Three details matter, and each one cost a failed run to learn:</p>
+<ul><li><strong>Use <code>OpenAIGenericClient</code>, not <code>OpenAIClient</code>.</strong> The generic client is built for OpenAI-compatible endpoints and defaults to a 16,000-token context window instead of 8,000.</li><li><strong>Set <code>temperature=0</code>.</strong> Extraction is a precision task. The default temperature of 1 makes a small model sample noisily; this run's temperature-1 attempt hallucinated entities — people and places never mentioned in the episodes — and missed facts entirely. Step 6 shows the evidence.</li><li><strong>Keep <code>structured_output_mode="json_schema"</code>, the default.</strong> Ollama enforces the schema through constrained decoding, so the model cannot return a schema instead of data. With <code>json_object</code>, this run's 3B model returned the JSON Schema itself and the dedupe step crashed with a Pydantic validation error. The README's advice to prefer <code>json_object</code> on small local models assumes a server that does not enforce schemas; Ollama does enforce them, so <code>json_schema</code> is the right call here.</li></ul>
+<pre><code class="language-python">from graphiti_core import Graphiti
+from graphiti_core.driver.relate_driver import RelateDriver
+from graphiti_core.cross_encoder.openai_reranker_client import OpenAIRerankerClient
+from graphiti_core.embedder.openai import OpenAIEmbedder, OpenAIEmbedderConfig
+from graphiti_core.llm_client.config import LLMConfig
+from graphiti_core.llm_client.openai_generic_client import OpenAIGenericClient
+
+llm_config = LLMConfig(
+    api_key="ollama",  # Ollama needs a placeholder, not a real key
+    model="qwen2.5:3b",
+    small_model="qwen2.5:3b",
+    base_url="http://localhost:11434/v1",
+    temperature=0,  # extraction is a precision task
+)
+llm_client = OpenAIGenericClient(
+    config=llm_config,
+    structured_output_mode="json_schema",  # Ollama enforces it; see Step 6
+)
+embedder = OpenAIEmbedder(
+    config=OpenAIEmbedderConfig(
+        api_key="ollama",
+        embedding_model="nomic-embed-text",
+        embedding_dim=768,  # nomic-embed-text is 768-dimensional
+        base_url="http://localhost:11434/v1",
+    )
+)
+graphiti = Graphiti(
+    graph_driver=RelateDriver("support.relate"),
+    llm_client=llm_client,
+    embedder=embedder,
+    cross_encoder=OpenAIRerankerClient(client=llm_client, config=llm_config),
+)</code></pre>
+<p>One more setting for the local path: Graphiti runs up to 10 LLM calls concurrently by default (<code>SEMAPHORE_LIMIT</code>). A CPU-served 3B model cannot take that load — calls queue, time out, and the run dies. Set it to 1 before running:</p>
+<pre><code class="language-bash">export SEMAPHORE_LIMIT=1</code></pre>
+<p>On a GPU machine, or with the OpenAI path, leave the default alone.</p>
+<h2 id="3-open-the-graph">3. Open the graph<a class="anchor" href="#3-open-the-graph" aria-label="Link to section">#</a></h2>
+<p>The Relate driver takes a file path. Pass <code>":memory:"</code> and the graph is ephemeral — useful for tests, useless for a memory. Give it a real path and the graph persists as a single file you can copy, back up, or delete.</p>
+<pre><code class="language-python">await graphiti.build_indices_and_constraints()</code></pre>
+<p>Call this once after constructing the client. It creates the indices and constraints the driver needs; the first run prints nothing except your own logging, but without it, ingestion fails.</p>
+<p>The other concept to fix now is the <strong>group id</strong>. Graphiti partitions one graph into groups, and the natural group for an agent memory is one user, customer, or tenant. Every episode and every search in this tutorial uses <code>group_id="maya-chen"</code>, so one customer's facts never leak into another customer's answers.</p>
+<h2 id="4-feed-it-episodes-a-customer-whose-facts-keep-changing">4. Feed it episodes: a customer whose facts keep changing<a class="anchor" href="#4-feed-it-episodes-a-customer-whose-facts-keep-changing" aria-label="Link to section">#</a></h2>
+<p>An episode is one unit of experience — a chat message, a ticket update, a document — with a <code>reference_time</code>. That timestamp is the time the fact was true, not the time you ingested it, and it is what the validity windows are built from. Get it right: backfilling a chat log with today's date as the reference time would stamp every fact "true now," which defeats the point.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/graphiti-temporal-agent-memory-relate-tutorial/img2.webp" alt="Four blank message blocks with arrows flowing into a glowing knowledge graph"><figcaption>AI-generated illustration for AI Frontier Post.</figcaption></figure>
+<p>Our customer is Maya Chen, a fictional support user whose facts keep changing. Three episodes, one change per episode, each phrased plainly — short declarative sentences, one fact at a time. That phrasing is deliberate: with a small local model, crisp episodes extract far more reliably than chatty paragraphs, and stating a change explicitly ("no longer uses… now uses…") gives the contradiction detector the signal it needs.</p>
+<pre><code class="language-python">from datetime import datetime, timezone
+from graphiti_core.nodes import EpisodeType
+
+EPISODES = [
+    {
+        "name": "Ticket opened",
+        "episode_body": (
+            "Maya Chen uses a MacBook Pro 14-inch. "
+            "Maya Chen is on the Free plan."
+        ),
+        "reference_time": datetime(2026, 11, 20, 10, 0, tzinfo=timezone.utc),
+    },
+    {
+        "name": "Laptop replaced",
+        "episode_body": (
+            "Maya Chen no longer uses a MacBook Pro 14-inch. "
+            "Maya Chen now uses a ThinkPad X1 Carbon."
+        ),
+        "reference_time": datetime(2026, 11, 24, 15, 30, tzinfo=timezone.utc),
+    },
+    {
+        "name": "Plan upgrade",
+        "episode_body": (
+            "Maya Chen is on the Pro plan. "
+            "Maya Chen is no longer on the Free plan. "
+            "Maya Chen asked whether the Pro plan covers accidental damage "
+            "for her ThinkPad X1 Carbon."
+        ),
+        "reference_time": datetime(2026, 11, 26, 9, 15, tzinfo=timezone.utc),
+    },
+]
+
+for ep in EPISODES:
+    result = await graphiti.add_episode(
+        name=ep["name"],
+        episode_body=ep["episode_body"],
+        source_description="support chat",
+        reference_time=ep["reference_time"],
+        source=EpisodeType.message,
+        group_id="maya-chen",
+    )
+    print(f"episode '{ep['name']}': {len(result.nodes)} nodes, {len(result.edges)} edges")
+    for edge in result.edges:
+        print(f"  EDGE: {edge.fact} | valid_at={edge.valid_at} invalid_at={edge.invalid_at}")</code></pre>
+<p>Here is the real output from the local run, episode by episode. Episode 1 ingested cleanly, though imperfectly — the model extracted the laptop fact but missed the Free-plan fact entirely. Small models drop facts; note it and move on, because the important part is what happens next.</p>
+<pre><code class="language-text">episode 'Ticket opened': 3 nodes, 1 edges
+  EDGE: Maya Chen uses a MacBook Pro 14-inch. | valid_at=2026-11-20 10:00:00+00:00 invalid_at=None</code></pre>
+<p>Episode 2 is the one this tutorial exists for. The new ThinkPad fact arrives — and the episode-1 MacBook edge comes back with <code>invalid_at</code> set to exactly episode 2's reference time:</p>
+<pre><code class="language-text">episode 'Laptop replaced': 9 nodes, 2 edges
+  EDGE: Maya Chen uses a ThinkPad X1 Carbon instead of a MacBook Pro 14-inch | valid_at=2026-11-24 15:30:00+00:00 invalid_at=None
+  EDGE: Maya Chen uses a MacBook Pro 14-inch. | valid_at=2026-11-20 10:00:00+00:00 invalid_at=2026-11-24 15:30:00+00:00</code></pre>
+<p>Read the second line carefully. The MacBook fact was not deleted. It now carries a validity window: true from November 20 at 10:00, false from November 24 at 15:30. The graph remembers that Maya <em>used</em> a MacBook, and knows she no longer does. That is the whole idea, working, on a 3B model running on a CPU.</p>
+<p>Episode 3 extracted its facts correctly — the Pro plan, the end of the Free plan, and the accidental-damage question all became edges. But it also did something wrong, which Step 6 dissects: the dedupe step invalidated the still-true ThinkPad edge. Hold that thought; first, the queries.</p>
+<pre><code class="language-text">episode 'Plan upgrade': 14 nodes, 4 edges
+  EDGE: Maya Chen is on the Pro plan. | valid_at=2026-11-26 09:15:00+00:00 invalid_at=None
+  EDGE: Maya Chen is no longer on the Free plan. | valid_at=2026-11-26 09:15:00+00:00 invalid_at=None
+  EDGE: Maya Chen asked whether the Pro plan covers accidental damage for her ThinkPad X1 Carbon. | valid_at=2026-11-26 09:15:00+00:00 invalid_at=None
+  EDGE: Maya Chen uses a ThinkPad X1 Carbon instead of a MacBook Pro 14-inch | valid_at=2026-11-24 15:30:00+00:00 invalid_at=2026-11-26 09:15:00+00:00</code></pre>
+<h2 id="5-ask-it-what-changed">5. Ask it what changed<a class="anchor" href="#5-ask-it-what-changed" aria-label="Link to section">#</a></h2>
+<p>Search takes a question and a group id, and returns edges — facts — with their validity windows attached. That is the interface your agent uses: search before answering, so the answer comes from the current facts, not from a stale passage.</p>
+<pre><code class="language-python">for query in [
+    "What laptop does Maya Chen use?",
+    "What plan is Maya Chen on?",
+]:
+    edges = await graphiti.search(query, group_ids=["maya-chen"])
+    print(f"Q: {query}")
+    for edge in edges:
+        print(f"  - {edge.fact} (valid {edge.valid_at} -&gt; {edge.invalid_at})")</code></pre>
+<p>The laptop query returns the ThinkPad edge first — then the MacBook edge with its closed window. The plan query returns the Pro plan first, with no end date. This is the output your agent would ground its answer in:</p>
+<pre><code class="language-text">Q: What laptop does Maya Chen use?
+  - Maya Chen uses a ThinkPad X1 Carbon instead of a MacBook Pro 14-inch (valid 2026-11-24 15:30:00+00:00 -&gt; 2026-11-26 09:15:00+00:00)
+  - Maya Chen uses a MacBook Pro 14-inch. (valid 2026-11-20 10:00:00+00:00 -&gt; 2026-11-24 15:30:00+00:00)
+  - Maya Chen is on the Pro plan. (valid 2026-11-26 09:15:00+00:00 -&gt; None)
+  - Maya Chen asked whether the Pro plan covers accidental damage for her ThinkPad X1 Carbon. (valid 2026-11-26 09:15:00+00:00 -&gt; None)
+  - Maya Chen is no longer on the Free plan. (valid 2026-11-26 09:15:00+00:00 -&gt; None)
+
+Q: What plan is Maya Chen on?
+  - Maya Chen is on the Pro plan. (valid 2026-11-26 09:15:00+00:00 -&gt; None)
+  - Maya Chen is no longer on the Free plan. (valid 2026-11-26 09:15:00+00:00 -&gt; None)
+  - Maya Chen asked whether the Pro plan covers accidental damage for her ThinkPad X1 Carbon. (valid 2026-11-26 09:15:00+00:00 -&gt; None)
+  - Maya Chen uses a MacBook Pro 14-inch. (valid 2026-11-20 10:00:00+00:00 -&gt; 2026-11-24 15:30:00+00:00)
+  - Maya Chen uses a ThinkPad X1 Carbon instead of a MacBook Pro 14-inch (valid 2026-11-24 15:30:00+00:00 -&gt; 2026-11-26 09:15:00+00:00)</code></pre>
+<p>Two things to notice. First, <code>search()</code> returns every relevant edge, including invalidated ones — it does not filter to "currently true" for you. Your agent (or your code) reads the windows: an edge with <code>invalid_at=None</code> is current; an edge with an <code>invalid_at</code> is history. Second, the ThinkPad edge's window ends on November 26 — that is the false invalidation from episode 3, and it is why the laptop query's top result is technically expired. A reader who trusts the ranking alone would conclude Maya uses no laptop at all. Always read <code>invalid_at</code> before you trust a result, and read Step 6 before you ship this on a small model.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/graphiti-temporal-agent-memory-relate-tutorial/img3.webp" alt="A split diagram: on the left two glowing nodes connected by an edge; on the right the old edge greyed out and a new glowing node connected"><figcaption>AI-generated illustration for AI Frontier Post.</figcaption></figure>
+<p>For a broader view of the graph, search for nodes instead of edges. The <code>NODE_HYBRID_SEARCH_RRF</code> recipe combines BM25 keyword search, vector similarity, and graph traversal, then reranks with the cross-encoder:</p>
+<pre><code class="language-python">from graphiti_core.search.search_config_recipes import NODE_HYBRID_SEARCH_RRF
+
+results = await graphiti.search_(
+    "Maya Chen", config=NODE_HYBRID_SEARCH_RRF, group_ids=["maya-chen"]
+)
+for node in results.nodes:
+    print(f"  - {node.name} [{', '.join(node.labels)}]: {node.summary}")</code></pre>
+<pre><code class="language-text">NODE SEARCH 'Maya Chen':
+  - Maya Chen [Entity]: Maya Chen uses a MacBook Pro 14-inch.
+Maya Chen uses a ThinkPad X1 Carbon instead of a MacBook Pro 14-inch
+Maya Chen is on the Pro plan.
+Maya Chen is no longer on the Free plan.
+Maya Chen asked whether the Pro plan covers accidental damage for her ThinkPad X1 Carbon.
+  - Free plan [Entity]: Maya Chen is on the Free plan.
+Maya Chen is no longer on the Free plan.
+  - MacBook Pro 14-inch [Entity]: Maya Chen uses a MacBook Pro 14-inch.
+Maya Chen uses a ThinkPad X1 Carbon instead of a MacBook Pro 14-inch
+Maya Chen is on the Pro plan.
+Maya Chen asked whether the Pro plan covers accidental damage for her ThinkPad X1 Carbon.</code></pre>
+<p>The Maya Chen node carries all five facts in its summary — that is the node a "tell me everything about this customer" query lands on. The Free-plan node's summary even contains the fact that episode 1 failed to extract as an edge ("Maya Chen is on the Free plan"), which is a useful reminder that extraction is lossy: facts can survive in node summaries without becoming queryable edges.</p>
+<h2 id="6-where-the-small-model-bites">6. Where the small model bites<a class="anchor" href="#6-where-the-small-model-bites" aria-label="Link to section">#</a></h2>
+<p>This tutorial ran the same three episodes four times, and the first three runs failed in three different ways. That is not a complaint about Graphiti — it is the most useful thing this tutorial can teach you, because the failure modes are exactly what you will hit if you wire a small local model into this pipeline with default settings. Each one has a fix.</p>
+<p><strong>Failure 1: the model returned the schema instead of the data.</strong> With <code>structured_output_mode="json_object"</code>, the 3B model answered the dedupe prompt by echoing back the JSON Schema — <code>{'properties': {'duplicate_facts': …}, 'type': 'object'}</code> — and episode 2 crashed with a Pydantic <code>ValidationError</code>: <code>duplicate_facts: Field required</code>. <strong>Fix:</strong> use <code>json_schema</code> (the default) with a server that enforces it. Ollama applies constrained decoding, so the model physically cannot emit a schema where data belongs.</p>
+<p><strong>Failure 2: temperature 1 hallucinated the graph.</strong> At the default temperature, the model produced nodes for "Jordan," "Nisha's cat," "Belmont Arts Center," "road cycling," and "Riverside Park" — people and places that appear nowhere in the episodes — while missing the laptop switch and the plan upgrade entirely. No contradiction was ever detected, so nothing was invalidated. <strong>Fix:</strong> <code>temperature=0</code>. Extraction is a precision task; sampling noise is not creativity here.</p>
+<p><strong>Failure 3: dates in the episode text broke the validity window.</strong> An earlier version of the episodes mentioned a project deadline ("December 15, 2026") in the text. The model emitted a date Graphiti's parser could not read — the log shows <code>Error parsing valid_at date, skipping</code> — and the resulting edge was born with <code>valid_at=2020-01-01</code> and an <code>invalid_at</code> already set: dead on arrival. <strong>Fix:</strong> keep dates out of episode text and let <code>reference_time</code> carry the temporal information. If your episodes must contain dates, use a model that handles them reliably, and check the first edges you ingest.</p>
+<p><strong>Failure 4: the dedupe step over-fired.</strong> This one survived all the fixes, and it is in the final output above. Episode 3 mentions the ThinkPad in passing ("covers accidental damage for her ThinkPad X1 Carbon"), and the dedupe step decided the ThinkPad fact contradicted something — nothing in episode 3 contradicts it — and set <code>invalid_at=2026-11-26 09:15</code> on the still-true edge. The plan facts extracted fine; the laptop answer went wrong as a side effect. <strong>Fix:</strong> a more capable model for the dedupe judgments, or a human review pass over <code>invalid_at</code> values after ingestion. What you must not do is ignore it: an <code>invalid_at</code> on a fact you know is still true is the signal your model is over-firing, and it is visible in the output if you look.</p>
+<p>Two more observations from the final run, both worth knowing before you build on this. Node search returned hallucinated nodes with empty summaries — "Gamecube," "Mustang" (whose summary claims, helpfully, "Mustang is a car model produced by Ford"), "Trigger," "dog leash." Temperature 0 did not remove node hallucination; it only removed the worst of it. And the whole three-episode run took about 22 minutes on a 1.5-CPU machine, with individual LLM calls taking 30 seconds to three and a half minutes. Budget your time accordingly — or use the OpenAI path, which runs the same pipeline in about a minute.</p>
+<h2 id="7-put-it-in-front-of-your-agent">7. Put it in front of your agent<a class="anchor" href="#7-put-it-in-front-of-your-agent" aria-label="Link to section">#</a></h2>
+<p>The pattern for production use is two lines of discipline, repeated every turn:</p>
+<pre><code class="language-python"># Before answering: search the memory for this user.
+edges = await graphiti.search(user_message, group_ids=[user_id])
+
+# After the turn: store what just happened.
+await graphiti.add_episode(
+    name=f"chat {turn_id}",
+    episode_body=turn_text,
+    source_description="support chat",
+    reference_time=datetime.now(timezone.utc),
+    source=EpisodeType.message,
+    group_id=user_id,
+)</code></pre>
+<p>Three things to carry out of this tutorial. First, <strong>one group id per user or tenant</strong> — it is the only isolation boundary Relate gives you, and it is what keeps one customer's facts out of another customer's answers. Second, <strong>episodes are cheap to append and invalidation is automatic</strong> — you do not write update logic, you write new episodes and let the dedupe step do the work, but you do review the <code>invalid_at</code> values it produces. Third, <strong>mind the one Relate limitation in the README</strong>: <code>identity_properties</code>, which pins entity identity across episodes, is supported by Neo4j and FalkorDB only — not by Relate. If your entities need stable identity beyond what the LLM resolves, that is the point at which you graduate from the embedded database to a server.</p>
+<p>Close the client when you are done — <code>await graphiti.close()</code> — or the Relate connection's teardown will complain loudly on interpreter exit.</p>
+<h2 id="which-approach-should-you-use">Which approach should you use?<a class="anchor" href="#which-approach-should-you-use" aria-label="Link to section">#</a></h2>
+<p>Four tools, four different memories. The right one depends on what changes:</p>
+<div class="table-wrap"><table><thead><tr><th>Approach</th><th>What it stores</th><th>Handles change</th><th>Setup cost</th><th>Best for</th></tr></thead><tbody><tr><td><strong>Plain RAG</strong></td><td>Passages</td><td>No — passages don't expire</td><td>Trivial</td><td>Static documents</td></tr><tr><td><strong>mem0</strong></td><td>Memories: facts and preferences</td><td>Yes — rewrites memories</td><td>Managed service or self-host</td><td>Personal assistants that need preferences remembered</td></tr><tr><td><strong>Microsoft GraphRAG</strong></td><td>Document graph + community summaries</td><td>Batch rebuild</td><td>Heavy</td><td>Corpus-wide questions over static docs</td></tr><tr><td><strong>Graphiti</strong></td><td>Temporal graph: facts with validity windows</td><td>Yes — automatic invalidation, history kept</td><td>One Python process with Relate</td><td>Agents operating on evolving facts: support, ops, assistants</td></tr></tbody></table></div>
+<p>The distinguishing question is whether you need the history. If "what was true then?" is a question your agent will ever be asked — a support audit, a billing dispute, a "when did the customer switch plans?" — only the temporal graph answers it from the same data. The other approaches either lose the old value or require you to keep it somewhere else.</p>
+<h2 id="the-takeaway">The takeaway<a class="anchor" href="#the-takeaway" aria-label="Link to section">#</a></h2>
+<p>A support agent that answers from a passage store will tell you, with full confidence, that Maya Chen uses a MacBook Pro — three days after she switched to a ThinkPad. A temporal knowledge graph does not have that failure mode, because the MacBook fact carries its own expiry: true from November 20, false from November 24, still in the graph for anyone who asks what changed.</p>
+<p>Graphiti 0.32.1 makes that graph cheap to start: one file, one Python process, no database server. The local path is real — a 3B model on a CPU extracted the facts, caught the contradiction, and invalidated the old edge exactly — but it is honest work, not magic. Set temperature 0, use json_schema output, keep dates out of episode text, limit concurrency to what your hardware can take, and read the <code>invalid_at</code> values your model produces. The moment those settings are right, the demo in this tutorial runs end to end, and the memory your agent answers from finally knows what changed when.</p>
+<p>Where to go next: the Graphiti repository ships a Model Context Protocol server that exposes search and ingestion to any MCP client, and a <code>build_communities</code> step that clusters the graph into topic communities for broader questions. Both are documented in the README; this tutorial's graph is the starting point for either.</p></div>
+</article>
+<div class="post-engage"><div class="reactions" data-reactions="graphiti-temporal-agent-memory-relate-tutorial"></div><div class="comments" data-comments="graphiti-temporal-agent-memory-relate-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/harden-docker-ai-agent-containers-tutorial/"><span class="chip">Tutorials</span><h3>Harden Docker before you let an AI agent loose in it: a complete container lockdown</h3><div class="meta">December 1, 2026 · 21 min read</div></a><a class="rel-card" href="/articles/delete-yourself-from-data-brokers-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>Delete yourself from 800+ data brokers with one free Python script: hands-on with f*ck_data_brokers</h3><div class="meta">December 1, 2026 · 17 min read</div></a><a class="rel-card" href="/articles/vibe-trading-ai-trading-agent-tutorial/"><span class="chip">Tutorials</span><h3>Vibe-Trading, hands-on: run an AI trading agent locally and backtest a strategy — no API key needed</h3><div class="meta">December 1, 2026 · 15 min read</div></a><a class="rel-card" href="/articles/deepseek-v4-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>DeepSeek V4, hands-on: build a two-tier agent with V4-Pro and V4.1-Flash</h3><div class="meta">December 1, 2026 · 15 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Do I need Neo4j to use Graphiti?</h3><p>No. Graphiti 0.32.1 ships a Relate backend: an embedded graph database that lives inside your Python process as a single file. Install <code>graphiti-core[relate]</code>, point <code>RelateDriver</code> at a file path, and there is no server, no container, and no credentials. Neo4j and FalkorDB remain options for production deployments, and one feature — <code>identity_properties</code> — is supported only by those two, not by Relate.</p><h3>Will a small local model work with Graphiti?</h3><p>Yes, with two settings that matter: temperature 0 and <code>json_schema</code> structured output, which Ollama enforces via constrained decoding. At the defaults, a 3B model returned the JSON Schema itself instead of data, hallucinated entities never mentioned in the episodes, and over-fired on contradiction detection. With the two settings fixed, the same 3B model extracted the facts, caught the contradiction, and invalidated the old fact exactly. Use the most capable model you can run; the Graphiti README warns that very small models frequently emit JSON that does not match the requested schema.</p><h3>How is Graphiti different from mem0 or Microsoft GraphRAG?</h3><p>GraphRAG builds a graph over a static document corpus with community summaries and answers corpus-wide questions; it is rebuilt in batches when the corpus changes. mem0 stores memories as facts and preferences and rewrites them when they change. Graphiti stores facts as edges with validity windows in a temporal knowledge graph, so a superseded fact is invalidated rather than deleted or rewritten, and the graph can answer what is true now and what was true then from the same data. Pick Graphiti when your agent operates on facts that keep changing — support, operations, personal assistants.</p></section>
+<section class="related-coverage" aria-label="Related coverage" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Related coverage</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="/articles/microsoft-graphrag-hands-on-tutorial/">Microsoft GraphRAG, hands-on: turn your documents into a knowledge graph you can interrogate</a></li><li><a href="/articles/chatbot-memory-tutorial/">Give your chatbot a memory: session state that actually works</a></li><li><a href="/articles/openviking-agent-context-database-tutorial/">Give your coding agent a memory that survives the session: hands-on with OpenViking</a></li></ul></section></div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
