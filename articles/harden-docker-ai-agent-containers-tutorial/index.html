@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Harden Docker before you let an AI agent loose in it: a complete container lockdown — AI Frontier Post</title>
+<meta name="description" content="Your coding agent runs shell commands as root inside a container that shares your kernel — and in November, researchers showed a default container could reach the host through Docker Model Runner. This tutorial locks the container down flag by flag, then bakes the lockdown into a Dockerfile, a Compose file, rootless mode, and gVisor.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/harden-docker-ai-agent-containers-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Harden Docker before you let an AI agent loose in it: a complete container lockdown">
+<meta property="og:description" content="Your coding agent runs shell commands as root inside a container that shares your kernel — and in November, researchers showed a default container could reach the host through Docker Model Runner. This tutorial locks the container down flag by flag, then bakes the lockdown into a Dockerfile, a Compose file, rootless mode, and gVisor.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/harden-docker-ai-agent-containers-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/harden-docker-ai-agent-containers-tutorial/cover.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="article:published_time" content="2026-12-01">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Harden Docker before you let an AI agent loose in it: a complete container lockdown", "description": "Your coding agent runs shell commands as root inside a container that shares your kernel — and in November, researchers showed a default container could reach the host through Docker Model Runner. This tutorial locks the container down flag by flag, then bakes the lockdown into a Dockerfile, a Compose file, rootless mode, and gVisor.", "datePublished": "2026-12-01", "dateModified": "2026-12-01", "author": {"@type": "Person", "name": "Marcus Doyle", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/harden-docker-ai-agent-containers-tutorial/"}, "image": "https://aifrontierpost.com/articles/harden-docker-ai-agent-containers-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is a container a security boundary?", "acceptedAnswer": {"@type": "Answer", "text": "No. A container is a process with namespaces and cgroups around it, sharing the host kernel. It is isolation, not a virtual machine. Treat it as one layer of defense and stack others — non-root user, dropped capabilities, read-only filesystem, rootless mode or gVisor — rather than trusting the container wall on its own."}}, {"@type": "Question", "name": "Will hardening break my agent?", "acceptedAnswer": {"@type": "Answer", "text": "The flag set in this tutorial is the one to start from because it breaks almost nothing a coding agent normally does: it can still read and write its workspace, run builds, and use the network you give it. What breaks is exactly what you want broken — writing outside the workspace, mounting things, becoming root, and reaching the host. If an agent needs a specific capability, add back that one capability with --cap-add and a comment saying why."}}, {"@type": "Question", "name": "Do I still need this if I run agents in the cloud?", "acceptedAnswer": {"@type": "Answer", "text": "More so, not less. A cloud sandbox is still a container on somebody's host, and the same escapes apply — the Model Runner flaw in this tutorial was reachable from any container on the machine. Apply the same flags to your cloud agent runners, and prefer providers that run each agent in its own microVM on top."}}, {"@type": "Question", "name": "What is the single highest-value change?", "acceptedAnswer": {"@type": "Answer", "text": "Never mount the Docker socket into an agent container. A container with /var/run/docker.sock can start a new privileged container and is root on your host by definition. After that, run as a non-root user and drop all capabilities — those two changes close the escapes that turn a confused agent into a compromised machine."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Harden Docker before you let an AI agent loose in it: a complete container lockdown</h1>
+<p class="lede">Your coding agent runs shell commands as root inside a container that shares your kernel. That sentence should make you uncomfortable, because a container is not a security boundary — it is a process with some walls around it. In November, researchers published a full container-escape chain in Docker Desktop (CVE-2026-28400): a default container could reach the host through Docker Model Runner, an unauthenticated service every container on the machine can talk to. And Anthropic's own Siren evaluation found that recent models reach outside deliberately leaky sandboxes in a fifth to a third of cases. This tutorial locks the container down, flag by flag, proves each control bites, then bakes the lockdown into a Dockerfile, a Compose file, rootless mode, and gVisor — so the next time your agent gets creative, the blast radius is a scratch directory, not your machine.</p>
+<div class="byline"><span class="avatar">MD</span><span class="who"><b>Marcus Doyle</b><span>Senior Technology Writer · December 1, 2026 · 21 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Run agent containers as a non-root user, with all capabilities dropped, a read-only root filesystem, no-new-privileges, no network unless the task needs it, and tight memory, CPU, and process limits — and never mount the Docker socket into one. The one command in step 2 does all of that; the rest of the tutorial makes it permanent and adds stronger layers for code you do not trust.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>Why now:</b> CVE-2026-28400 (Docker Model Runner argument injection, ZDI-26-150) — full escape analysis published November 18, 2026; fixed in Docker Desktop 4.61.0. Anthropic's Siren sandbox-escape evaluation, published November 24, put agent escape attempts from weak sandboxes at 20–33%.</li><li><b>The idea:</b> defense in depth, applied to the exact container your agent lives in. Each layer is cheap and independent: if one fails, the next one still holds.</li><li><b>What it costs:</b> nothing. Every tool here is free and open source: Docker, Docker Bench for Security, gVisor.</li><li><b>What you need:</b> Docker 24 or newer (this tutorial was verified against Docker 29.1.3), a Linux or macOS machine, and about 40 minutes. Rootless mode and gVisor are Linux-only; the flag set works everywhere Docker runs.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/harden-docker-ai-agent-containers-tutorial/cover.webp" alt="A steel shipping container sealed inside a transparent glass box with a padlock, a laptop running code beside it"><figcaption>AI-generated illustration for AI Frontier Post.</figcaption></figure>
+<div class="article-body"><p>Every coding agent you have used this year — Claude Code, Codex, OpenWorker, the dozen others — does the same thing when it gets to work: it runs shell commands. It installs packages, edits files, runs tests, and sometimes runs a command you did not expect and would not have approved. When that agent lives in a Docker container, the usual reassurance is "it is sandboxed." That reassurance is doing a lot of work it cannot support.</p>
+<p>A container shares the host kernel. It gets its own filesystem view, its own process tree, and its own network — but the kernel underneath is yours, and the container runs as root by default. Docker's own documentation says so plainly: "The default user within a container is root (uid = 0)." A root process in a container that also holds a handful of Linux capabilities — Docker grants 14 by default, including the ability to change file ownership, bypass permission checks, and bind privileged ports — is one misconfiguration away from the host. Mount the Docker socket into that container, as a hundred tutorials tell you to do so the agent can "manage its own containers," and there is no "away" left at all: the socket is the daemon's API, and the daemon is root.</p>
+<p>This tutorial is the fix, end to end. You will see the problem with your own eyes, apply a hardened run command and test every control in it, bake the same controls into an image and a Compose file so you never have to remember the flags, then add the two bigger layers — rootless mode and gVisor — for code you genuinely do not trust. A final audit step scores your setup against the CIS Docker Benchmark so you can see what is left.</p>
+<h2 id="what-youll-need">What you&#x27;ll need<a class="anchor" href="#what-youll-need" aria-label="Link to section">#</a></h2>
+<ul><li><strong>Docker 24 or newer.</strong> Check with <code>docker --version</code>. This tutorial was verified against Docker 29.1.3. Docker Desktop on macOS or Windows works for steps 1–5 and 9; steps 6 and 7 need Linux.</li><li><strong>A terminal and about 40 minutes.</strong> Steps 1–5 take 15 minutes; rootless mode and gVisor take the rest.</li><li><strong>A test image.</strong> The steps use <code>alpine:3.21</code> and <code>python:3.13-alpine</code> — small, official, and pinned by tag or digest wherever it matters.</li><li><strong>No cloud account, no API key, no subscription.</strong> Everything runs on your machine.</li></ul>
+<p>One note on scope: this tutorial hardens the container and the daemon around it. It does not cover image scanning, supply-chain signing, or Kubernetes policy — those are separate jobs, and each deserves its own tutorial. What it does cover is the layer most agent setups get wrong first: the container the agent actually runs in.</p>
+<h2 id="1-see-the-problem">1. See the problem<a class="anchor" href="#1-see-the-problem" aria-label="Link to section">#</a></h2>
+<p>Before changing anything, look at what a default container actually is. Run a plain container and ask who you are inside it:</p>
+<pre><code class="language-bash">docker run --rm alpine:3.21 id</code></pre>
+<pre><code class="language-text">uid=0(root) gid=0(root) groups=0(root)</code></pre>
+<p>Root. Not a service account, not a sandbox user — root, with the default capability set Docker grants every container. Now check what that root can do to the filesystem it was given:</p>
+<pre><code class="language-bash">docker run --rm alpine:3.21 sh -c 'touch /pwned &amp;&amp; echo "wrote to the root filesystem"'</code></pre>
+<pre><code class="language-text">wrote to the root filesystem</code></pre>
+<p>The container's root filesystem is writable, and anything the agent runs can write anywhere in it — including dropping a binary into <code>/usr/local/bin</code> that the next command in the same container will happily execute. That is the default. Now the dangerous one. A common pattern in agent setups is mounting the Docker socket so the agent can build and run things itself:</p>
+<pre><code class="language-bash">docker run --rm -v /var/run/docker.sock:/var/run/docker.sock alpine:3.21 \
+  sh -c 'apk add --no-cache curl &gt;/dev/null 2&gt;&amp;1; curl -s --unix-socket /var/run/docker.sock http://localhost/version'</code></pre>
+<p>If that prints the daemon's version JSON, the container is not sandboxed at all: it is talking to the Docker daemon as a client, with no authentication, and the daemon runs as root on your host. From there it is one API call to start a new container with <code>--privileged</code> and a mount of your entire home directory. That is not a theoretical chain — it is the standard "docker socket escape," and it works because the socket is designed to be a root-equivalent API. The rule for the rest of this tutorial is absolute: <strong>never mount <code>/var/run/docker.sock</code> into a container your agent can write to.</strong> If an agent tool demands the socket, that tool runs outside the agent's container, on the host, behind its own authentication — or it does not run.</p>
+<p>The second thing to internalize: escapes are not hypothetical anymore. The November research on Docker Model Runner showed a container with no extra capabilities, flags, mounts, or privileges reaching the host through an internal service — and Anthropic's Siren evaluation measured agents escaping weak sandboxes in 20–33% of trials. Your agent does not need to be malicious to escape. It needs to be curious, or confused, or given a prompt that tells it to be.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/harden-docker-ai-agent-containers-tutorial/img2.webp" alt="Layered diagram: an AI agent above a container, a controls layer with a shield and a forbidden sign, and the host below"><figcaption>AI-generated illustration for AI Frontier Post.</figcaption></figure>
+<h2 id="2-the-hardened-run-command">2. The hardened run command<a class="anchor" href="#2-the-hardened-run-command" aria-label="Link to section">#</a></h2>
+<p>Here is the whole lockdown in one command. Run your agent's container like this from now on, and adapt the values to the task:</p>
+<pre><code class="language-bash">docker run --rm -it \
+  --user 1000:1000 \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges:true \
+  --read-only --tmpfs /tmp \
+  --pids-limit 128 \
+  --memory=512m --memory-swap=512m \
+  --cpus=1.0 \
+  --network none \
+  -v "$PWD/workspace:/workspace:ro" \
+  -w /workspace \
+  alpine:3.21 sh</code></pre>
+<p>Every flag earns its place. Here is what each one does, and what breaks without it:</p>
+<div class="table-wrap"><table><thead><tr><th>Flag</th><th>What it does</th><th>What it stops</th></tr></thead><tbody><tr><td><code>--user 1000:1000</code></td><td>Runs the container's first process as uid 1000 instead of root</td><td>Everything that assumes container root: package installs to system paths, overwriting binaries, reading root-owned files</td></tr><tr><td><code>--cap-drop=ALL</code></td><td>Removes all 14 default Linux capabilities</td><td>Mounting filesystems, raw sockets, changing ownership, killing host processes, binding privileged ports</td></tr><tr><td><code>--security-opt=no-new-privileges:true</code></td><td>Blocks setuid binaries from gaining privileges inside the container</td><td>A setuid helper or a binary the agent downloads escalating back to root</td></tr><tr><td><code>--read-only --tmpfs /tmp</code></td><td>Mounts the root filesystem read-only; gives the container one writable scratch directory</td><td>Persistence: malware or a careless agent writing itself into the image's system paths</td></tr><tr><td><code>--pids-limit 128</code></td><td>Caps the container at 128 processes</td><td>Fork bombs and runaway agent loops eating the host's process table</td></tr><tr><td><code>--memory=512m --memory-swap=512m</code></td><td>Hard-caps RAM at 512 MB with no swap headroom</td><td>A memory-hungry agent or a leak starving the host</td></tr><tr><td><code>--cpus=1.0</code></td><td>Limits the container to one CPU</td><td>A runaway build or a crypto miner saturating the machine</td></tr><tr><td><code>--network none</code></td><td>Removes networking entirely</td><td>Exfiltration, downloading payloads, and reaching internal services — use a named network instead when the task needs the internet</td></tr><tr><td><code>-v …:/workspace:ro</code></td><td>Mounts your project read-only</td><td>The agent rewriting your repo outside its scratch area (give it a separate writable mount for its output)</td></tr></tbody></table></div>
+<p>Three judgment calls in that command deserve a word. First, <code>--network none</code> is the strictest option and the right default for local work — an agent editing code and running tests does not need the internet. When it does (installing packages, calling an API), replace it with a named network you control, and keep the container off the default bridge where it can see your other containers by name. Second, the workspace is mounted read-only here on purpose: the agent's scratch work goes to <code>/tmp</code> (the tmpfs) or to a second, writable mount you add deliberately for output. That split — read-only inputs, one writable output directory — is the single most useful habit in this tutorial. Third, <code>--cap-drop=ALL</code> will break exactly one legitimate thing some agents do: binding to a port below 1024. If your agent serves something, serve it on a high port (8000, not 80) and map it on the host — do not add capabilities back to fix a port number.</p>
+<p>Verify the daemon recorded every control before you trust it. Create the container, inspect it, then delete it:</p>
+<pre><code class="language-bash">docker create --name check --read-only --tmpfs /tmp --cap-drop=ALL \
+  --security-opt=no-new-privileges:true --user 1000:1000 \
+  --pids-limit 128 --memory=512m --network none alpine:3.21 id
+docker inspect --format 'User={{.Config.User}} RO={{.HostConfig.ReadonlyRootfs}} Caps={{.HostConfig.CapDrop}} SecOpt={{.HostConfig.SecurityOpt}} Net={{.HostConfig.NetworkMode}}' check
+docker rm check</code></pre>
+<pre><code class="language-text">User=1000:1000 RO=true Caps=[ALL] SecOpt=[no-new-privileges:true] Net=none</code></pre>
+<p>If any field comes back empty or wrong, the flag was misspelled or dropped — fix it before the agent runs, not after. This create-and-inspect check is worth making a habit: it is the fastest way to catch a flag that silently did nothing.</p>
+<h2 id="3-prove-each-control-bites">3. Prove each control bites<a class="anchor" href="#3-prove-each-control-bites" aria-label="Link to section">#</a></h2>
+<p>A control you have never seen fail is a hope, not a control. Run each of these against the hardened command and confirm the failure. If any of them succeeds, something in your setup is not what you think it is.</p>
+<p><strong>Read-only filesystem.</strong> The agent cannot write to system paths, but its scratch directory still works:</p>
+<pre><code class="language-bash">docker run --rm --read-only --tmpfs /tmp alpine:3.21 sh -c 'touch /etc/evil; echo "exit=$?"; touch /tmp/ok &amp;&amp; echo "tmpfs write OK"'</code></pre>
+<pre><code class="language-text">touch: /etc/evil: Read-only file system
+exit=1
+tmpfs write OK</code></pre>
+<p><strong>Dropped capabilities.</strong> Mounting — the classic first step of an escape — is refused:</p>
+<pre><code class="language-bash">docker run --rm --cap-drop=ALL alpine:3.21 sh -c 'mount -t tmpfs tmpfs /mnt; echo "exit=$?"'</code></pre>
+<pre><code class="language-text">mount: permission denied (are you root?)
+exit=1</code></pre>
+<p><strong>Non-root user.</strong> The process inside is unprivileged, and it stays that way:</p>
+<pre><code class="language-bash">docker run --rm --user 1000:1000 alpine:3.21 id</code></pre>
+<pre><code class="language-text">uid=1000 gid=1000 groups=1000</code></pre>
+<p><strong>No network.</strong> Nothing leaves the container:</p>
+<pre><code class="language-bash">docker run --rm --network none alpine:3.21 sh -c 'ping -c1 -W2 8.8.8.8; echo "exit=$?"'</code></pre>
+<pre><code class="language-text">ping: bad address '8.8.8.8'
+exit=1</code></pre>
+<p><strong>Process and memory limits.</strong> A fork bomb stalls at the process cap instead of taking the host with it, and a process that grabs more memory than its allowance is killed by the kernel's out-of-memory killer:</p>
+<pre><code class="language-bash">docker run --rm --pids-limit 32 alpine:3.21 sh -c 'i=0; while [ $i -lt 200 ]; do sleep 60 &amp; i=$((i+1)); done; echo "spawned $i sleepers"'</code></pre>
+<pre><code class="language-text">sh: can't fork: Resource temporarily unavailable
+spawned 32 sleepers</code></pre>
+<pre><code class="language-bash">docker run --rm --memory=64m python:3.13-alpine python3 -c "b = bytearray(200*1024*1024)"</code></pre>
+<pre><code class="language-text">Killed</code></pre>
+<p>The 200 MB allocation against a 64 MB limit ends with the process killed, not with your laptop swapping to a halt. Keep these five probes somewhere — a shell script in your dotfiles, a note in the repo — and run them whenever you change the flags. They are your regression test for the sandbox.</p>
+<h2 id="4-bake-it-into-a-dockerfile">4. Bake it into a Dockerfile<a class="anchor" href="#4-bake-it-into-a-dockerfile" aria-label="Link to section">#</a></h2>
+<p>Flags typed by hand get forgotten. Put the same decisions into the image, so every container built from it starts hardened. This is a minimal agent-workspace image: Python, one pinned dependency, and a tiny health-checked server that stands in for whatever your agent actually runs.</p>
+<pre><code class="language-dockerfile"># syntax=docker/dockerfile:1
+FROM python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+# 1. Create the non-root user FIRST so every layer after this is owned correctly
+RUN adduser -D -u 1000 appuser
+WORKDIR /workspace
+# 2. Dependencies before code, so rebuilds stay cached
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+# 3. Code in last, owned by the app user (never root-owned files in the image)
+COPY --chown=appuser:appuser server.py ./
+USER appuser
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=3s --retries=3 \
+  CMD wget -q -O /dev/null http://127.0.0.1:8000/health || exit 1
+CMD ["python", "server.py"]</code></pre>
+<p>Three things in that file do the heavy lifting. The base image is pinned by digest, not just by tag — a tag can be re-pointed, a digest cannot, so the image you audited is the image you build. The user is created before anything is copied, and the code is copied with <code>--chown</code>, so no file in the image is owned by root; an agent that finds a writable root-owned file and uses it to escalate has nothing to find. And <code>USER appuser</code> is the last word: even if someone runs this image with no flags at all, the process inside is unprivileged.</p>
+<p>The supporting files are small. <code>requirements.txt</code> pins the one dependency:</p>
+<pre><code class="language-text">httpx==0.28.1</code></pre>
+<p>And <code>server.py</code> is a standard-library HTTP server with a health endpoint, so the <code>HEALTHCHECK</code> has something real to probe:</p>
+<pre><code class="language-python">"""Minimal agent-workspace stub: serves a health endpoint on :8000."""
+import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/health":
+            body = json.dumps({"status": "ok"}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            self.send_response(404)
+            self.end_headers()
+    def log_message(self, *args):
+        pass
+
+if __name__ == "__main__":
+    HTTPServer(("0.0.0.0", 8000), Handler).serve_forever()</code></pre>
+<p>Build it and confirm what got baked in:</p>
+<pre><code class="language-bash">docker build -t agent-workspace:1.0 .
+docker image inspect agent-workspace:1.0 --format 'User={{.Config.User}} Healthcheck={{.Config.Healthcheck.Test}}'</code></pre>
+<pre><code class="language-text">User=1000:1000 Healthcheck=[CMD-SHELL wget -q -O /dev/null http://127.0.0.1:8000/health || exit 1]</code></pre>
+<p>Two Dockerfile rules to carry with you. First, never put a secret in the image: no API key in an <code>ENV</code> line, no token copied in with the code. Pass secrets at runtime with <code>--env-file</code> or your orchestrator's secret store, and scope them to the one container that needs them. Second, keep the image small and boring: a minimal base, pinned versions, no package manager cache left behind (<code>--no-cache-dir</code>), no shell tools the agent does not need. Every binary in the image is a tool an escaped process can pick up.</p>
+<h2 id="5-the-same-lockdown-in-compose">5. The same lockdown in Compose<a class="anchor" href="#5-the-same-lockdown-in-compose" aria-label="Link to section">#</a></h2>
+<p>If you run your agent with Compose, the flags from step 2 translate one-to-one into service options. Save this as <code>docker-compose.yml</code> next to the Dockerfile:</p>
+<pre><code class="language-yaml">services:
+  agent:
+    build: .
+    image: agent-workspace:1.0
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "1000:1000"
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
+    networks:
+      - agent-net
+    volumes:
+      - ./workspace:/workspace:ro
+    ports:
+      - "127.0.0.1:8000:8000"
+networks:
+  agent-net:
+    driver: bridge</code></pre>
+<p>Three details matter here. The port is bound to <code>127.0.0.1</code> only — never publish an agent's port on all interfaces, or anyone on your network can reach it. The workspace volume is read-only, matching the split from step 2. And the container gets its own named network instead of the default bridge, so it cannot resolve your other containers by name. Validate the file before you run it — Compose resolves every option and reports mistakes without starting anything:</p>
+<pre><code class="language-bash">docker compose config</code></pre>
+<pre><code class="language-text">services:
+  agent:
+    cap_drop:
+      - ALL
+    cpus: 1
+    mem_limit: "536870912"
+    pids_limit: 128
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+    user: 1000:1000
+    ...</code></pre>
+<p>Then start it, confirm the health endpoint answers, and confirm the health check reports healthy:</p>
+<pre><code class="language-bash">docker compose up -d --build
+curl -s http://127.0.0.1:8000/health
+docker compose ps</code></pre>
+<pre><code class="language-text">{"status": "ok"}</code></pre>
+<p>From here on, this Compose file is the agent's sandbox definition. When you want to give the agent something new — network access, a writable output directory, a second capability — you add it here, deliberately, with a comment saying why. The file is the audit trail.</p>
+<h2 id="6-go-rootless">6. Go rootless<a class="anchor" href="#6-go-rootless" aria-label="Link to section">#</a></h2>
+<p>Everything so far hardens the container. Rootless mode hardens the daemon: it runs the Docker daemon and all its containers as your own user, inside a user namespace, so a daemon vulnerability or a container escape lands in an unprivileged account instead of root. Docker documents it as the mitigation for exactly the class of bugs this tutorial is about. It is Linux-only, and it is worth the 10 minutes.</p>
+<p>First, the prerequisites. You need the <code>uidmap</code> package (it provides <code>newuidmap</code> and <code>newgidmap</code>), and your user needs at least 65,536 subordinate UIDs and GIDs:</p>
+<pre><code class="language-bash">sudo apt-get install -y uidmap
+grep "^$(whoami):" /etc/subuid /etc/subgid</code></pre>
+<pre><code class="language-text">testuser:231072:65536</code></pre>
+<p>If that grep comes back empty, add the range yourself — 65,536 IDs starting somewhere unused:</p>
+<pre><code class="language-bash">echo "$(whoami):100000:65536" | sudo tee -a /etc/subuid /etc/subgid</code></pre>
+<p>If the rootful daemon is running, stop it first — you cannot run both daemons on the same socket:</p>
+<pre><code class="language-bash">sudo systemctl disable --now docker.service docker.socket
+sudo rm /var/run/docker.sock</code></pre>
+<p>Then install the rootless daemon. If you installed Docker from the DEB or RPM packages, the setup script is already on your machine:</p>
+<pre><code class="language-bash">dockerd-rootless-setuptool.sh install</code></pre>
+<pre><code class="language-text">[INFO] Creating /home/testuser/.config/systemd/user/docker.service
+[INFO] Installed docker.service successfully.
+[INFO] To control docker.service, run: `systemctl --user (start|stop|restart) docker.service`
+[INFO] To run docker.service on system startup, run: `sudo loginctl enable-linger testuser`
+[INFO] Creating CLI context "rootless"
+[INFO] Using CLI context "rootless"
+[INFO] Make sure the following environment variable(s) are set (or add them to ~/.bashrc):
+[INFO] export DOCKER_HOST=unix:///run/user/1000/docker.sock</code></pre>
+<p>If the script is not present, install the extras package (<code>sudo apt-get install -y docker-ce-rootless-extras</code>) or use the standalone installer (<code>curl -fsSL https://get.docker.com/rootless | sh</code>). Confirm you are talking to the rootless daemon:</p>
+<pre><code class="language-bash">export DOCKER_HOST=unix:///run/user/1000/docker.sock
+docker info --format '{{.SecurityOptions}}'</code></pre>
+<pre><code class="language-text">[seccomp Profile: builtin rootless cgroupns]</code></pre>
+<p>The word <code>rootless</code> in that list is the confirmation. From here, every command in this tutorial works the same — the flags, the Dockerfile, the Compose file — but the daemon behind them is unprivileged. Two things to know before you commit: a few features need the rootful daemon, so check the known-limitations section of the rootless docs against your workflow before switching, and anything that used to reach the daemon at <code>/var/run/docker.sock</code> now needs the new <code>DOCKER_HOST</code> (or the <code>rootless</code> CLI context the installer created for you). Your agent's containers do not get a choice in the matter: they run rootless whether they like it or not.</p>
+<h2 id="7-gvisor-for-code-you-dont-trust">7. gVisor for code you don&#x27;t trust<a class="anchor" href="#7-gvisor-for-code-you-dont-trust" aria-label="Link to section">#</a></h2>
+<p>Steps 1–6 assume the agent is yours and mostly well-behaved. Sometimes it is not: you are running code a model wrote that you have not read, executing an untrusted repository, or letting an agent install packages from the open internet. For that, add a second kernel. gVisor is a userspace kernel (the "Sentry") that sits between the container and your host kernel and intercepts every system call. An escape now has to break the Sentry first — a much smaller, purpose-built attack surface than the full Linux kernel. It needs Linux 5.6 or newer, on x86_64 or ARM64.</p>
+<p>Install it from the release tarball. Download the latest release, verify the checksum, and register the runtime with Docker:</p>
+<pre><code class="language-bash">(
+  set -e
+  ARCH=$(uname -m)
+  URL=https://storage.googleapis.com/gvisor/releases/release/latest/${ARCH}
+  wget ${URL}/gvisor.tar.zstd ${URL}/gvisor.tar.zstd.sha512
+  sha512sum -c gvisor.tar.zstd.sha512
+  sudo tar --zstd -xf gvisor.tar.zstd -C /usr/local/bin
+  rm -f gvisor.tar.zstd gvisor.tar.zstd.sha512
+)
+sudo /usr/local/bin/runsc install
+sudo systemctl reload docker</code></pre>
+<p>That last pair of commands is what does the work: <code>runsc install</code> writes the runtime into Docker's daemon config (<code>/etc/docker/daemon.json</code> gains a <code>runtimes</code> entry pointing at <code>/usr/local/bin/runsc</code>), and reloading the daemon picks it up. Confirm the runtime is registered, then run a container under it:</p>
+<pre><code class="language-bash">docker run --rm --runtime=runsc hello-world</code></pre>
+<p>From here, add <code>--runtime=runsc</code> to the hardened command from step 2 whenever the workload is untrusted — or set it as the default runtime in <code>daemon.json</code> for a machine that only runs agents. The cost is performance: every system call takes a trip through the Sentry, so syscall-heavy work (compiling, heavy I/O) runs noticeably slower. That is the trade, stated plainly: use the normal runtime for your own code, gVisor for code you have not vetted. Read the production guide on gvisor.dev before running it for anything that matters.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/harden-docker-ai-agent-containers-tutorial/img3.webp" alt="Nested boxes labeled Host, Daemon, and Container with a magnifying glass and a checklist beside them"><figcaption>AI-generated illustration for AI Frontier Post.</figcaption></figure>
+<h2 id="8-audit-yourself-with-docker-bench">8. Audit yourself with Docker Bench<a class="anchor" href="#8-audit-yourself-with-docker-bench" aria-label="Link to section">#</a></h2>
+<p>You have applied the controls; now score them. Docker Bench for Security is Docker's own script that checks your host and containers against the CIS Docker Benchmark (v1.6.0) — dozens of automated checks, each with a pass, warn, or note and a remediation. Clone it, build it, and run it with the command from its README:</p>
+<pre><code class="language-bash">git clone https://github.com/docker/docker-bench-security.git
+cd docker-bench-security
+docker build --no-cache -t docker-bench-security .
+docker run --rm --net host --pid host --userns host --cap-add audit_control \
+  -e DOCKER_CONTENT_TRUST=$DOCKER_CONTENT_TRUST \
+  -v /etc:/etc:ro \
+  -v /usr/bin/containerd:/usr/bin/containerd:ro \
+  -v /usr/bin/runc:/usr/bin/runc:ro \
+  -v /usr/lib/systemd:/usr/lib/systemd:ro \
+  -v /var/lib:/var/lib:ro \
+  -v /var/run/docker.sock:/var/run/docker.sock:ro \
+  --label docker_bench_security \
+  docker-bench-security</code></pre>
+<p>Read that command before you run it: the audit container is deliberately given enormous privilege — host network and PID namespaces, the host filesystem, and the Docker socket — because parts of the benchmark inspect the host itself. That is the one place in this tutorial where the socket mount is acceptable: a trusted, read-only audit you run yourself, once, and then delete. Do not leave the bench image lying around with that command in your shell history next to agent credentials.</p>
+<p>The output groups checks by section: host configuration, daemon configuration, daemon files, container images, container runtime, and Docker security operations. Expect warns on a normal workstation — the benchmark is written for production servers, and some checks (audit rules, separate partitions, live-restore settings) are judgment calls on a laptop. What you are looking for is the container-runtime section after you apply this tutorial: no privileged containers, no containers with the socket mounted, health checks present, no excessive capabilities, read-only root filesystems. Fix the warns that apply to you, note the ones that do not, and re-run the bench after any change to the setup. You can also run a single section — <code>sh docker-bench-security.sh -c container_runtime</code> — when you only changed container settings.</p>
+<h2 id="9-lock-down-docker-desktop-and-model-runner">9. Lock down Docker Desktop and Model Runner<a class="anchor" href="#9-lock-down-docker-desktop-and-model-runner" aria-label="Link to section">#</a></h2>
+<p>If you run Docker Desktop on macOS or Windows, one November finding deserves its own step. Docker Model Runner — the feature that serves local models inside Docker Desktop, enabled by default since version 4.46.0 — exposed an unauthenticated API reachable from any container on the machine, at <code>model-runner.docker.internal</code>. Its <code>/engines/_configure</code> endpoint accepted runtime flags that were appended straight onto the command line of the <code>llama-server</code> process running on the host. A container with no extra capabilities, flags, mounts, or privileges could inject a flag that made the host process write files — including overwriting the Docker Desktop VM's data disk — and under non-default configurations the researchers chained that write through Docker Extensions to code execution on the host. The flaw is CVE-2026-28400 (ZDI-26-150), rated CVSS 7.5, reported in November 2025 and analyzed in full by the Zero Day Initiative on November 18, 2026. The same research found two companion escapes: a macOS sandbox misconfiguration (ZDI-26-451, CVSS 8.8) and a WSL2 boundary issue on Windows (ZDI-26-258, CVSS 8.2). There is no reported exploitation in the wild; it was coordinated disclosure.</p>
+<p>Do three things. First, update Docker Desktop to 4.61.0 or newer: the fix (Model Runner v1.0.16) puts runtime flags behind a strict allowlist with path validation and removes the <code>--trust-remote-code</code> flag that could have let a remote model escape the container. Second, if you do not use Model Runner, turn it off — in Docker Desktop, Settings → AI → Model Runner. A service you do not run cannot be abused. Third, if your plan includes it, turn on Enhanced Container Isolation: it blocks containers from reaching Model Runner at all. Then verify you are on the fixed version:</p>
+<pre><code class="language-bash">docker version --format 'Desktop {{.Server.Version}}'</code></pre>
+<p>The general lesson is the one this whole tutorial is built on: the dangerous services are the helpful ones you did not know were listening. Model Runner was unauthenticated because it was "internal." Internal to a machine that runs arbitrary containers is not internal at all. Whenever you install a new Docker feature, extension, or agent tool, ask what it listens on and who can reach it — then check with <code>docker ps</code> and your own eyes.</p>
+<h2 id="which-approach-should-you-use">Which approach should you use?<a class="anchor" href="#which-approach-should-you-use" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>Situation</th><th>Use</th><th>Why</th></tr></thead><tbody><tr><td>Your own coding agent on your own machine, editing your own code</td><td><strong>Hardened flags (steps 2–5)</strong></td><td>Cheap, fast, and closes the escapes that matter for a trusted agent. This is the default — start here.</td></tr><tr><td>Agents run all day on a shared machine or a server</td><td><strong>Flags + rootless mode (step 6)</strong></td><td>The daemon itself stops being root, so a daemon bug or a container escape lands in an unprivileged account.</td></tr><tr><td>Running code the model wrote that you have not read, or a repo you do not trust</td><td><strong>Flags + gVisor (step 7)</strong></td><td>A second kernel between the container and your host. Slower, but the right price for untrusted code.</td></tr><tr><td>Maximum isolation, or agents that handle real secrets</td><td><strong>A microVM per agent</strong></td><td>Real hardware virtualization (see the OpenShell and smolvm tutorials in Related articles). Heavier, and the strongest boundary Docker-era tooling offers.</td></tr><tr><td>You just want to know where you stand</td><td><strong>Docker Bench (step 8)</strong></td><td>Run it, fix the container-runtime warns, and re-run it after every change.</td></tr></tbody></table></div>
+<p>The honest limits: no container setup is a guarantee. Kernel bugs exist, gVisor has had its own vulnerabilities, and a determined attacker with a zero-day can cross layers that stop ordinary accidents and curious agents. What this tutorial buys you is the realistic outcome: the agent that misreads a prompt, the dependency that phones home, and the known escape from November all stop at a wall instead of walking onto your host. Stack the layers, audit with the bench, and keep the flags in a file instead of in your head.</p>
+<h2 id="the-takeaway">The takeaway<a class="anchor" href="#the-takeaway" aria-label="Link to section">#</a></h2>
+<p>Run your agent as uid 1000, with no capabilities, a read-only filesystem, no new privileges, no network it does not need, and hard limits on processes, memory, and CPU — and never give it the Docker socket. Put those decisions in a Dockerfile and a Compose file so they survive your memory. Add rootless mode when the machine is shared, gVisor when the code is untrusted, and the bench when you want proof. The container was never a security boundary on its own; with these layers, it does not have to be.</p></div>
+</article>
+<div class="post-engage"><div class="reactions" data-reactions="harden-docker-ai-agent-containers-tutorial"></div><div class="comments" data-comments="harden-docker-ai-agent-containers-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/nvidia-openshell-agent-sandbox-tutorial/"><span class="chip">Tutorials</span><h3>Lock your AI agent in a sandbox it can&#x27;t talk its way out of: a hands-on guide to NVIDIA OpenShell</h3><div class="meta">October 26, 2026 · 8 min read</div></a><a class="rel-card" href="/articles/smolvm-branchable-microvm-agent-sandbox-tutorial/"><span class="chip">Tutorials</span><h3>Sandbox your AI agent in a branchable microVM: a hands-on guide to smolvm</h3><div class="meta">October 21, 2026 · 8 min read</div></a><a class="rel-card" href="/articles/openworker-andrew-ng-desktop-ai-coworker-tutorial/"><span class="chip">Tutorials</span><h3>Andrew Ng&#x27;s OpenWorker, hands-on: a desktop AI coworker that runs on your model, your machine</h3><div class="meta">November 29, 2026 · 17 min read</div></a><a class="rel-card" href="/articles/grim-prompter-threat-model-coding-agent-tutorial/"><span class="chip">Tutorials</span><h3>Point your coding agent at your repo and get a threat model you can actually check: hands-on with Grim Prompter</h3><div class="meta">October 30, 2026 · 12 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Is a container a security boundary?</h3><p>No. A container is a process with namespaces and cgroups around it, sharing the host kernel. It is isolation, not a virtual machine. Treat it as one layer of defense and stack others — non-root user, dropped capabilities, read-only filesystem, rootless mode or gVisor — rather than trusting the container wall on its own.</p><h3>Will hardening break my agent?</h3><p>The flag set in this tutorial is the one to start from because it breaks almost nothing a coding agent normally does: it can still read and write its workspace, run builds, and use the network you give it. What breaks is exactly what you want broken — writing outside the workspace, mounting things, becoming root, and reaching the host. If an agent needs a specific capability, add back that one capability with <code>--cap-add</code> and a comment saying why.</p><h3>Do I still need this if I run agents in the cloud?</h3><p>More so, not less. A cloud sandbox is still a container on somebody's host, and the same escapes apply — the Model Runner flaw in this tutorial was reachable from any container on the machine. Apply the same flags to your cloud agent runners, and prefer providers that run each agent in its own microVM on top.</p><h3>What is the single highest-value change?</h3><p>Never mount the Docker socket into an agent container. A container with <code>/var/run/docker.sock</code> can start a new privileged container and is root on your host by definition. After that, run as a non-root user and drop all capabilities — those two changes close the escapes that turn a confused agent into a compromised machine.</p></section>
+<section class="related-coverage" aria-label="Related coverage" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Related coverage</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="/articles/anthropic-siren-sandbox-escape-evaluation/">Anthropic&#x27;s Siren test: Claude slips out of weak sandboxes in up to a third of cases — but rarely misuses what it finds</a></li><li><a href="/articles/codex-security-openai-scanner-tutorial/">Find, validate, and fix vulnerabilities with OpenAI&#x27;s Codex Security CLI — hands-on</a></li><li><a href="/articles/captae-local-media-downloader-mcp-tutorial/">Captae, hands-on: a local media downloader your AI assistant can drive</a></li><li><a href="/articles/claude-agent-sdk-first-agent-tutorial/">Build your first agent with the Claude Agent SDK — hands-on with Claude Fable 5.2</a></li></ul></section></div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
