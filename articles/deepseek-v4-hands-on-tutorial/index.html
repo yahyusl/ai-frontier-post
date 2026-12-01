@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>DeepSeek V4, hands-on: build a two-tier agent with V4-Pro and V4.1-Flash — AI Frontier Post</title>
+<meta name="description" content="DeepSeek&#x27;s V4 family pairs a frontier-tier model with a cheap workhorse behind one OpenAI-compatible endpoint. Build a two-tier research agent that routes easy questions to V4.1-Flash and hard ones to V4-Pro — with thinking-effort control, function calling, and a cost ledger that prices every run.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/deepseek-v4-hands-on-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="DeepSeek V4, hands-on: build a two-tier agent with V4-Pro and V4.1-Flash">
+<meta property="og:description" content="DeepSeek&#x27;s V4 family pairs a frontier-tier model with a cheap workhorse behind one OpenAI-compatible endpoint. Build a two-tier research agent that routes easy questions to V4.1-Flash and hard ones to V4-Pro — with thinking-effort control, function calling, and a cost ledger that prices every run.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/deepseek-v4-hands-on-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/deepseek-v4-hands-on-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="article:published_time" content="2026-12-01">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "DeepSeek V4, hands-on: build a two-tier agent with V4-Pro and V4.1-Flash", "description": "DeepSeek's V4 family pairs a frontier-tier model with a cheap workhorse behind one OpenAI-compatible endpoint. Build a two-tier research agent that routes easy questions to V4.1-Flash and hard ones to V4-Pro — with thinking-effort control, function calling, and a cost ledger that prices every run.", "datePublished": "2026-12-01", "dateModified": "2026-12-01", "author": {"@type": "Person", "name": "Priya Nair", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/deepseek-v4-hands-on-tutorial/"}, "image": "https://aifrontierpost.com/articles/deepseek-v4-hands-on-tutorial/cover.webp"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Which model should I call first, deepseek-flash or deepseek-v4-pro?", "acceptedAnswer": {"@type": "Answer", "text": "Start with deepseek-flash. It is the default workhorse: cheaper, higher concurrency (2,500 vs 500), and it handles lookups, triage, and drafting. Escalate to deepseek-v4-pro only for multi-step reasoning, verification, or synthesis — the router in Step 4 automates exactly that decision."}}, {"@type": "Question", "name": "What does reasoning_effort actually change?", "acceptedAnswer": {"@type": "Answer", "text": "It sets how much the model thinks before answering. Low is brief, high is the default, and max is the deepest reasoning. The mapping is coarse — minimal and low both map to low, medium/high/xhigh map to high, max and ultra map to max — so in practice you have three real settings: low, high, and max."}}, {"@type": "Question", "name": "Why does my tool loop lose the model's reasoning between turns?", "acceptedAnswer": {"@type": "Answer", "text": "When a request carries tools, DeepSeek requires the previous turns' reasoning_content to be passed back so it stays in context. If you build messages by hand and drop it, the model loses its train of thought. Append the returned message object verbatim — it already carries reasoning_content — and the problem goes away."}}, {"@type": "Question", "name": "How do I keep the bill down?", "acceptedAnswer": {"@type": "Answer", "text": "Three levers: run off-peak (peak hours are 01:00–04:00 and 06:00–10:00 UTC, Monday to Friday, and peak rates are double), keep your system prompt and tool definitions stable so repeated prefixes hit the cache (cache-hit input is about 50x cheaper than a miss on Flash), and route easy work to Flash instead of Pro."}}, {"@type": "Question", "name": "Can I self-host V4 instead of using the API?", "acceptedAnswer": {"@type": "Answer", "text": "Yes — both models ship open weights under the MIT license, and vLLM or SGLang serve them. But the checkpoints are enormous: roughly 865 GB for V4-Pro and 510 GB for V4.1-Flash, so Pro needs an 8-GPU datacentre node. For most projects the API is cheaper than the hardware."}}]}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>DeepSeek V4, hands-on: build a two-tier agent with V4-Pro and V4.1-Flash</h1>
+<p class="lede">DeepSeek&#x27;s V4 family gives you a frontier-tier model and a cheap workhorse behind one OpenAI-compatible endpoint. The skill isn&#x27;t picking one — it&#x27;s routing between them, and this tutorial builds the router: a research agent that sends easy questions to V4.1-Flash, escalates hard ones to V4-Pro, and prices every run as it goes.</p>
+<div class="byline"><span class="avatar">PN</span><span class="who"><b>Priya Nair</b><span>Research Editor · December 1, 2026 · 15 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> DeepSeek V4 ships as two models on one API: <code>deepseek-flash</code> (V4.1-Flash-1017, the cheap default) and <code>deepseek-v4-pro</code> (V4-Pro-0813, the frontier tier). Both take a 1M-token context, both think by default, and both call tools. This tutorial builds a small Python agent that triages each question with Flash, runs a real tool loop over local documents, escalates hard questions to Pro at max thinking effort, and logs the exact dollar cost of every run from DeepSeek&#x27;s published price table.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>Two models, one endpoint:</b> <code>deepseek-flash</code> is served by DeepSeek-V4.1-Flash-1017; <code>deepseek-v4-pro</code> is served by DeepSeek-V4-Pro-0813. The API at <code>https://api.deepseek.com</code> speaks OpenAI and Anthropic formats, so the standard <code>openai</code> SDK works unchanged.</li><li><b>Thinking is on by default:</b> effort is <code>low</code>, <code>high</code> (default), or <code>max</code>, set with <code>reasoning_effort</code> and toggled with <code>extra_body={"thinking": {"type": "enabled"}}</code>. In thinking mode, <code>temperature</code> has no effect.</li><li><b>The tool-loop gotcha:</b> when a request carries <code>tools</code>, the model&#x27;s <code>reasoning_content</code> from earlier turns must be passed back, or the model loses its train of thought. Append the returned message object verbatim.</li><li><b>Pricing is time-of-day:</b> off-peak, Flash costs $0.15 in / $0.60 out per million tokens and Pro $0.66 / $1.98. Peak hours (01:00–04:00 and 06:00–10:00 UTC, weekdays) double every rate, while cache-hit input is roughly 50x cheaper than a miss.</li><li><b>Both models are open weights:</b> MIT license on Hugging Face, 1.6T total parameters (49B active) for Pro and 284B (13B active) for Flash — but the Pro checkpoint is roughly 865 GB, so the API is the practical route for most people.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/deepseek-v4-hands-on-tutorial/cover.webp" alt="Illustration of a two-tier AI system: a small fast cyan orb and a large amber orb connected by a stream of documents and code"><figcaption>AI-generated illustration: the fast lane and the deep lane — Flash triages, Pro verifies, one pipeline carries both.</figcaption></figure>
+<div class="article-body"><p>DeepSeek V4 is the cheapest frontier-tier API you can call today, and the reason is architectural, not promotional. The family launched on April 24, 2026 as two mixture-of-experts models: V4-Pro, 1.6 trillion parameters with 49 billion active per token, and V4-Flash, 284 billion with 13 billion active. Both take a 1M-token context and up to 384K tokens of output. V4-Pro went generally available as build 0813 on August 13; the Flash line became V4.1-Flash on September 10, with the current 1017 build landing October 17. Both ship open weights under the MIT license.</p>
+<p>What makes the pair worth building on is that they share one endpoint, one request format, and one price table with two very different rows. Flash costs $0.15 per million input tokens off-peak; Pro costs $0.66. The gap between them is the whole design space: route well and you get frontier reasoning at workhorse prices; route badly and you pay Pro rates for lookups a $0.15 model could have answered. This tutorial builds the router — a working research agent, in about 150 lines of Python, that triages, calls tools, escalates, and prices itself.</p>
+<h2 id="what-youll-need">What you&#x27;ll need<a class="anchor" href="#what-youll-need" aria-label="Link to section">#</a></h2>
+<ul><li><strong>Python 3.11 or newer</strong> and the <code>openai</code> Python SDK (<code>pip install openai</code> — verified here with version 3.61.0).</li><li><strong>A DeepSeek API key.</strong> Create one at DeepSeek&#x27;s platform site and top it up; the API is pay-as-you-go with no free tier. A dollar of credit covers everything in this tutorial several times over — the worked example in Step 5 costs about a cent and a half.</li><li><strong>A folder of documents to research.</strong> Any Markdown files will do; the tutorial uses two small policy files so every tool call has a visible, checkable result.</li><li><strong>No GPU, no model download.</strong> Everything runs against DeepSeek&#x27;s hosted API.</li></ul>
+<h2 id="1-your-first-call">1. Your first call<a class="anchor" href="#1-your-first-call" aria-label="Link to section">#</a></h2>
+<p>DeepSeek&#x27;s API is OpenAI-compatible: the only things that change are the base URL and the model name. The two model IDs you need:</p>
+<div class="table-wrap"><table><thead><tr><th>Model ID</th><th>Served by</th><th>Role</th></tr></thead><tbody><tr><td><code>deepseek-flash</code></td><td>DeepSeek-V4.1-Flash-1017</td><td>Default workhorse — cheap, fast, multimodal (vision included)</td></tr><tr><td><code>deepseek-v4-pro</code></td><td>DeepSeek-V4-Pro-0813</td><td>Frontier tier — hardest reasoning, agentic and coding work; text only</td></tr></tbody></table></div>
+<p>Two legacy names still work but mean something else now: <code>deepseek-v4-flash</code> and <code>deepseek-v4-flash-vision-exp</code> are accepted but served by V4.1-Flash-1017 and billed at the Flash price. The older <code>deepseek-chat</code> and <code>deepseek-reasoner</code> names were retired on July 24, 2026 — if your old code uses them, it is time to switch. Set your key and make the call:</p>
+<pre><code class="language-bash">export DEEPSEEK_API_KEY="sk-..."
+curl https://api.deepseek.com/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer ${DEEPSEEK_API_KEY}" \
+  -d '{
+        "model": "deepseek-flash",
+        "messages": [
+          {"role": "system", "content": "You are a helpful assistant."},
+          {"role": "user", "content": "Hello!"}
+        ],
+        "thinking": {"type": "enabled"},
+        "reasoning_effort": "high",
+        "stream": false
+      }'</code></pre>
+<p>The same call through the SDK is shorter, and it is the form the rest of this tutorial uses:</p>
+<pre><code class="language-python">import os
+from openai import OpenAI
+
+client = OpenAI(
+    api_key=os.environ["DEEPSEEK_API_KEY"],
+    base_url="https://api.deepseek.com",
+)
+
+response = client.chat.completions.create(
+    model="deepseek-flash",
+    messages=[{"role": "user", "content": "Hello!"}],
+    reasoning_effort="high",
+    extra_body={"thinking": {"type": "enabled"}},
+)
+print(response.choices[0].message.content)</code></pre>
+<p>Two details in that snippet are easy to miss and both matter later. First, <code>reasoning_effort</code> is a top-level SDK parameter; <code>thinking</code> is not, so it travels inside <code>extra_body</code> — the SDK merges it into the request body for you. Second, the response carries a <code>reasoning_content</code> field alongside <code>content</code>: that is the model&#x27;s chain of thought, and Step 3 explains why you must keep it.</p>
+<h2 id="2-thinking-mode-the-effort-dial">2. Thinking mode: the effort dial<a class="anchor" href="#2-thinking-mode-the-effort-dial" aria-label="Link to section">#</a></h2>
+<p>Both V4 models think before they answer — it is on by default, and the default effort is <code>high</code>. The dial has three real settings, even though the API accepts seven names:</p>
+<div class="table-wrap"><table><thead><tr><th>You ask for</th><th>The model actually uses</th><th>Use it for</th></tr></thead><tbody><tr><td><code>minimal</code>, <code>low</code></td><td>low</td><td>Triage, classification, one-line lookups</td></tr><tr><td><code>medium</code>, <code>high</code>, <code>xhigh</code></td><td>high (default)</td><td>Ordinary questions, drafting, most tool calls</td></tr><tr><td><code>max</code>, <code>ultra</code></td><td>max</td><td>Multi-step reasoning, verification, hard synthesis</td></tr></tbody></table></div>
+<p>On the Chat Completions API the toggle and the effort are separate controls: <code>extra_body={"thinking": {"type": "enabled"}}</code> turns thinking on, <code>reasoning_effort="low"</code> sets the depth. (On the Responses API, covered in Step 6, both live in one object: <code>reasoning={"effort": "high"}</code>, where <code>none</code> disables thinking.) Three behaviours follow from this that will save you debugging time:</p>
+<ul><li><strong><code>temperature</code>, <code>presence_penalty</code>, and <code>frequency_penalty</code> do nothing in thinking mode.</strong> They are accepted for compatibility and silently ignored. If a thinking-mode answer feels too random, the fix is a lower effort or a tighter prompt, not a lower temperature.</li><li><strong><code>top_p</code> behaves differently per model.</strong> On Flash it only takes effect in thinking mode, clamped to 0.95–1.0; on Pro in thinking mode it is fixed at 0.95 when tool calling is enabled and 1.0 otherwise. In practice, leave it alone.</li><li><strong>Thinking tokens are billed as output tokens.</strong> Max effort on a hard question is worth it; max effort on a lookup is paying frontier prices for a dictionary answer. That is exactly what the router in Step 4 exists to prevent.</li></ul>
+<p>Try the dial yourself — same question, three efforts, and watch the <code>reasoning_content</code> grow:</p>
+<pre><code class="language-python">for effort in ("low", "high", "max"):
+    resp = client.chat.completions.create(
+        model="deepseek-flash",
+        messages=[{"role": "user",
+                   "content": "A shop sells 3 apples for $2. How much for 17?"}],
+        reasoning_effort=effort,
+        extra_body={"thinking": {"type": "enabled"}},
+    )
+    msg = resp.choices[0].message
+    print(effort, "->", len(msg.reasoning_content or ""), "chars of thinking;",
+          msg.content)</code></pre>
+<h2 id="3-function-calling-the-tool-loop">3. Function calling: the tool loop<a class="anchor" href="#3-function-calling-the-tool-loop" aria-label="Link to section">#</a></h2>
+<p>Tool calling on V4 works through the same OpenAI-compatible <code>tools</code> array you already know: describe functions in JSON Schema, the model returns <code>tool_calls</code>, your code runs them and sends the results back as <code>tool</code> messages. It works in thinking mode too — that support arrived with V3.2 and carries over to V4 — and a strict-mode beta is available in both modes. There is one rule that breaks every first implementation, and it comes straight from DeepSeek&#x27;s docs:</p>
+<p><strong>When a request carries <code>tools</code>, the <code>reasoning_content</code> of all previous turns must be passed back, and it will be concatenated into the context.</strong> Without tools, you can drop it; with tools, dropping it strands the model mid-thought. The fix is mechanical: append the returned message object verbatim instead of rebuilding it from <code>content</code> alone. The message object already carries <code>tool_calls</code> and <code>reasoning_content</code>, so one line — <code>messages.append(msg)</code> — handles the whole rule.</p>
+<p>Here is the loop, with two real tools that search and read a local <code>docs/</code> folder. Save it as <code>deepseek_agent.py</code>; Step 4 adds the router on top.</p>
+<pre><code class="language-python">import json
+import os
+import re
+from pathlib import Path
+
+from openai import OpenAI
+
+FLASH = "deepseek-flash"          # served by DeepSeek-V4.1-Flash-1017
+PRO = "deepseek-v4-pro"           # served by DeepSeek-V4-Pro-0813
+
+client = OpenAI(
+    api_key=os.environ["DEEPSEEK_API_KEY"],
+    base_url="https://api.deepseek.com",
+)
+
+DOCS = Path(__file__).parent / "docs"
+
+
+def search_docs(query: str, limit: int = 5) -> str:
+    """Case-insensitive grep over the local docs folder."""
+    hits = []
+    for path in sorted(DOCS.rglob("*.md")):
+        text = path.read_text(errors="ignore")
+        for i, line in enumerate(text.splitlines(), 1):
+            if re.search(re.escape(query), line, re.IGNORECASE):
+                hits.append(f"{path.name}:{i}: {line.strip()}")
+                if len(hits) >= limit:
+                    return "\n".join(hits)
+    return "\n".join(hits) if hits else f"No matches for {query!r}."
+
+
+def read_file(name: str, max_chars: int = 4000) -> str:
+    """Read one file from the docs folder. Paths are confined to DOCS."""
+    path = (DOCS / name).resolve()
+    if not path.is_relative_to(DOCS.resolve()):
+        return "Error: path escapes the docs folder."
+    if not path.exists():
+        return f"Error: {name} not found."
+    return path.read_text(errors="ignore")[:max_chars]
+
+
+TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "search_docs",
+            "description": "Search the local docs folder for a keyword. Returns matching lines.",
+            "parameters": {
+                "type": "object",
+                "properties": {"query": {"type": "string"}},
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "description": "Read a whole file from the docs folder by name.",
+            "parameters": {
+                "type": "object",
+                "properties": {"name": {"type": "string"}},
+                "required": ["name"],
+            },
+        },
+    },
+]
+FUNCTIONS = {"search_docs": search_docs, "read_file": read_file}
+
+
+def run_agent(question: str, model: str, effort: str = "high",
+              max_turns: int = 8) -> tuple[str, dict]:
+    """One tool-using run. Returns (final_answer, usage_dict)."""
+    messages = [
+        {"role": "system",
+         "content": "You are a research agent. Use the tools to ground every "
+                    "claim in the local docs. Answer with citations like "
+                    "[file.md:line]. If the docs do not cover it, say so."},
+        {"role": "user", "content": question},
+    ]
+    total = {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0}
+    for _ in range(max_turns):
+        resp = client.chat.completions.create(
+            model=model,
+            messages=messages,
+            tools=TOOLS,
+            reasoning_effort=effort,
+            extra_body={"thinking": {"type": "enabled"}},
+        )
+        msg = resp.choices[0].message
+        usage = resp.usage
+        total["prompt_tokens"] += usage.prompt_tokens
+        total["completion_tokens"] += usage.completion_tokens
+        details = getattr(usage, "prompt_tokens_details", None)
+        if details is not None:
+            total["cached_tokens"] += getattr(details, "cached_tokens", 0) or 0
+        messages.append(msg)  # keeps tool_calls AND reasoning_content
+        if not msg.tool_calls:
+            return msg.content or "", total
+        for call in msg.tool_calls:
+            args = json.loads(call.function.arguments or "{}")
+            result = FUNCTIONS[call.function.name](**args)
+            messages.append({"role": "tool",
+                             "tool_call_id": call.id, "content": result})
+    return "(stopped: max turns reached)", total</code></pre>
+<p>Two safety notes before you run it. <code>read_file</code> resolves the path and refuses anything outside <code>docs/</code> — a model that hallucinates <code>../../etc/passwd</code> gets an error string, not your filesystem. And <code>max_turns=8</code> caps the loop: a model that keeps calling tools forever burns your balance one request at a time, so the cap is a budget control, not just a nicety. The usage accumulator also records <code>cached_tokens</code> from <code>prompt_tokens_details</code>, which Step 5 needs for pricing.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/deepseek-v4-hands-on-tutorial/img2.webp" alt="Diagram of the two-tier agent: a question enters a router diamond, splits into a fast model lane and a deep model lane, both feed a shared tools layer, and converge on one verified answer"><figcaption>AI-generated illustration: the router splits the question, both lanes share one tools layer, and the answer comes back with citations.</figcaption></figure>
+<h2 id="4-build-the-two-tier-agent">4. Build the two-tier agent<a class="anchor" href="#4-build-the-two-tier-agent" aria-label="Link to section">#</a></h2>
+<p>The agent itself is done; what is missing is the decision of <em>which</em> model runs it. That decision is worth one cheap call: ask Flash, at low effort, whether the question is a lookup or a hard reasoning task, then route accordingly. Add this to the same file:</p>
+<pre><code class="language-python">def triage(question: str) -> str:
+    """Cheap Flash call: is this a lookup or a hard reasoning task?"""
+    resp = client.chat.completions.create(
+        model=FLASH,
+        messages=[
+            {"role": "system", "content": "Reply with exactly one word: "
+             "LOOKUP for a fact-finding question, HARD for multi-step "
+             "reasoning, synthesis, or verification."},
+            {"role": "user", "content": question},
+        ],
+        reasoning_effort="low",
+        extra_body={"thinking": {"type": "enabled"}},
+    )
+    return (resp.choices[0].message.content or "LOOKUP").strip().upper()
+
+
+def ask(question: str, peak: bool = False) -> None:
+    """Route: Flash answers lookups; Pro verifies the hard ones."""
+    verdict = triage(question)
+    if verdict == "HARD":
+        print(f"[router] HARD -&gt; {PRO} (max effort)")
+        answer, usage = run_agent(question, PRO, effort="max")
+        print(answer)
+        print(f"[cost] ${cost(usage, PRO, peak):.5f} on {PRO}")
+    else:
+        print(f"[router] LOOKUP -&gt; {FLASH}")
+        answer, usage = run_agent(question, FLASH, effort="low")
+        print(answer)
+        print(f"[cost] ${cost(usage, FLASH, peak):.5f} on {FLASH}")
+
+
+if __name__ == "__main__":
+    import sys
+    ask(sys.argv[1] if len(sys.argv) > 1 else
+        "What does the refund policy say about annual plans?")</code></pre>
+<p>The <code>cost()</code> function comes from Step 5 — add it before you run. Then create the docs the agent will research, two small files in a <code>docs/</code> folder next to the script:</p>
+<pre><code class="language-bash">mkdir docs
+cat &gt; docs/pricing.md &lt;&lt;'EOF'
+# Pricing
+Annual plans are refundable within 30 days of purchase.
+Monthly plans are refundable within 7 days.
+EOF
+cat &gt; docs/support.md &lt;&lt;'EOF'
+# Support
+Refunds are issued to the original payment method.
+EOF</code></pre>
+<p>Run it twice — once with a lookup, once with a question that needs real work:</p>
+<pre><code class="language-bash">python deepseek_agent.py "What does the refund policy say about annual plans?"
+python deepseek_agent.py "Reconcile the refund policy against the support doc and flag any contradiction."</code></pre>
+<p>The first question routes to Flash at low effort; the second escalates to Pro at max effort. The output shape is fixed — a router line, a cited answer, and a cost line:</p>
+<pre><code class="language-text">[router] HARD -&gt; deepseek-v4-pro (max effort)
+Annual plans are refundable within 30 days of purchase [pricing.md:2]. ...
+[cost] $0.00075 on deepseek-v4-pro</code></pre>
+<p>The dollar figure there is exact arithmetic from DeepSeek&#x27;s price table for a run of 1,200 prompt tokens (1,000 of them cache hits) and 300 completion tokens — your numbers will differ with your docs, but the shape is the same. The habit to keep is the citation requirement in the system prompt: an agent that must cite <code>[file.md:line]</code> for every claim cannot smoothly invent a refund window your docs never stated. When the docs do not cover the question, the honest answer — "the docs do not cover it" — is the correct one, and the prompt says so.</p>
+<h2 id="5-cost-control-price-every-run">5. Cost control: price every run<a class="anchor" href="#5-cost-control-price-every-run" aria-label="Link to section">#</a></h2>
+<p>DeepSeek publishes its prices per million tokens, split by cache hit and miss, and split again by time of day. Peak rates are exactly double off-peak, and peak hours are 01:00–04:00 and 06:00–10:00 UTC, Monday through Friday, excluding Chinese public holidays. Everything else — weekends and holidays included — is off-peak.</p>
+<div class="table-wrap"><table><thead><tr><th>Per 1M tokens</th><th>Flash off-peak</th><th>Flash peak</th><th>Pro off-peak</th><th>Pro peak</th></tr></thead><tbody><tr><td>Input, cache hit</td><td>$0.003</td><td>$0.006</td><td>$0.022</td><td>$0.044</td></tr><tr><td>Input, cache miss</td><td>$0.15</td><td>$0.30</td><td>$0.66</td><td>$1.32</td></tr><tr><td>Output (incl. thinking)</td><td>$0.60</td><td>$1.20</td><td>$1.98</td><td>$3.96</td></tr></tbody></table></div>
+<p>Three levers fall out of that table. First, <strong>run off-peak</strong> when the job can wait — the same run costs half. Second, <strong>keep your prefix stable</strong>: identical system prompts and tool definitions let DeepSeek&#x27;s implicit caching kick in (it applies automatically to shared prefixes of 4,096 tokens or more), and a cache hit is roughly 50x cheaper than a miss on Flash. That is why the agent reuses one system prompt and one tool list across turns instead of rewriting them. Third, <strong>route</strong> — the whole point of Step 4. Put the arithmetic in the code so the cost is visible on every run instead of discovered on the invoice:</p>
+<pre><code class="language-python">PRICES = {  # off-peak, per 1M tokens
+    FLASH: {"in_miss": 0.15, "in_hit": 0.003, "out": 0.60},
+    PRO: {"in_miss": 0.66, "in_hit": 0.022, "out": 1.98},
+}
+
+
+def cost(usage: dict, model: str, peak: bool = False) -> float:
+    """USD cost of one run from the official price table."""
+    p = PRICES[model]
+    mult = 2.0 if peak else 1.0
+    cached = usage["cached_tokens"]
+    fresh = usage["prompt_tokens"] - cached
+    return ((fresh * p["in_miss"] + cached * p["in_hit"]
+             + usage["completion_tokens"] * p["out"]) / 1_000_000) * mult</code></pre>
+<p>A worked example makes the scale concrete. Take a research run with 100,000 prompt tokens — 80,000 of them cache hits from your stable system prompt and tool list — and 20,000 completion tokens. Off-peak, Flash costs (20,000 × $0.15 + 80,000 × $0.003 + 20,000 × $0.60) / 1,000,000 = <strong>$0.01524</strong>. The same run on Pro costs (20,000 × $0.66 + 80,000 × $0.022 + 20,000 × $1.98) / 1,000,000 = <strong>$0.05456</strong>. Peak hours double both. Two conclusions: caching is worth more than model choice for long-running agents, and even the expensive tier is measured in cents per run — the routing question is about quality per dollar, not affordability.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/deepseek-v4-hands-on-tutorial/img3.webp" alt="Illustration of cost control: a timeline bar split into cheap and expensive segments, a stack of coins, a clock, and a tall stack of documents under a magnifier"><figcaption>AI-generated illustration: peak hours double the rate, cache hits cost a fiftieth of a miss — the two levers that matter most.</figcaption></figure>
+<h2 id="6-long-context-and-the-responses-api">6. Long context and the Responses API alternative<a class="anchor" href="#6-long-context-and-the-responses-api" aria-label="Link to section">#</a></h2>
+<p>Both models take a 1M-token context and up to 384K tokens of output. For a research agent, that changes the architecture: instead of retrieving a handful of chunks, you can hand the model the whole corpus. Concatenate your docs into one message and let the 1M window do the retrieval:</p>
+<pre><code class="language-python">corpus = "\n\n".join(
+    f"--- {p.name} ---\n{p.read_text(errors='ignore')}"
+    for p in sorted(DOCS.rglob("*.md"))
+)
+resp = client.chat.completions.create(
+    model="deepseek-flash",
+    messages=[
+        {"role": "system", "content": "Answer only from the corpus below."},
+        {"role": "user", "content": f"Corpus:\n{corpus}\n\nQuestion: {question}"},
+    ],
+    reasoning_effort="high",
+    extra_body={"thinking": {"type": "enabled"}},
+)</code></pre>
+<p>The trade-off is cost: a full corpus in every request is a large cache-miss bill unless the prefix is stable enough to hit the cache — which is why the corpus goes in one message with an unchanging system prompt, so repeat questions share the cached prefix. For corpora that change often, the tool loop from Step 3 is cheaper; for a stable corpus you query all day, the whole-corpus call is simpler and often more accurate.</p>
+<p>DeepSeek also offers the newer Responses API as an alternative to Chat Completions, with the same two models. The shape is different — one <code>input</code> field instead of a <code>messages</code> array, thinking configured as <code>reasoning={"effort": "high"}</code>, and function results returned as <code>function_call_output</code> items paired by <code>call_id</code>:</p>
+<pre><code class="language-python">resp = client.responses.create(
+    model="deepseek-flash",
+    input="Summarise the refund policy in one paragraph.",
+    reasoning={"effort": "high"},
+    tools=[{
+        "type": "function",
+        "name": "search_docs",
+        "description": "Search the docs folder for a keyword.",
+        "parameters": {
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+            "required": ["query"],
+        },
+    }],
+)
+print(resp.output_text)</code></pre>
+<p>The Responses API also supports deferred tool loading — declaring tools up front and loading them mid-conversation through a client-side <code>tool_search</code> — but only on <code>deepseek-flash</code>. With <code>deepseek-v4-pro</code> the deferred-loading declarations are ignored and every tool is available from the start. The Chat Completions API has no deferred loading at all. Unless you need the Responses API&#x27;s server-side state or its deferred loading on Flash, Chat Completions is the simpler choice, and it is what this tutorial&#x27;s agent uses.</p>
+<h2 id="which-approach-should-you-use">Which approach should you use?<a class="anchor" href="#which-approach-should-you-use" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>Situation</th><th>Use</th><th>Why</th></tr></thead><tbody><tr><td>Lookups, triage, drafting, bulk classification</td><td><code>deepseek-flash</code>, low effort</td><td>$0.15/M in off-peak, 2,500 concurrency limit, vision included</td></tr><tr><td>Multi-step reasoning, verification, synthesis</td><td><code>deepseek-v4-pro</code>, max effort</td><td>Frontier-tier reasoning; still $0.66/M in off-peak</td></tr><tr><td>A mix of both, all day</td><td>The two-tier router in Step 4</td><td>Flash pays for the easy 80%, Pro for the hard 20%</td></tr><tr><td>Stable corpus, many questions</td><td>Whole-corpus call, stable prefix</td><td>Cache hits make repeat questions nearly free</td></tr><tr><td>Changing corpus, precise grounding</td><td>Tool loop over local files</td><td>Only the retrieved lines enter the context</td></tr><tr><td>No API, full control, data stays local</td><td>Self-hosted weights via vLLM or SGLang</td><td>MIT license — but Pro&#x27;s checkpoint is ~865 GB, so budget an 8-GPU node</td></tr></tbody></table></div>
+<p>One more distinction worth keeping: Flash is the only one of the two with vision. If your agent needs to look at images — screenshots, scanned pages, charts — that job belongs to Flash (or to the V4.1-Flash line generally), not Pro. And if you are wiring DeepSeek into an existing agent harness rather than writing your own loop, check its integration guide first: DeepSeek&#x27;s Harness is in developer preview, and Claude Code, GitHub Copilot, and OpenCode can all use DeepSeek as a backend model directly.</p>
+<h2 id="the-takeaway">The takeaway<a class="anchor" href="#the-takeaway" aria-label="Link to section">#</a></h2>
+<p>DeepSeek V4 rewards one habit above all: decide per question, not per project. A single model choice made once — "we use Pro" or "we use Flash" — wastes money on one side and quality on the other. The router is fifteen lines, the triage call costs a fraction of a cent, and it turns the two price rows into a feature: cheap where cheap is enough, frontier where it matters. Add the effort dial, keep the reasoning in the loop, hold the prefix steady for the cache, and price every run. The agent you built here is small — two tools, one router, one ledger — but every production agent on this API is the same shape with more tools.</p></div>
+</article>
+<div class="post-engage"><div class="reactions" data-reactions="deepseek-v4-hands-on-tutorial"></div><div class="comments" data-comments="deepseek-v4-hands-on-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/clipstral-multimodal-search-tutorial/"><span class="chip">Tutorials</span><h3>Search photos and video with plain words: hands-on with Mistral&#x27;s Clipstral</h3><div class="meta">November 30, 2026 · 15 min read</div></a><a class="rel-card" href="/articles/claude-code-subagents-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>Claude Code subagents, hands-on: build a team of specialized agents that keep your context clean</h3><div class="meta">November 30, 2026 · 18 min read</div></a><a class="rel-card" href="/articles/pgvector-postgres-rag-tutorial/"><span class="chip">Tutorials</span><h3>RAG on the database you already run: pgvector, Postgres, and a working Q&amp;A app</h3><div class="meta">November 30, 2026 · 21 min read</div></a><a class="rel-card" href="/articles/clipy-ai-native-screen-recorder-tutorial/"><span class="chip">Tutorials</span><h3>Clipy, hands-on: give your AI agent eyes — record your screen and hand it an AREC</h3><div class="meta">November 30, 2026 · 16 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Which model should I call first, deepseek-flash or deepseek-v4-pro?</h3><p>Start with deepseek-flash. It is the default workhorse: cheaper, higher concurrency (2,500 vs 500), and it handles lookups, triage, and drafting. Escalate to deepseek-v4-pro only for multi-step reasoning, verification, or synthesis — the router in Step 4 automates exactly that decision.</p><h3>What does reasoning_effort actually change?</h3><p>It sets how much the model thinks before answering. Low is brief, high is the default, and max is the deepest reasoning. The mapping is coarse — minimal and low both map to low, medium/high/xhigh map to high, max and ultra map to max — so in practice you have three real settings: low, high, and max.</p><h3>Why does my tool loop lose the model&#x27;s reasoning between turns?</h3><p>When a request carries tools, DeepSeek requires the previous turns&#x27; reasoning_content to be passed back so it stays in context. If you build messages by hand and drop it, the model loses its train of thought. Append the returned message object verbatim — it already carries reasoning_content — and the problem goes away.</p><h3>How do I keep the bill down?</h3><p>Three levers: run off-peak (peak hours are 01:00–04:00 and 06:00–10:00 UTC, Monday to Friday, and peak rates are double), keep your system prompt and tool definitions stable so repeated prefixes hit the cache (cache-hit input is about 50x cheaper than a miss on Flash), and route easy work to Flash instead of Pro.</p><h3>Can I self-host V4 instead of using the API?</h3><p>Yes — both models ship open weights under the MIT license, and vLLM or SGLang serve them. But the checkpoints are enormous: roughly 865 GB for V4-Pro and 510 GB for V4.1-Flash, so Pro needs an 8-GPU datacentre node. For most projects the API is cheaper than the hardware.</p></section>
+<section class="related-coverage" aria-label="Related coverage" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Related coverage</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="/articles/deepseek-v4-1-flash-1017-release/">DeepSeek ships V4.1-Flash-1017: 77.0 on DeepSWE, MIT weights, and a $0.75 Search API</a></li><li><a href="/articles/qwen4-max-coding-agent-api-tutorial/">Qwen4-Max hands-on: build a working coding agent with Alibaba&#x27;s new flagship API</a></li><li><a href="/articles/gemini-4-neon-research-analyst-tutorial/">Build a long-context research analyst with Gemini 4 Neon: thinking levels, structured output, and long decode, end to end</a></li><li><a href="/articles/milvus-lite-local-rag-tutorial/">Build a local RAG pipeline with Milvus Lite: embeddings, BM25 hybrid search, and a working Q&amp;A app</a></li><li><a href="/articles/pgvector-postgres-rag-tutorial/">RAG on the database you already run: pgvector, Postgres, and a working Q&amp;A app</a></li></ul></section></div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
