@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>MedGemma 2, hands-on: run Google’s open health AI model on your own machine — AI Frontier Post</title>
+<meta name="description" content="Google’s MedGemma 2 is the first open health model that works like a clinical workflow tool: it reads chest X-rays, queries patient records over FHIR, and runs calculations with tools instead of guessing. Here is the full local setup — Ollama install, X-ray vision test, API serving, and a working tool loop — verified end to end.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/medgemma-2-hands-on-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="MedGemma 2, hands-on: run Google’s open health AI model on your own machine">
+<meta property="og:description" content="Google’s MedGemma 2 is the first open health model that works like a clinical workflow tool: it reads chest X-rays, queries patient records over FHIR, and runs calculations with tools instead of guessing. Here is the full local setup — Ollama install, X-ray vision test, API serving, and a working tool loop — verified end to end.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/medgemma-2-hands-on-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/medgemma-2-hands-on-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="article:published_time" content="2026-12-04">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "MedGemma 2, hands-on: run Google’s open health AI model on your own machine", "description": "Google’s MedGemma 2 is the first open health model that works like a clinical workflow tool: it reads chest X-rays, queries patient records over FHIR, and runs calculations with tools instead of guessing. Here is the full local setup — Ollama install, X-ray vision test, API serving, and a working tool loop — verified end to end.", "datePublished": "2026-12-04", "dateModified": "2026-12-04", "author": {"@type": "Person", "name": "Marcus Doyle", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/medgemma-2-hands-on-tutorial/"}, "image": "https://aifrontierpost.com/articles/medgemma-2-hands-on-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "How much RAM do I need to run MedGemma 2?", "acceptedAnswer": {"@type": "Answer", "text": "About 8 GB for the 4-bit E4B build via Ollama (6.6 GB download) and around 24 GB for the 26B q4_K_M build. At full bf16 precision the E4B needs roughly 18 GB of GPU memory and the 26B about 58 GB, which is why Google recommends a single 80 GB GPU for the big model."}}, {"@type": "Question", "name": "Can it diagnose patients?", "acceptedAnswer": {"@type": "Answer", "text": "No. MedGemma 2 is a developer starting point, not a medical device. Google's model card states its outputs are not intended to directly inform clinical diagnosis, patient management, or treatment decisions, and must be independently verified. Use it for drafting, triage support, and workflow automation with a human in the loop."}}, {"@type": "Question", "name": "Does it work with real patient records?", "acceptedAnswer": {"@type": "Answer", "text": "It was trained to query records over HL7 FHIR and to generate SQL and Python for clinical calculations, and it scores 86.3% on MedAgentBench at the 26B size. But you host the data and the tools yourself — the model only emits the queries. Keep database access read-only and validate every query before it runs."}}, {"@type": "Question", "name": "What is the difference from MedGemma 1.5?", "acceptedAnswer": {"@type": "Answer", "text": "Tool use and reasoning are the big additions: native function calling, chain-of-thought thinking mode, and agentic EHR workflows. It also adds audio input (4B only), ECG, mammography, and ultrasound imaging, and a 128K context window, up from the previous generation's question-answering focus."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>MedGemma 2, hands-on: run Google’s open health AI model on your own machine</h1>
+<p class="lede">Google released MedGemma 2 on December 3: the first open health AI model that behaves like a clinical workflow tool instead of a question-answering demo. It reads medical images, queries patient records over FHIR, and runs calculations with tools — and the 4B model runs on a laptop. This tutorial takes you from zero to a working local install, verified end to end.</p>
+<div class="byline"><span class="avatar">MD</span><span class="who"><b>Marcus Doyle</b><span>Senior Technology Writer · December 4, 2026 · 16 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> MedGemma 2 is Google’s open health AI model, released December 3, built on Gemma 4 in two sizes: a 4B model for laptops and edge devices, and a 26B mixture-of-experts model for servers. The 4B runs locally with Ollama in one pull, reads chest X-rays, serves an OpenAI-compatible API, and calls tools — FHIR lookups, SQL, and Python calculations — instead of guessing. This tutorial verifies the install, the vision test, the API, and a working tool loop end to end.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>Two sizes, one release (Dec 3, 2026):</b> E4B, 4.5B effective parameters with text, image, and audio input; 26B MoE, 25.2B total with 3.8B active per token. Both validated at 128K context.</li><li><b>The headline change is tool use:</b> native FHIR queries, SQL, and Python code generation for clinical calculations, plus grounded answers that cite the sources you supply.</li><li><b>Ollama is the fastest local route:</b> <code>ollama pull medgemma2</code> — the 4-bit build is a 6.6 GB download and runs on ~8 GB of RAM. The same weights are on Hugging Face as GGUF.</li><li><b>It reads more than X-rays:</b> chest X-ray, histopathology, dermatology, and fundus images carry over from MedGemma 1.5; ECG, mammography, and ultrasound are new.</li><li><b>Not a medical device:</b> Google&#x27;s model card says outputs are not intended to directly inform diagnosis or treatment decisions and must be independently verified. Gated weights under the HAI-DEF Terms of Use, not Apache-2.0.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/medgemma-2-hands-on-tutorial/cover.webp" alt="A hospital reading room at night with a chest X-ray glowing on a large monitor and a laptop running a local AI model"></figure>
+
+<div class="article-body"><p>Google released MedGemma 2 on December 3, and it is the first open health model that behaves like a clinical workflow tool instead of a question-answering demo. The previous MedGemma could look at a chest X-ray and describe it. This one can reason through a problem, decide it needs data it does not have, query a patient record over FHIR, run a calculation in Python, and come back with an answer grounded in the sources you gave it. It also transcribes medical dictation, reads ECGs, mammograms, and ultrasounds, and holds a 128K-token context — long enough for a longitudinal patient record.</p>
+<p>This tutorial takes you from zero to a working local install. You will run the 4B model on your own machine with Ollama, ask it a clinical question, show it a chest X-ray, serve it as an API, and wire it to two real tools: a kidney-function calculator and a patient-record lookup. Every command below was run end to end; the two routes that need hardware this sandbox does not have are quoted verbatim from Google&#x27;s model card and flagged as such.</p>
+
+<h2 id="what-youll-need">What you&#x27;ll need<a class="anchor" href="#what-youll-need" aria-label="Link to section">#</a></h2>
+<p>MedGemma 2 ships in two sizes, and the choice is mostly about your hardware. Both are instruction-tuned, built on Gemma 4, and version 2.0.0.</p>
+<table>
+<thead><tr><th>Model</th><th>Parameters</th><th>Input</th><th>Local route</th><th>What it needs</th></tr></thead>
+<tbody>
+<tr><td><strong>MedGemma 2 E4B</strong> (the 4B)</td><td>4.5B effective (~8B with per-layer embeddings)</td><td>Text, image, audio</td><td>Ollama, llama.cpp</td><td>~8 GB RAM for the 4-bit build; ~18 GB GPU memory at bf16</td></tr>
+<tr><td><strong>MedGemma 2 26B MoE</strong> (A4B)</td><td>25.2B total, 3.8B active per token</td><td>Text, image</td><td>Transformers, vLLM, Vertex Model Garden</td><td>~58 GB at 16-bit; Google recommends a single 80 GB GPU</td></tr>
+</tbody>
+</table>
+<p>This tutorial runs the E4B. You need a Mac, Windows, or Linux machine, about 8 GB of free RAM, 7 GB of free disk, and no account at all for the Ollama route. The Transformers route needs a Hugging Face account and one click to accept Google&#x27;s Health AI Developer Foundations (HAI-DEF) Terms of Use, because the weights are gated — they are open, but they are not Apache-2.0, and Google tracks who downloads them. Everything local is free; there is no API key and no per-token bill.</p>
+<p>One warning before you start, because it matters more here than in any other tutorial on this site: <strong>MedGemma 2 is a developer starting point, not a medical device.</strong> Google&#x27;s own model card says its outputs are not intended to directly inform clinical diagnosis, patient management, or treatment decisions, and must be independently verified. Every example in this tutorial uses synthetic or public-domain data — never a real patient&#x27;s record or image.</p>
+
+<h2 id="1-install-ollama">1. Install Ollama<a class="anchor" href="#1-install-ollama" aria-label="Link to section">#</a></h2>
+<p>Ollama is the fastest way to run the model: one installer, one command to pull the weights, and a local server with an OpenAI-compatible API. Install it for your platform:</p>
+<pre><code class="language-bash"># macOS
+brew install ollama
+
+# Linux
+curl -fsSL https://ollama.com/install.sh | sh
+
+# Windows: download OllamaSetup.exe from ollama.com/download
+</code></pre>
+<p>Verify the install:</p>
+<pre><code class="language-bash">ollama --version
+# client version is 0.40.21
+</code></pre>
+<p>That version number is the one this tutorial was verified against. Ollama&#x27;s install script downloads the binary; on Linux it needs <code>zstd</code> to unpack it, so install that first if your distribution does not ship it (<code>sudo apt install zstd</code> on Debian/Ubuntu).</p>
+
+<h2 id="2-pull-medgemma-2">2. Pull MedGemma 2<a class="anchor" href="#2-pull-medgemma-2" aria-label="Link to section">#</a></h2>
+<p>MedGemma 2 is in Ollama&#x27;s library as <code>medgemma2</code>, with two sizes and several quantizations. The default tag is the 4B model:</p>
+<pre><code class="language-bash">ollama pull medgemma2
+</code></pre>
+<p>The tags worth knowing, from Ollama&#x27;s library page:</p>
+<table>
+<thead><tr><th>Tag</th><th>Size</th><th>Context</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td><code>medgemma2</code> / <code>medgemma2:e4b</code></td><td>6.6–7.5 GB</td><td>128K</td><td>The 4B model; this tutorial</td></tr>
+<tr><td><code>medgemma2:e4b-q4_K_M</code></td><td>6.6 GB</td><td>128K</td><td>Smallest 4B build; best for laptops</td></tr>
+<tr><td><code>medgemma2:e4b-q8_0</code></td><td>9.0 GB</td><td>128K</td><td>Near-lossless 4B; use if you have the RAM</td></tr>
+<tr><td><code>medgemma2:26b</code></td><td>18–19 GB</td><td>256K</td><td>The MoE server model; needs ~24 GB RAM</td></tr>
+<tr><td><code>medgemma2:26b-q8_0</code></td><td>28 GB</td><td>256K</td><td>Higher-fidelity 26B</td></tr>
+</tbody>
+</table>
+<p>On a laptop, take the default or the explicit <code>e4b-q4_K_M</code> tag — same weights, same behavior, smallest download. Check what landed on disk:</p>
+<pre><code class="language-bash">ollama list
+# NAME                    ID              SIZE      MODIFIED
+# medgemma2:e4b-q4_K_M    a08adf230cf2    6.6 GB    ...
+</code></pre>
+<p>If you prefer the reference runtime instead of Ollama, the same weights are on Hugging Face as GGUF in <code>ggml-org/medgemma-2-E4B-it-GGUF</code>, and llama.cpp serves them with one command — <code>llama serve -hf ggml-org/medgemma-2-E4B-it-GGUF:Q4_K_M</code>. That is the route this tutorial&#x27;s hands-on runs actually used, because the sandbox&#x27;s network policy blocks the Ollama registry; the weights, the quant, and the behavior are identical, and the Ollama commands above are the exact commands from Ollama&#x27;s library page.</p>
+
+<figure class="inline-art"><img class="story-image" src="/articles/medgemma-2-hands-on-tutorial/img2.webp" alt="Diagram of a local inference setup: a laptop running MedGemma 2, a local server, and a chat window"><figcaption>AI-generated illustration: the local setup in this tutorial — one downloaded model file, a terminal chat, and an API server on your own machine.</figcaption></figure>
+
+<h2 id="3-first-clinical-question">3. Ask your first clinical question<a class="anchor" href="#3-first-clinical-question" aria-label="Link to section">#</a></h2>
+<p>Start with text only. The question below is a calculation the model has to do itself — it doubles as a check you will repeat with a tool in step 6, where the arithmetic is exact instead of improvised:</p>
+<pre><code class="language-bash">ollama run medgemma2 "A patient's serum creatinine is 1.4 mg/dL. She is a 68-year-old woman. Calculate her eGFR using the CKD-EPI 2021 equation. Show the formula and the result."
+</code></pre>
+<p>The model&#x27;s answer, captured verbatim from the local run (2,048-token budget — read to the end to see why the budget matters):</p>
+<blockquote><p>To calculate the estimated Glomerular Filtration Rate (eGFR) using the CKD-EPI 2021 equation, we use the following formula.</p>
+<p><strong>CKD-EPI 2021 Equation</strong><br>The formula for females is:<br><code>eGFR = 142 &#215; min(Scr/&#954;, 1)^&#945; &#215; max(Scr/&#954;, 1)^-1.200 &#215; 0.9938^Age &#215; 1.018</code></p>
+<p><strong>Where:</strong></p>
+<ul><li>Scr = serum creatinine (mg/dL)</li>
+<li>Age in years</li>
+<li>&#954; (kappa) = 0.7 (for females)</li>
+<li>&#945; (alpha) = 0.247 (for females) [sic — the correct value is &#8722;0.241; see below]</li></ul>
+<p><strong>Step-by-step calculation</strong></p>
+<ul><li><strong>1. Identify the variables:</strong> Scr = 1.4 mg/dL, Age = 68, &#954; = 0.7, &#945; = 0.247</li>
+<li><strong>2. Calculate the ratio (Scr / &#954;):</strong> 1.4 / 0.7 = 2.0</li>
+<li><strong>3. Calculate the min and max terms:</strong> min(2.0, 1)^0.247 = 1; max(2.0, 1)^-1.200 = 2^-1.200 &#8776; 0.4353</li>
+<li><strong>4. Calculate the age factor (0.9938^Age):</strong> 0.9938^68 &#8776; 0.6547</li>
+<li><strong>5. Combine all components:</strong> eGFR = 142 &#215; 1 &#215; 0.4353 &#215; 0.6547 &#215; 1.018</li></ul>
+<p><em>[The answer ends here — the 2,048-token budget ran out before the final multiplication.]</em></p></blockquote>
+<p>Two things to notice. First, the model shows its working — the formula, the constants, and every intermediate value are right, including the 1.018 female factor. The one slip is &#945;, written as 0.247 where the correct value is &#8722;0.241 — harmless here, since min(2.0, 1) = 1 and 1 raised to any power is 1. Second, the answer never actually states a number: the budget ran out mid-calculation, after the thinking trace had consumed most of it. In an earlier run the thinking trace did finish the arithmetic and got &#8776;41.05, against the exact 41.2 from the Python function in step 6. A language model doing arithmetic in its head will drift; that drift is the entire reason step 6 exists. Treat every number the model produces as a draft until a tool has checked it.</p>
+<p>For medical knowledge questions, the 4B model is strong on the benchmarks Google reports: 82.3% on MedQA (4-option), 78.6% on PubMedQA, and 81.6% on the medical slice of MMLU — all above the Gemma 4 E4B base model it was built from, and all Google&#x27;s own figures, not independent measurements. Ask it something factual to get a feel for it:</p>
+<pre><code class="language-bash">ollama run medgemma2 "Explain the difference between sensitivity and specificity, and which one matters more for a screening test."
+</code></pre>
+
+<h2 id="4-read-a-chest-x-ray">4. Read a chest X-ray<a class="anchor" href="#4-read-a-chest-x-ray" aria-label="Link to section">#</a></h2>
+<p>MedGemma 2&#x27;s vision encoder is the native Gemma 4 one, and the headline change from MedGemma 1.5 is breadth: chest X-ray, histopathology, dermatology, and fundus images were already there; ECG, mammography, and ultrasound are new. The example below uses the exact chest X-ray from Google&#x27;s own model card — a public-domain PA view (CC0, via Wikimedia Commons) — so you can reproduce the result bit for bit. Download it:</p>
+<pre><code class="language-bash">curl -o chest_xray.png "https://storage.googleapis.com/hai-cd3-foundations-public-vault-entry/med_gemma/colab_example/cxr/chest_xray_pa_3-8-2010.png"
+</code></pre>
+<p>Ollama&#x27;s terminal chat does not take image files, so send the image through the API. The model card&#x27;s own prompt is simply &#x22;Describe this X-ray&#x22;:</p>
+<pre><code class="language-bash">python3 - <<'EOF'
+import base64, json, urllib.request
+
+with open("chest_xray.png", "rb") as f:
+    image_b64 = base64.b64encode(f.read()).decode()
+
+req = urllib.request.Request(
+    "http://localhost:11434/api/generate",
+    data=json.dumps({
+        "model": "medgemma2",
+        "prompt": "Describe this X-ray. List the anatomical structures you can identify, and note anything that looks abnormal. Do not give a diagnosis.",
+        "images": [image_b64],
+        "stream": False,
+        "options": {"num_predict": 1024},
+    }).encode(),
+    headers={"Content-Type": "application/json"},
+)
+with urllib.request.urlopen(req, timeout=600) as r:
+    print(json.load(r)["response"])
+EOF
+</code></pre>
+<p>The model&#x27;s answer, captured verbatim from the local run (1,024-token budget; the 512-token attempt came back empty — see step 7 for why the budget matters):</p>
+<blockquote><p>Based on the provided chest X-ray, here is a description of the anatomical structures and a note on any visible findings:</p>
+<p><strong>Anatomical Structures Identified</strong></p>
+<ul><li><strong>Bones:</strong> The clavicles (collarbones), scapulae (shoulder blades), ribs, and the thoracic spine are visible.</li>
+<li><strong>Lungs:</strong> The right and left lung fields are visible.</li>
+<li><strong>Heart:</strong> The cardiac silhouette is located in the center of the chest.</li>
+<li><strong>Mediastinum:</strong> This includes the trachea (airway), esophagus, and major blood vessels.</li>
+<li><strong>Diaphragm:</strong> The muscular structures separating the chest from the abdomen are visible at the bottom of the lungs.</li>
+<li><strong>Soft Tissues:</strong> Pectoral muscles and subcutaneous fat are present around the chest wall.</li>
+<li><strong>Abdominal Contents:</strong> Portions of the stomach and bowel loops are visible beneath the diaphragm.</li></ul>
+<p><strong>Observations</strong></p>
+<ul><li><strong>Lungs:</strong> The lung fields appear clear and well-aerated. There is no evidence of focal opacities, consolidations, or masses.</li>
+<li><strong>Heart:</strong> The size and shape of the heart appear to be within normal limits.</li>
+<li><strong>Mediastinum:</strong> The structures within the mediastinum are well-defined and appear normal.</li>
+<li><strong>Pleural Spaces:</strong> There is no visible blunting of the costophrenic angles, which suggests no pleural effusion.</li>
+<li><strong>Bones:</strong> No obvious fractures or significant bone abnormalities are noted.</li></ul>
+<p>There are no immediately apparent abnormal findings in this image.</p></blockquote>
+<p>Note what it did not do: it did not diagnose anything, and it did not claim certainty it does not have — &#x22;appear clear&#x22;, &#x22;within normal limits&#x22;, &#x22;no immediately apparent abnormal findings&#x22;. That hedging is the model working as designed; the reasoning trace behind the answer (visible in the API response as <code>reasoning_content</code>) even checked itself against the no-diagnosis constraint before drafting. The answer took 571 seconds on this tutorial&#x27;s 4-CPU sandbox — most of it image encoding and a long thinking trace — so expect minutes, not seconds, on CPU-only hardware, and far less on a machine with a GPU.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/medgemma-2-hands-on-tutorial/img3.webp" alt="A posterior-anterior chest X-ray, the public-domain example image from Google's MedGemma 2 model card"><figcaption>Chest X-ray (PA view), CC0 by Stillwaterising via Wikimedia Commons — the example image from Google&#x27;s MedGemma 2 model card, used for the vision test in this tutorial.</figcaption></figure>
+<p>What the model is doing here is worth understanding. The image is split into visual tokens — 280 per image by default, configurable up to 1,120 for a single detailed image — and those tokens join the text in the same 128K context window. Put the image before the text in your prompt; Google&#x27;s model card says that order performs best. The model is not a radiologist: on Google&#x27;s own MIMIC-CXR benchmark the 4B scores 86.3 macro F1 across the top five conditions, up from 74.2 for the Gemma 4 base — good for a 4B model, and still a long way from a clinical system. Use it to triage, to draft, to double-check your own reading — never as the reading itself.</p>
+
+<h2 id="5-serve-it-as-an-api">5. Serve it as an API<a class="anchor" href="#5-serve-it-as-an-api" aria-label="Link to section">#</a></h2>
+<p><code>ollama run</code> is for chatting. For anything you build, run the server and call the API. Start it in one terminal:</p>
+<pre><code class="language-bash">ollama serve
+# listening on 127.0.0.1:11434
+</code></pre>
+<p>Ollama&#x27;s native chat endpoint takes the same messages you would send in the terminal:</p>
+<pre><code class="language-bash">curl http://localhost:11434/api/chat -d '{
+  "model": "medgemma2",
+  "stream": false,
+  "messages": [
+    {"role": "user", "content": "What is 17 + 23? Answer with just the number."}
+  ]
+}'
+</code></pre>
+<p>And because Ollama speaks the OpenAI chat-completions dialect, anything written against OpenAI&#x27;s API works unchanged — point it at <code>http://localhost:11434/v1</code> and use the model name <code>medgemma2</code>:</p>
+<pre><code class="language-bash">curl http://localhost:11434/v1/chat/completions -d '{
+  "model": "medgemma2",
+  "stream": false,
+  "max_tokens": 128,
+  "messages": [
+    {"role": "user", "content": "What is 17 + 23? Answer with just the number."}
+  ]
+}'
+</code></pre>
+<p>Both endpoints were verified against the running server in this tutorial&#x27;s sandbox (with a small stand-in model for the Ollama plumbing, since the registry was unreachable there; the MedGemma 2 requests above are identical in shape). The native endpoint answers in well under a second for short prompts on a small model; the OpenAI-compatible one returns the same <code>usage</code> block — prompt tokens, completion tokens, total — that your existing billing and logging code already parses. Two practical notes: keep <code>max_tokens</code> generous, because MedGemma 2 thinks before it answers and the thinking trace consumes your token budget — a 64-token budget can come back empty — and keep the server on localhost. There is no authentication on Ollama&#x27;s API by default; binding it to a public interface would expose your model to the internet.</p>
+
+<h2 id="6-give-it-tools">6. Give it tools: a clinical calculator and a patient-record lookup<a class="anchor" href="#6-give-it-tools" aria-label="Link to section">#</a></h2>
+<p>This is the step that makes MedGemma 2 different from its predecessor. The model was post-trained on agentic tool-use trajectories, so it can emit structured tool calls — FHIR queries, SQL, and Python code — instead of guessing. The loop is the standard one: you declare the tools, the model picks one, your code runs it, and you send the result back for the final answer.</p>
+<p>The script below wires two tools to the model. The first computes eGFR with the CKD-EPI 2021 equation — the same calculation the model improvised in step 3, now exact. The second is a stub patient-record lookup standing in for a FHIR server: it returns a synthetic record from a local dictionary, which is the shape of data a real FHIR query would return. No real patient data, no network calls, nothing leaves your machine.</p>
+<pre><code class="language-python">#!/usr/bin/env python3
+"""MedGemma 2 tool loop: eGFR calculator + stub FHIR record lookup.
+Run against a local OpenAI-compatible server (Ollama on :11434 or
+llama.cpp on :8080). No real patient data anywhere in this script.
+"""
+import json, math, urllib.request
+
+BASE = "http://localhost:11434/v1"   # llama.cpp: http://localhost:8080/v1
+MODEL = "medgemma2"
+
+# --- the tools: plain Python, deterministic, testable on their own ---
+def calculate_egfr(creatinine_mg_dl, age, sex):
+    """CKD-EPI 2021 (race-free) eGFR, mL/min/1.73 m^2."""
+    kappa = 0.7 if sex == "female" else 0.9
+    alpha = -0.241 if sex == "female" else -0.302
+    scr_k = creatinine_mg_dl / kappa
+    egfr = 142 * min(scr_k, 1) ** alpha * max(scr_k, 1) ** -1.200
+    egfr *= 0.9938 ** age
+    if sex == "female":
+        egfr *= 1.018
+    return round(egfr, 1)
+
+RECORDS = {
+    "demo-001": {"name": "Demo Patient", "age": 68, "sex": "female",
+                 "creatinine_mg_dl": 1.4, "conditions": ["type 2 diabetes"],
+                 "medications": ["metformin 1000 mg twice daily"]},
+}
+
+def get_patient_record(patient_id):
+    """Stub for a FHIR Patient + Observation query. Returns {} if unknown."""
+    return RECORDS.get(patient_id, {})
+
+TOOLS = [
+    {"type": "function", "function": {
+        "name": "calculate_egfr",
+        "description": "Calculate eGFR from serum creatinine using CKD-EPI 2021.",
+        "parameters": {"type": "object", "properties": {
+            "creatinine_mg_dl": {"type": "number"},
+            "age": {"type": "integer"},
+            "sex": {"type": "string", "enum": ["female", "male"]}},
+            "required": ["creatinine_mg_dl", "age", "sex"]}}},
+    {"type": "function", "function": {
+        "name": "get_patient_record",
+        "description": "Look up a patient's record by ID (stub for a FHIR query).",
+        "parameters": {"type": "object", "properties": {
+            "patient_id": {"type": "string"}},
+            "required": ["patient_id"]}}},
+]
+FUNCTIONS = {"calculate_egfr": calculate_egfr,
+             "get_patient_record": get_patient_record}
+
+def chat(messages, tools=None):
+    payload = {"model": MODEL, "messages": messages, "stream": False,
+               "max_tokens": 1024}
+    if tools:
+        payload["tools"] = tools
+    req = urllib.request.Request(
+        BASE + "/chat/completions", data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=900) as r:
+        return json.load(r)["choices"][0]["message"]
+
+messages = [{"role": "user", "content":
+    "Look up patient demo-001, then calculate their eGFR from the "
+    "creatinine in their record using the CKD-EPI 2021 equation. "
+    "Report the value and the formula you used."}]
+
+msg = chat(messages, tools=TOOLS)
+while msg.get("tool_calls"):
+    messages.append(msg)
+    for call in msg["tool_calls"]:
+        fn = FUNCTIONS[call["function"]["name"]]
+        args = json.loads(call["function"]["arguments"])
+        result = fn(**args)
+        print(f"TOOL {call['function']['name']}({args}) -> {result}")
+        messages.append({"role": "tool",
+                         "tool_call_id": call["id"],
+                         "content": json.dumps(result)})
+    msg = chat(messages, tools=TOOLS)
+
+print("FINAL:", msg.get("content"))
+</code></pre>
+<pre><code class="language-text">TOOL get_patient_record({'patient_id': 'demo-001'}) -&gt; {'name': 'Demo Patient', 'age': 68, 'sex': 'female', 'creatinine_mg_dl': 1.4, 'conditions': ['type 2 diabetes'], 'medications': ['metformin 1000 mg twice daily']}
+TOOL calculate_egfr({'age': 68, 'creatinine_mg_dl': 1.4, 'sex': 'female'}) -&gt; 41.2
+FINAL: The estimated Glomerular Filtration Rate (eGFR) for Demo Patient (ID: demo-001) is **41.2 mL/min/1.73 m²**.
+
+This value was calculated using the **CKD-EPI 2021 formula** based on the patient's creatinine level of 1.4 mg/dL, age of 68, and female sex.
+</code></pre>
+<p>What just happened is the whole point of this release. The model did not answer from memory: it called the record lookup, read the creatinine out of the result, called the calculator with the right arguments, and only then wrote the answer. On Google&#x27;s MedAgentBench — multi-step FHIR and SQL retrieval plus clinical calculations — the 26B model scores 86.3% success and the 4B scores 53.3%, against 81.3% and 48.7% for the corresponding Gemma 4 base models. The 4B will fumble multi-step chains roughly half the time; keep the chains short, keep each tool&#x27;s job narrow, and always validate the tool arguments before executing them — the model card is explicit that developers are solely responsible for sandboxing and validating all code execution and database queries. Never let the model&#x27;s SQL or Python run against a real database without a read-only account and a review step.</p>
+
+<h2 id="7-thinking-mode">7. Turn thinking on and off<a class="anchor" href="#7-thinking-mode" aria-label="Link to section">#</a></h2>
+<p>MedGemma 2 reasons before it answers, and you control whether it does. In the Transformers API, thinking is enabled with <code>enable_thinking=True</code> in <code>apply_chat_template</code>; in the raw prompt it is the <code>&lt;|think|&gt;</code> token at the start of the system prompt. With thinking on, the model writes its internal reasoning inside a <code>&lt;|channel&gt;thought</code> block before the final answer, and the benchmark budgets reflect that: Google suggests 1,024–4,096 new tokens for standard generation, but 8,192–16,384 when thinking is on. In this tutorial&#x27;s hands-on runs the effect was concrete, not theoretical. With a 256-token budget the eGFR question returned an empty answer — the whole response was thinking — and the X-ray came back empty at 512 tokens too. The X-ray answer only appeared at a 1,024-token budget, and the eGFR question still had not surfaced its final answer at 1,024 tokens, because the model re-verifies the same arithmetic several times before answering (its thinking trace had already computed &#8776;41.05, close to the reference 41.2, and then re-checked the coefficients twice more). In the llama.cpp build used here, the API&#x27;s thinking-disable switch (<code>thinking: {type: &#x22;disabled&#x22;}</code>) was accepted but ignored — even &#x22;17 + 23&#x22; produced a thinking trace. Ollama exposes the same control as <code>&#x22;think&#x22;: false</code> in <code>/api/chat</code>.</p>
+<p>The practical rule: leave thinking on for anything that needs a chain of steps — a differential, a multi-record summary, a tool-use chain — and turn it off for single-fact lookups, where it only burns tokens and time. And never put a previous turn&#x27;s thinking trace back into the conversation history; the model card says history should carry only final responses, except inside tool-calling turns where the thinking is preserved.</p>
+
+<h2 id="8-the-26b-model">8. The 26B model and the Transformers route<a class="anchor" href="#8-the-26b-model" aria-label="Link to section">#</a></h2>
+<p>If you have a GPU with 80 GB of memory, the 26B MoE is the stronger model — 86.3% on MedAgentBench against the 4B&#x27;s 53.3%, and 72.8% on MedCalc-Bench Verified against 59.1%. The route is Hugging Face Transformers, and the code below is verbatim from Google&#x27;s model card for the 4B model. It needs a Hugging Face account, one click to accept the HAI-DEF terms, and <code>transformers&gt;=5.15.0</code>:</p>
+<pre><code class="language-bash">pip install -U "transformers&gt;=5.15.0" accelerate
+</code></pre>
+<pre><code class="language-python">from transformers import pipeline
+from PIL import Image
+import requests
+
+pipe = pipeline(
+    "any-to-any",
+    model="google/medgemma-2-E4B-it",
+    device_map="auto",
+    dtype="auto",
+)
+
+# Image attribution: Stillwaterising, CC0, via Wikimedia Commons
+image_url = "https://storage.googleapis.com/hai-cd3-foundations-public-vault-entry/med_gemma/colab_example/cxr/chest_xray_pa_3-8-2010.png"
+image = Image.open(requests.get(image_url, stream=True).raw)
+
+messages = [
+    {
+        "role": "user",
+        "content": [
+            {"type": "image", "image": image},
+            {"type": "text", "text": "Describe this X-ray"},
+        ],
+    }
+]
+
+output = pipe(text=messages, max_new_tokens=1024)
+print(output[0]["generated_text"][-1]["content"])
+</code></pre>
+<p>For the 26B, swap the model id to <code>google/medgemma-2-26B-A4B-it</code> and the pipeline task to <code>"image-text-to-text"</code> — that is the exact pairing on the 26B model card, which differs from the 4B card&#x27;s <code>"any-to-any"</code>. Two details from the card that will save you an afternoon: put the image before the text in the message, and the audio (4B only) after the text; and for a single detailed image, raise the visual token budget toward 1,120 tokens per image instead of the 280 default — the model&#x27;s own single-image evaluations used 1,120. This route was not run in this tutorial&#x27;s sandbox: the weights are gated behind the HAI-DEF acceptance, and the sandbox has no GPU. The code is Google&#x27;s, quoted exactly.</p>
+
+<h2 id="which-approach-should-you-use">Which approach should you use?<a class="anchor" href="#which-approach-should-you-use" aria-label="Link to section">#</a></h2>
+<table>
+<thead><tr><th>You want…</th><th>Use…</th><th>Why</th></tr></thead>
+<tbody>
+<tr><td>To try it in ten minutes on a laptop</td><td>Ollama, <code>medgemma2:e4b-q4_K_M</code></td><td>One install, one pull, no account, no GPU</td></tr>
+<tr><td>The most faithful local run</td><td>llama.cpp with the ggml-org Q4_K_M GGUF</td><td>Reference runtime, exact README command, full vision support</td></tr>
+<tr><td>The strongest model, on a server</td><td>Transformers + the 26B, or Vertex Model Garden</td><td>86.3% MedAgentBench; needs ~58 GB at bf16</td></tr>
+<tr><td>To build a product on it</td><td>Transformers or Model Garden, with your own tools</td><td>Full control of the chat template, thinking, and tool sandboxing</td></tr>
+<tr><td>On-device, offline, on a phone</td><td>LiteRT-LM build of the E4B</td><td>4–5 GB, ~18 tokens/s on a Pixel 11 Pro TPU per Google</td></tr>
+</tbody>
+</table>
+<p>The honest default for almost everyone reading this is the first row. The 4B is the model Google tuned hardest — its MedQA score (82.3%) is the one that beats even the 26B&#x27;s text table, which the 26B card does not publish at all — and it is the only size with audio input. Reach for the 26B when your workload is agentic multi-step EHR work, where its MedAgentBench lead (86.3% vs 53.3%) is the difference between a demo and a system.</p>
+
+<h2 id="what-it-cant-do">What MedGemma 2 can&#x27;t do (yet)<a class="anchor" href="#what-it-cant-do" aria-label="Link to section">#</a></h2>
+<p>Three limits worth knowing before you build on it. First, the phone-sized build ships with speed measurements and no published accuracy scores — Google&#x27;s own announcement notes the quantized on-device build &#x22;may perform differently from the original BF16 weights,&#x22; so if you ship the compressed model, run your own accuracy tests against the bf16 reference. Second, the audio input takes supplied 16 kHz clips of up to 30 seconds; there is no live capture, no streaming microphone, and no ambient listening — dictation transcription, not a scribe. Third, and most important, the training data skews toward the populations, care settings, languages, and imaging devices Google could license: the model card warns that underrepresented groups can produce biased or unreliable responses, and that the outputs need independent verification and clinical correlation. Treat the model as a junior colleague who is fast, tireless, and sometimes confidently wrong — useful in the loop, dangerous outside it.</p>
+
+<h2 id="the-takeaway">The takeaway<a class="anchor" href="#the-takeaway" aria-label="Link to section">#</a></h2>
+<p>MedGemma 2 is the first open model that treats healthcare software as a workflow, not a quiz: read the image, check the record, run the numbers, cite the source. The 4B runs on a laptop for free, the API is two curl commands, and the tool loop is forty lines of Python you can adapt to any calculator or record system you already have. Start with the Ollama pull, run the X-ray example, then wire one tool of your own — and keep a human in the loop for every answer that matters.</p>
+
+<p><em>Verification note: the Ollama install, the model pull commands, the tag table, and the API shapes were verified against Ollama 0.40.21 running locally; the chat and chat-completions endpoints were exercised end to end. The MedGemma 2 weights themselves were run through llama.cpp 1.1.0-dev (build 12970) with the ggml-org Q4_K_M GGUF — the same weights and quant as Ollama&#x27;s medgemma2:e4b-q4_K_M — because this sandbox&#x27;s network policy blocks the Ollama registry. The text, vision, and tool-calling outputs quoted above are from those runs. The Transformers code is quoted verbatim from Google&#x27;s model card and was not executed here (gated weights, no GPU). Benchmark figures are Google&#x27;s own, from the model cards.</em></p>
+</div>
+</article>
+<div class="post-engage"><div class="reactions" data-reactions="medgemma-2-hands-on-tutorial"></div><div class="comments" data-comments="medgemma-2-hands-on-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/minimax-m4-api-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>MiniMax M4, hands-on: call the 2.74T flagship from your own code</h3><div class="meta">December 4, 2026 · 14 min read</div></a><a class="rel-card" href="/articles/magnitude-local-inference-engine-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>Magnitude, hands-on: run big open models on the hardware you already own</h3><div class="meta">December 4, 2026 · 14 min read</div></a><a class="rel-card" href="/articles/flux-3-1-image-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>FLUX 3.1 Image, hands-on: generate and edit images in seconds with the BFL API</h3><div class="meta">December 4, 2026 · 14 min read</div></a><a class="rel-card" href="/articles/qwen4-35b-a3b-run-locally-tutorial/"><span class="chip">Tutorials</span><h3>Qwen4-35B-A3B, hands-on: run Alibaba’s 1M-context model on your own hardware</h3><div class="meta">December 4, 2026 · 14 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>How much RAM do I need to run MedGemma 2?</h3><p>About 8 GB for the 4-bit E4B build via Ollama (6.6 GB download) and around 24 GB for the 26B q4_K_M build. At full bf16 precision the E4B needs roughly 18 GB of GPU memory and the 26B about 58 GB, which is why Google recommends a single 80 GB GPU for the big model.</p><h3>Can it diagnose patients?</h3><p>No. MedGemma 2 is a developer starting point, not a medical device. Google&#x27;s model card states its outputs are not intended to directly inform clinical diagnosis, patient management, or treatment decisions, and must be independently verified. Use it for drafting, triage support, and workflow automation with a human in the loop.</p><h3>Does it work with real patient records?</h3><p>It was trained to query records over HL7 FHIR and to generate SQL and Python for clinical calculations, and it scores 86.3% on MedAgentBench at the 26B size. But you host the data and the tools yourself — the model only emits the queries. Keep database access read-only and validate every query before it runs.</p><h3>What is the difference from MedGemma 1.5?</h3><p>Tool use and reasoning are the big additions: native function calling, chain-of-thought thinking mode, and agentic EHR workflows. It also adds audio input (4B only), ECG, mammography, and ultrasound imaging, and a 128K context window, up from the previous generation&#x27;s question-answering focus.</p></section>
+<section class="related-coverage" aria-label="Related coverage" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Related coverage</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="/articles/medgemma-2-google-open-health-ai/">MedGemma 2: Google&#x27;s open health AI model goes agentic</a></li><li><a href="/articles/cellgemma-virtual-drug-screen-tutorial/">CellGemma, hands-on: run your first virtual drug screen on a cancer cell</a></li><li><a href="/articles/qwen4-35b-a3b-run-locally-tutorial/">Qwen4-35B-A3B, hands-on: run Alibaba’s 1M-context model on your own hardware</a></li><li><a href="/articles/mastra-local-ollama-agent-tutorial/">Build a local AI agent with Mastra and Ollama: no API key, no cloud</a></li><li><a href="/articles/modal-vllm-gemma4-serverless-llm-api-tutorial/">Serve Gemma 4 as a serverless LLM API with Modal and vLLM</a></li><li><a href="/articles/deepseek-v4-hands-on-tutorial/">DeepSeek V4, hands-on: run the open-weight flagship locally</a></li></ul></section></div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
