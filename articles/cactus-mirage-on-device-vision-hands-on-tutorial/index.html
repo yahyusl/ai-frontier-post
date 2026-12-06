@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Mirage, hands-on: a 22 MB vision model that describes, detects, reads text and segments in one pass — AI Frontier Post</title>
+<meta name="description" content="Cactus Compute&#x27;s Mirage packs scene description, object detection, OCR, segmentation and structured form-filling into a 51.3M-parameter model that fits in 22 MB. We installed it, ran it on two photos, and found a real bug in its first example — here is the full workflow, with the fix.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/cactus-mirage-on-device-vision-hands-on-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Mirage, hands-on: a 22 MB vision model that describes, detects, reads text and segments in one pass">
+<meta property="og:description" content="Cactus Compute&#x27;s Mirage packs scene description, object detection, OCR, segmentation and structured form-filling into a 51.3M-parameter model that fits in 22 MB. We installed it, ran it on two photos, and found a real bug in its first example — here is the full workflow, with the fix.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/cactus-mirage-on-device-vision-hands-on-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/cactus-mirage-on-device-vision-hands-on-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-06">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Mirage, hands-on: a 22 MB vision model that describes, detects, reads text and segments in one pass", "description": "Cactus Compute's Mirage packs scene description, object detection, OCR, segmentation and structured form-filling into a 51.3M-parameter model that fits in 22 MB. We installed it, ran it on two photos, and found a real bug in its first example — here is the full workflow, with the fix.", "datePublished": "2026-12-06", "dateModified": "2026-12-06", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/cactus-mirage-on-device-vision-hands-on-tutorial/"}, "image": "https://aifrontierpost.com/articles/cactus-mirage-on-device-vision-hands-on-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Do I need a GPU or an account to run Mirage?", "acceptedAnswer": {"@type": "Answer", "text": "No. It runs on CPU — about 5 seconds per photo and 170 MB peak memory on the 2-core VM used here — and the weights are public on Hugging Face with no sign-in. The vendor's 74 ms / 107 ms figures are for a Samsung Galaxy S26; expect seconds, not milliseconds, on a small VM."}}, {"@type": "Question", "name": "Why does the official first example crash?", "acceptedAnswer": {"@type": "Answer", "text": "In cactus-compute 4.2.5, describe() on some photos returns a record containing \"score\": -nan, which is not valid JSON, so Python's parser rejects the whole result. The fix is to request fields without score, e.g. fields=[\"bbox\", \"mask\"]. The bug is photo-dependent and reproduced twice on the project's own example photo."}}, {"@type": "Question", "name": "Can Mirage replace a cloud vision model?", "acceptedAnswer": {"@type": "Answer", "text": "Not for open-ended questions about images. It is a specialist that returns structured facts — scene, objects, masks, OCR, decisions — on-device. For free-form visual reasoning or maximum accuracy, a frontier cloud VLM is still better; Mirage's vendor VQAv2 test scored 31.3 with a small text reader."}}, {"@type": "Question", "name": "Does Mirage send my photos anywhere?", "acceptedAnswer": {"@type": "Answer", "text": "No. Inference runs locally after the first download of the engine and weights from Hugging Face. The package sends anonymous usage counts by default; set CACTUS_TELEMETRY=0 or DO_NOT_TRACK=1 to turn them off."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Mirage, hands-on: a 22 MB vision model that describes, detects, reads text and segments in one pass</h1>
+<p class="lede">Cactus Compute&#x27;s Mirage packs scene description, object detection, OCR, segmentation and structured form-filling into a 51.3M-parameter model that fits in 22 MB. We installed it, ran it on two photos, and found a real bug in its first example — here is the full workflow, with the fix.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials & Reviews Lead · December 6, 2026 · 12 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> A 51.3M-parameter vision model that returns a structured JSON record — scene, objects with boxes and masks, OCR text, relations, and a decision — in one local pass, from a 21.6 MB file. Install is one pip command, no GPU, no account. The official first example crashes on its own example photo in this version (a -nan score breaks the JSON parser); the fix is one argument. Everything below ran on a 2-core Linux VM on December 6, 2026.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>Why now:</b> on Hacker News’ front page December 6, 2026; cactus-compute/cactus has 15,109 stars and 1,089 forks, Apache-2.0; Mirage released November 6, 2026.</li><li><b>Install:</b> <code>pip install "cactus-compute==4.2.5"</code> — Python 3.9+, no GPU, no account; first run downloads ~23 MB (engine + weights).</li><li><b>Verified here:</b> the default describe() crashes on the official example photo (score: -nan); the fields workaround runs in ~5 s per photo on a 2-core VM; OCR read a French ARRÊT sign correctly; enum extraction picked “stop” at 0.78.</li><li><b>Cost:</b> free. Apache-2.0, runs fully offline after the first download.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/cactus-mirage-on-device-vision-hands-on-tutorial/cover.webp" alt="A tiny chip projecting detection beams onto a stop sign, bare trees and a parked car, each outlined with glowing bounding boxes"></figure>
+<div class="article-body">
+<p>A vision model that fits in 22 MB sounds like a rounding error. The models most people picture when they hear &ldquo;vision-language model&rdquo; weigh several gigabytes, want a GPU, and answer in paragraphs. Mirage, from Cactus Compute, is the opposite bet: 51.3 million parameters, a 21.6 MB file, and instead of prose it returns a structured JSON record &mdash; the scene, the objects with boxes and masks, the text in the image, the relations between objects, and an answer to a question you pose as a form. It runs on a phone CPU, on a Raspberry Pi class of device, and, as this tutorial shows, on a 2-core Linux VM with no GPU at all. It hit Hacker News&rsquo; front page on December 6, 2026, and its parent repository, cactus-compute/cactus, stands at 15,109 stars and 1,089 forks under Apache-2.0. This tutorial installs it, runs it on two photos, and documents everything that happened &mdash; including a real bug in the official first example, and the one-argument fix.</p>
+<p>Mirage was released on November 6, 2026, as the vision leg of Cactus Compute&rsquo;s small-model family, alongside Needle (tool-calling text) and Whistle (speech). The three share one engine and one Python package, <code>cactus-compute</code>. The pitch is not that a 51-million-parameter model sees as well as a frontier VLM. It is that most apps do not need a model that chats about an image. They need facts about an image: what is in it, where, what it says, and which of a few options it matches &mdash; delivered as fields a program can read, on the device, with nothing leaving it. That is a narrower job, and Mirage is built for exactly that job: a 7.8M-parameter image encoder, a 40.8M-parameter decoder, and 2.6M parameters of dedicated OCR and spatial heads, compressed to 2 bits per weight with the company&rsquo;s Cactus Quants scheme.</p>
+<h2 id="what-youll-need">What you&rsquo;ll need<a class="anchor" href="#what-youll-need" aria-label="Link to section">#</a></h2>
+<ul>
+<li><b>Python 3.9 or later</b>, and pip. Everything below ran on Python 3.12.3 on a 2-core Linux VM with about 576 MB of memory available.</li>
+<li><b>About 25 MB of downloads</b> on first run: the engine binary plus the <code>mirage.cact</code> weights, cached under <code>~/.cache/cactus/</code>. After that, inference is fully offline.</li>
+<li><b>No GPU, no account, no API key.</b> The weights are public on Hugging Face (<code>Cactus-Compute/mirage</code>), and the package needs no sign-in. Anonymous usage counts are sent by default; set <code>CACTUS_TELEMETRY=0</code> or <code>DO_NOT_TRACK=1</code> to switch them off.</li>
+<li><b>Two test photos.</b> The tutorial uses the project&rsquo;s own example photo (a street scene from COCO) and a synthetic desk scene drawn with Pillow, so you can reproduce every result here.</li>
+<li><b>About 20 minutes.</b> Most of that is the first download; each photo takes about 5 seconds on this VM.</li>
+</ul>
+<h2 id="1-install-it">1. Install it<a class="anchor" href="#1-install-it" aria-label="Link to section">#</a></h2>
+<p>Install the package, pinned to the version verified here (4.2.5, released November 17, 2026):</p>
+<pre><code class="language-bash">python3 -m venv mirage-env
+source mirage-env/bin/activate
+pip install "cactus-compute==4.2.5"</code></pre>
+<p>The install pulls in Pillow, <code>huggingface_hub</code>, and a small HTTP stack &mdash; nothing compiled locally, no GPU libraries. The first time you construct a <code>Mirage()</code>, the package downloads the engine and the weights from Hugging Face and caches them. In this run that took 14.4 seconds, and the cache settled at 23 MB:</p>
+<pre><code class="language-python">import cactus
+
+vision = cactus.Mirage()</code></pre>
+<p>Two practical notes. First, the docs offer a way to pre-download without writing code &mdash; <code>cactus fetch</code> for the engine and <code>cactus download mirage</code> for the weights &mdash; which is the right move on a device you will later take offline. Second, if you are on a machine with a proxy, keep the proxy on for this first call: the download comes from Hugging Face, and the package warns that unauthenticated requests are rate-limited. You do not need a token.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/cactus-mirage-on-device-vision-hands-on-tutorial/img2.webp" alt="Diagram of one image encoder feeding four specialist heads — detection, OCR, segmentation, decisions — into a single structured record"><figcaption>Illustration: AI Frontier Post. One encoder feeds four specialist heads; the output is a single structured record, not prose.</figcaption></figure>
+<h2 id="2-first-description">2. First description — and a real bug in the official example<a class="anchor" href="#2-first-description" aria-label="Link to section">#</a></h2>
+<p>The project&rsquo;s own example photo is a COCO street scene (<code>coco-231049.jpg</code>, 342&times;512): a stop sign on a pole, bare trees, a parked car, a building. The blog&rsquo;s first example is three lines:</p>
+<pre><code class="language-python">import cactus
+
+vision = cactus.Mirage()
+result = vision.describe("coco-231049.jpg")
+print(result)</code></pre>
+<p>Run exactly that on the version verified here and it crashes:</p>
+<pre><code class="language-text">json.decoder.JSONDecodeError: Expecting value: line 1 column 270 (char 269)</code></pre>
+<p>This reproduced twice, on the same photo, with a fresh process each time. The cause is in the engine&rsquo;s output, not your code: the raw record it returns contains <code>"score": -nan</code> for one detected tree &mdash; a not-a-number where a detection score should be &mdash; and <code>-nan</code> is not valid JSON, so Python&rsquo;s parser refuses the whole record at character 269. The scene description, the other six objects, and the reasoning trace are all present in the buffer; a single malformed number poisons the parse. It is photo-dependent: the same default call works on other images, as step 5 shows. But it fails on the project&rsquo;s own example photo, which is the first thing a new user will try.</p>
+<p>The fix is one argument: ask for the fields you need, and leave <code>score</code> out. The API lets you pick sections and fields, and without the score field the record parses cleanly:</p>
+<pre><code class="language-python">result = vision.describe(
+    "coco-231049.jpg",
+    sections=["objects", "text"],
+    fields=["bbox", "mask"],
+    mask_format="polygons",
+)</code></pre>
+<p>That call ran in 5.2 seconds and returned 7 objects and one line of text. The objects, with boxes on the 0&ndash;1000 scale the API uses:</p>
+<pre><code class="language-json">{
+  "objects": [
+    {"id": 1, "name": "tree",      "bbox": [839, 0, 1000, 86]},
+    {"id": 1, "name": "tree",      "bbox": [8, 73, 246, 378]},
+    {"id": 1, "name": "tree",      "bbox": [379, 0, 956, 440]},
+    {"id": 4, "name": "stop sign", "bbox": [378, 237, 645, 437]},
+    {"id": 5, "name": "car",       "bbox": [849, 366, 994, 434]},
+    {"id": 6, "name": "pole",      "bbox": [484, 406, 534, 984]},
+    {"id": 7, "name": "grass",     "bbox": [3, 658, 1000, 985]}
+  ],
+  "text": [{"string": "ARRÊT", "bbox": [364, 296, 660, 379]}]
+}</code></pre>
+<p>Three things are worth noticing. First, the OCR is genuinely good: the sign in the photo is a French stop sign, and the model read <code>ARR&Ecirc;T</code> &mdash; circumflex included &mdash; with the box sitting exactly on the sign. Second, the three trees share <code>id</code> 1: the API&rsquo;s <code>id</code> names the entity, not the instance, so one entity covering several instances shares one id. Third, each object carries a <code>mask</code> as a polygon &mdash; a list of outline points, not just a box &mdash; which is what you want if you are selecting or cutting out an object rather than just locating it. The full record also carries the scene (<code>parking lot</code>, asphalt surface, daylight, clear weather, blue sky, outdoors, sunny) and a short reasoning trace that reads like a lab notebook: &ldquo;red octagonal stop sign on black pole, bare trees, green grass, gray building, white car&hellip; bare trees indicate winter or early spring&hellip; cannot know the driver or the exact location.&rdquo; The trace is generated text, so treat it as the model thinking aloud, not as verified fact &mdash; but here it is right, including the appropriately hedged last clause.</p>
+<h2 id="3-ask-for-only-what-you-need">3. Ask for only what you need<a class="anchor" href="#3-ask-for-only-what-you-need" aria-label="Link to section">#</a></h2>
+<p>The full record is generous: scene, objects, text, relations, events, regions, and a reasoning trace. Most apps need a slice of it, and the API is designed for that. <code>sections</code> picks which parts come back; <code>fields</code> picks which attributes each object carries; <code>mask_format</code> chooses polygons or a bitmap; <code>conf</code> and <code>text_conf</code> set minimum detection scores; <code>max_objects</code>, <code>max_text_lines</code>, and <code>max_tokens</code> bound the output. Asking for less is also the workaround for the bug in step 2: no <code>score</code> in the fields, no <code>-nan</code> in the output.</p>
+<p>Descriptions come in seven languages: English, German, French, Spanish, Italian, Dutch, and Polish. Pass <code>language="de"</code> and the same photo comes back in German:</p>
+<pre><code class="language-python">result = vision.describe("coco-231049.jpg", sections=["scene"], language="de")
+print(result["scene"])</code></pre>
+<p>Expected output, verified December 6, 2026:</p>
+<pre><code class="language-json">{"setting": "Straßenrand", "background": "Bäume und Gebäude",
+ "surface": "Bürgersteig", "lighting": "Tageslicht", "weather": "klar",
+ "time_of_day": "Tag", "sky": "blau", "location": "Straßenrand",
+ "atmosphere": "sonnig"}</code></pre>
+<p>That call took 5.1 seconds. Note that limiting the sections to <code>["scene"]</code> also dodges the score bug, since no objects are returned at all. The language parameter changes the description language, not the OCR: the text reader handles Latin script only, across 306 characters.</p>
+<h2 id="4-make-it-decide">4. Make it decide: structured extraction<a class="anchor" href="#4-make-it-decide" aria-label="Link to section">#</a></h2>
+<p>Describing a photo is half the product. The other half is answering a question with a constrained value &mdash; a choice from labels you supply &mdash; so the result drops straight into application logic. <code>extract()</code> takes a form: field names mapped to an <code>enum</code> of allowed values. Ask the COCO photo what kind of sign it shows:</p>
+<pre><code class="language-python">result = vision.extract("coco-231049.jpg", {
+    "sign": {"enum": ["stop", "yield", "speed limit"]}
+})
+print(result["form"]["sign"])</code></pre>
+<p>Expected output, verified December 6, 2026 (4.3 seconds):</p>
+<pre><code class="language-json">{"value": "stop",
+ "probabilities": {"stop": 0.7757, "yield": 0.0892,
+                   "speed limit": 0.0379, "-": 0.0972}}</code></pre>
+<p>The probabilities are the useful part. A bare answer of <code>"stop"</code> hides how close the call was; the distribution shows the model is fairly confident (0.78) but not certain, with a 0.10 mass on <code>"-"</code>, the abstain option the engine includes. In an app, that is the number you threshold on: accept above 0.7, ask a human &mdash; or a bigger model &mdash; below it. This is the same confidence-gated pattern Cactus uses across its models, and it is what makes a 22 MB model safe to put in a loop: it tells you when it is guessing.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/cactus-mirage-on-device-vision-hands-on-tutorial/img3.webp" alt="A laptop on a desk cataloguing a grid of photos, each with detection boxes, beside a small camera sensor"><figcaption>Illustration: AI Frontier Post. The end-to-end use case: a local photo catalog that runs entirely on-device.</figcaption></figure>
+<h2 id="5-end-to-end">5. End to end: catalog a folder of photos<a class="anchor" href="#5-end-to-end" aria-label="Link to section">#</a></h2>
+<p>The pieces above compose into the most natural first app for Mirage: a photo cataloguer that reads a folder of images and writes one JSON file per folder &mdash; scene, objects, and text per photo &mdash; with no cloud involved. This script is the one that ran for this tutorial, against the COCO photo and a second, synthetic test image drawn with Pillow (a red stop sign on a pole over a green banner, with <code>STOP</code> and <code>CACTUS LAB</code> lettered on it):</p>
+<pre><code class="language-python">import json
+import cactus
+
+vision = cactus.Mirage()
+
+catalog = {}
+for path in ["coco-231049.jpg", "desk-scene.png"]:
+    result = vision.describe(
+        path,
+        sections=["scene", "objects", "text"],
+        fields=["bbox", "mask"],
+    )
+    catalog[path] = {
+        "scene": result.get("scene"),
+        "objects": [
+            {"name": o["name"], "bbox": o["bbox"]}
+            for o in result.get("objects", [])
+        ],
+        "text": [t.get("string") for t in result.get("text", [])],
+    }
+
+with open("catalog.json", "w") as f:
+    json.dump(catalog, f, indent=2, ensure_ascii=False)
+
+print(f"catalogued {len(catalog)} photos")</code></pre>
+<p>Expected output (trimmed), verified December 6, 2026:</p>
+<pre><code class="language-json">{
+  "coco-231049.jpg": {
+    "scene": {"setting": "parking lot", "background": "trees and building",
+              "surface": "asphalt", "lighting": "daylight", "weather": "clear",
+              "time_of_day": "day", "sky": "blue", "location": "outdoors",
+              "atmosphere": "sunny"},
+    "objects": ["tree", "tree", "tree", "stop sign", "car", "pole", "grass"],
+    "text": ["ARRÊT"]
+  },
+  "desk-scene.png": {
+    "scene": {"background": "blue and green", "style": "graphic design"},
+    "objects": ["sign", "white rectangle", "pole", "text", "green banner"],
+    "text": ["STOF", "CACTUS LAB"]
+  }
+}</code></pre>
+<p>About 5 seconds per photo on this VM, with peak memory of 170 MB for the whole process &mdash; weights, engine, and image tensors included. The synthetic image also shows where the small model&rsquo;s limits sit, honestly. It read the banner text <code>CACTUS LAB</code> perfectly, but rendered the sign&rsquo;s <code>STOP</code> as <code>STOF</code> (score 0.589). Its reasoning trace called the sign &ldquo;red oval&rdquo; when the drawing is an octagon, and claimed the &ldquo;banner text [is] unreadable so left empty&rdquo; while the text section in the same record reads the banner correctly. The structured fields are the reliable part; the reasoning trace contradicts them sometimes, so do not build logic on it. The relations section did real work, though: it reported the sign as <code>attached_to</code> the pole, which is the kind of scene-graph fact that turns a list of boxes into something a program can reason about.</p>
+<h2 id="when-to-use-vs-alternatives">When to use this vs alternatives<a class="anchor" href="#when-to-use-vs-alternatives" aria-label="Link to section">#</a></h2>
+<p>Mirage is a specialist, and specialists win when the job matches their shape. Use it when the input is a photo and the output must be structured facts, on a device that cannot or should not reach the cloud: a phone app that reads labels, a robot that needs to know what is on the table, a camera that files its own footage, a kiosk that reads forms. The single-pass design matters there: one 22 MB model replaces a chain of a detector, an OCR engine, a segmenter, and a classifier, each with its own weights and failure modes.</p>
+<p>Use a cloud vision model instead when the question is open-ended &mdash; &ldquo;what is odd about this photo?&rdquo; &mdash; or when a wrong answer is expensive and you can afford the latency, cost, and privacy trade of sending the image out. A frontier VLM will also simply be right more often on hard images; Mirage&rsquo;s own vendor experiment makes the gap concrete. Passing Mirage&rsquo;s structured record to a small text-only model (Qwen3-0.6B) scored 31.3 out of 100 on 256 VQAv2 questions, against 9.3 for the question alone &mdash; a large lift from the record, but still a long way from what a big multimodal model scores on the same benchmark.</p>
+<p>Use a classic pipeline instead &mdash; a detector like YOLO plus an OCR engine like PaddleOCR, both covered in earlier tutorials on this blog &mdash; when you need one capability at maximum accuracy and do not need the rest. YOLO will localize objects faster and PaddleOCR will read dense document text better; what neither gives you is the scene description, the relations, the masks, and the form-filling in one record. And use the sibling in the same package, Needle, when the job is text: the two share the engine, so a phone can run Mirage&rsquo;s perception and Needle&rsquo;s tool calling side by side, with Mirage&rsquo;s JSON as the text agent&rsquo;s eyes.</p>
+<h2 id="the-honest-limits">The honest limits<a class="anchor" href="#the-honest-limits" aria-label="Link to section">#</a></h2>
+<p>The limits are part of the tutorial, because they decide whether this fits your project. First, the <code>-nan</code> crash in step 2 is real and current in <code>cactus-compute</code> 4.2.5: the default <code>describe()</code> call fails on the project&rsquo;s own example photo. The workaround &mdash; request fields without <code>score</code> &mdash; is one argument, but a first-run crash is a first-run crash, and you should know about it before you build on the default call.</p>
+<p>Second, the model makes small-model mistakes, and they cluster in the prose-like parts. It misread <code>STOP</code> as <code>STOF</code>, called an octagon oval, and its reasoning trace contradicted its own text output on the same image. Trust the structured fields &mdash; names, boxes, masks, OCR strings, probabilities &mdash; and treat the reasoning trace as a debugging aid, not evidence.</p>
+<p>Third, the vendor&rsquo;s headline numbers need their context. The 74 ms (NPU) and 107 ms (CPU) end-to-end figures were measured on a Samsung Galaxy S26, a current phone; on this 2-core VM a photo takes about 5 seconds. The VQAv2 experiment is 256 questions, and the vendor&rsquo;s own write-up says the reasoning trace gave no reliable benefit (33.1 without it, 31.3 with it). And 22 MB of weights is not 22 MB of runtime memory: the process peaked at 170 MB here.</p>
+<p>Fourth, two boundaries are hard. OCR reads Latin script only. And the <code>extract()</code> form kinds beyond <code>enum</code> &mdash; counts, free text, boxes &mdash; are named in the docs but their exact JSON shapes are not in the public reference: five plausible shapes were rejected by the engine&rsquo;s validator in testing, so this tutorial teaches only the verified <code>enum</code> form rather than guessing the rest.</p>
+<h2 id="the-takeaway">The takeaway<a class="anchor" href="#the-takeaway" aria-label="Link to section">#</a></h2>
+<p>Mirage does something that was not practical a year ago: it turns a photo into a structured, machine-readable record &mdash; scene, objects, masks, text, relations, a decision &mdash; with a model small enough to ship inside an app and run with no network, no GPU, and no account. The install is one pip command, the API is three calls, and the whole verification for this tutorial ran on a 2-core VM in minutes. The rough edges are real &mdash; a crashing default call, small-model misreads, a reasoning trace that sometimes argues with its own output &mdash; but they are bounded, documented above, and avoidable with one argument and a little skepticism about the trace. If your app needs facts about photos rather than conversation about them, start with the catalog script in step 5, point it at your own folder, and read what comes back before you trust it. That is the whole workflow: install, describe, decide, and check the record against the image yourself.</p>
+
+</div>
+</article>
+<div class="post-engage"><div class="reactions" data-reactions="cactus-mirage-on-device-vision-hands-on-tutorial"></div><div class="comments" data-comments="cactus-mirage-on-device-vision-hands-on-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/infisical-agent-vault-secrets-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>Infisical, hands-on: scan for leaked secrets and keep real credentials away from your AI agents</h3><div class="meta">December 6, 2026 · 14 min read</div></a><a class="rel-card" href="/articles/mistral-vibe-2-coding-agent-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>Mistral Vibe 2.0, hands-on: a terminal coding agent that runs on your own models</h3><div class="meta">December 5, 2026 · 14 min read</div></a><a class="rel-card" href="/articles/minimax-m4-api-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>MiniMax M4, hands-on: call the 2.74T flagship from your own code</h3><div class="meta">December 4, 2026 · 14 min read</div></a><a class="rel-card" href="/articles/magnitude-local-inference-engine-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>Magnitude, hands-on: run big open models on the hardware you already own</h3><div class="meta">December 4, 2026 · 14 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Do I need a GPU or an account to run Mirage?</h3><p>No. It runs on CPU — about 5 seconds per photo and 170 MB peak memory on the 2-core VM used here — and the weights are public on Hugging Face with no sign-in. The vendor's 74 ms / 107 ms figures are for a Samsung Galaxy S26; expect seconds, not milliseconds, on a small VM.</p><h3>Why does the official first example crash?</h3><p>In cactus-compute 4.2.5, describe() on some photos returns a record containing "score": -nan, which is not valid JSON, so Python's parser rejects the whole result. The fix is to request fields without score, e.g. fields=["bbox", "mask"]. The bug is photo-dependent and reproduced twice on the project's own example photo.</p><h3>Can Mirage replace a cloud vision model?</h3><p>Not for open-ended questions about images. It is a specialist that returns structured facts — scene, objects, masks, OCR, decisions — on-device. For free-form visual reasoning or maximum accuracy, a frontier cloud VLM is still better; Mirage's vendor VQAv2 test scored 31.3 with a small text reader.</p><h3>Does Mirage send my photos anywhere?</h3><p>No. Inference runs locally after the first download of the engine and weights from Hugging Face. The package sends anonymous usage counts by default; set CACTUS_TELEMETRY=0 or DO_NOT_TRACK=1 to turn them off.</p></section>
+<section class="related-coverage" aria-label="Related coverage" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Related coverage</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="/articles/cactus-needle-on-device-tool-calling/">A 2-bit model that calls your tools: hands-on with Cactus Needle 3</a></li><li><a href="/articles/yolo26-object-detection-local-tutorial/">Detect anything in your photos with YOLO26, locally and offline: the complete hands-on guide</a></li><li><a href="/articles/minicpm-ocr-parse-documents-locally-tutorial/">Turn PDFs and phone photos into Markdown on your own machine: hands-on with MiniCPM-OCR</a></li><li><a href="/articles/paddleocr-document-ocr-hands-on-tutorial/">Scans, photos, and PDFs into structured text: hands-on with PaddleOCR 3.7</a></li></ul></section>
+
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
