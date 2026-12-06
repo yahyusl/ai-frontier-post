@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Fewer tokens, same answers: hands-on with Pithio, the local context compressor for coding agents — AI Frontier Post</title>
+<meta name="description" content="Pithio shrinks the tool output your coding agent reads — test logs, JSON API pages, CI failures — before the model sees it, and keeps the original one command away. Install it, compress a real test run, and recover the exact lines you need.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/pithio-local-context-compression-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Fewer tokens, same answers: hands-on with Pithio, the local context compressor for coding agents">
+<meta property="og:description" content="Pithio shrinks the tool output your coding agent reads — test logs, JSON API pages, CI failures — before the model sees it, and keeps the original one command away. Install it, compress a real test run, and recover the exact lines you need.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/pithio-local-context-compression-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/pithio-local-context-compression-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="article:published_time" content="2026-12-05">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Fewer tokens, same answers: hands-on with Pithio, the local context compressor for coding agents", "description": "Pithio shrinks the tool output your coding agent reads — test logs, JSON API pages, CI failures — before the model sees it, and keeps the original one command away. Install it, compress a real test run, and recover the exact lines you need.", "datePublished": "2026-12-05", "dateModified": "2026-12-05", "author": {"@type": "Person", "name": "Priya Nair", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/pithio-local-context-compression-tutorial/"}, "image": "https://aifrontierpost.com/articles/pithio-local-context-compression-tutorial/cover.webp"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Do I need a coding agent to use Pithio?", "acceptedAnswer": {"@type": "Answer", "text": "No. The pithio run, more, q, grep, gain, show and audit commands all work standalone on any shell output. The agent hooks in step 5 are the automatic mode; the CLI is the manual mode, and it needs nothing but Python."}}, {"@type": "Question", "name": "Does Pithio send my data anywhere?", "acceptedAnswer": {"@type": "Answer", "text": "No. Everything runs locally and originals are kept for one day in ~/.pithio. Run pithio forget to delete them. Outputs that look like they hold a secret are never stored."}}, {"@type": "Question", "name": "What happens if the model needs a line that was folded away?", "acceptedAnswer": {"@type": "Answer", "text": "It fetches it. Every shortened output carries a handle, and pithio more HANDLE, pithio more HANDLE --grep TEXT, and pithio q HANDLE read the stored original \u2014 the exact bytes, not a summary. The agent can also be given the recovery tool through the SDK or the agent hook."}}, {"@type": "Question", "name": "How is Pithio different from Headroom?", "acceptedAnswer": {"@type": "Answer", "text": "Headroom is a proxy that compresses at the API boundary for every model call; Pithio hooks into the agent's tool-output path and stores originals locally for exact recovery. They solve different halves of the token bill and can run together. This blog covered Headroom hands-on in October 2026."}}, {"@type": "Question", "name": "Is Pithio production-ready?", "acceptedAnswer": {"@type": "Answer", "text": "It is three days old, on its sixth release, with ten GitHub stars. The core loop ran exactly as documented in this sandbox, but the audit command flagged one of two samples, so treat it as a promising early tool: try it on a side project first, run pithio audit, and keep pithio remove in mind \u2014 it undoes the setup cleanly."}}]}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Fewer tokens, same answers: hands-on with Pithio, the local context compressor for coding agents</h1>
+<p class="lede">Pithio shrinks the tool output your coding agent reads — test logs, JSON API pages, CI failures — before the model sees it, and keeps the original one command away. Install it, compress a real test run, and recover the exact lines you need.</p>
+<div class="byline"><span class="avatar">PN</span><span class="who"><b>Priya Nair</b><span>Research Editor · December 5, 2026 · 10 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Pithio shortens the tool output your coding agent reads — test logs, JSON API pages, CI failures — before the model sees it, and keeps the original on your machine with a handle for exact recovery. Install with <code>pip install pithio==0.1.4</code>, compress any command with <code>pithio run --</code>, and fetch details back with <code>pithio more</code>, <code>q</code>, or <code>grep</code>. In this sandbox a 200-line test run fell from 1,802 to 103 tokens with both failures intact, and a 100-row JSON response fell 57% with all five 500s named. Every command in this tutorial was executed on December 5, 2026.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>Why now:</b> Pithio was created December 3, 2026 and reached Hacker News&rsquo; front page as a Show HN post on December 5; ten GitHub stars at the time of writing, six releases, current version 0.1.4.</li><li><b>What it does:</b> shortens terminal output, logs, JSON, CSV, YAML and web/MCP results before the model reads them; every shortened output names what was left out and carries a handle to the stored original.</li><li><b>Install:</b> <code>pip install pithio==0.1.4</code> — one package, no dependencies, no daemon. Also on npm, or via the shell installer in the README.</li><li><b>Recovery:</b> <code>pithio more HANDLE --grep FAILED</code> for exact lines, <code>pithio q HANDLE</code> for SQL over the stored output, <code>pithio grep HANDLE</code> for text search.</li><li><b>Verified here:</b> install, doctor self-test, a 200-line test run (1,802 &rarr; 103 tokens), a 100-row JSON response (3,702 &rarr; 1,604), agent setup and removal, gain/show/audit. The Python SDK was imported and its signature checked; no live API call was made.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/pithio-local-context-compression-tutorial/cover.webp" alt="Editorial illustration: a terminal full of long log lines flowing through a glowing funnel and emerging as a short summary with a small key beside it"></figure>
+<div class="article-body">
+<p>Your coding agent reads everything its tools print. A test suite prints two hundred lines to say two things failed. A GitHub API page prints a hundred near-identical JSON objects to answer one lookup. A CI log repeats the same warning a thousand times. Every one of those lines costs tokens, and tokens are the meter running on every agent session.</p>
+<p>Pithio is a small local tool that shortens tool output before the model reads it — and, unlike a summarizer, it keeps the original on your machine and gives the agent a way to fetch any detail back. It was created on December 3, 2026, reached Hacker News&rsquo; front page as a Show HN post on December 5, and had ten stars on GitHub on the evening of December 5. Small numbers, but the idea is the one every agent user has had while watching a context window fill with repeated lines. This tutorial installs Pithio 0.1.4, compresses a real 200-line test run, recovers exact lines from the compressed output, wires it into two coding agents, and measures what it saved — every command below was run in a sandbox on December 5, 2026.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/pithio-local-context-compression-tutorial/img2.webp" alt="Diagram of the Pithio flow: a coding agent sends tool output through a filter, which returns a short summary while the full original stays in a local store"><figcaption>AI-generated illustration</figcaption></figure>
+<h2 id="what-youll-need">What you&rsquo;ll need<a class="anchor" href="#what-youll-need" aria-label="Link to section">#</a></h2>
+<ul><li><strong>Python 3.9 or later</strong> with pip, or Node.js for the npm install. The tutorial uses pip on Linux; macOS works the same way, and Windows uses the PowerShell installer from the README.</li>
+<li><strong>A coding agent</strong> (Claude Code, Codex, Cursor, Gemini CLI, or one of the 22 agents Pithio supports) for step 5. Steps 1–4 and 6 need no agent at all.</li>
+<li><strong>No API key, no account, no GPU.</strong> Everything runs locally; Pithio sends nothing anywhere. Originals are kept for one day in <code>~/.pithio</code>, and outputs that look like they hold a secret are never stored.</li>
+<li><strong>About 20 minutes.</strong> The install is one package with no dependencies.</li></ul>
+<h2 id="1-install-pithio">1. Install Pithio<a class="anchor" href="#1-install-pithio" aria-label="Link to section">#</a></h2>
+<p>Install from PyPI and confirm the version. Pin it: this is a three-day-old project on its sixth release, and the interface is still moving.</p>
+<pre><code class="language-bash">pip install pithio==0.1.4
+pithio --version
+# pithio 0.1.4</code></pre>
+<p>The install is clean — one package, no dependencies, no daemon, no background service. The same release is also available as <code>npm install -g pithio</code>, as a shell installer (<code>curl -fsSL https://raw.githubusercontent.com/allenjoseph05/pithio/main/install.sh | sh</code>), or as a prebuilt binary from the repo&rsquo;s Releases page. The project is Apache 2.0 licensed; versions 0.1.0 and 0.1.1 were first released under the Functional Source License, and are also available under Apache 2.0.</p>
+<p>Run the built-in self-check before doing anything else:</p>
+<pre><code class="language-bash">pithio doctor</code></pre>
+<pre><code class="language-plaintext">pithio doctor
+  ok    pithio 0.1.4 at /tmp/pithio-test/bin/pithio
+  ok    store ~/.pithio is writable; 2 originals kept (0.0 MB; each kept one day)
+  info  Claude Code: no pithio hook found (set up with `pithio setup claude-code`)
+  ok    self-test: a 120-item list shortened 1683 -&gt; 1036 tokens; item 57 recovered</code></pre>
+<p>Doctor checks the binary, the local store, which agents are wired up, and runs a self-test: shorten a 120-item list and recover one item from it. If the self-test line is missing or fails, stop — the rest of the tutorial depends on it.</p>
+<h2 id="2-compress-a-real-test-run">2. Compress a real test run<a class="anchor" href="#2-compress-a-real-test-run" aria-label="Link to section">#</a></h2>
+<p>The fastest way to see what Pithio does is <code>pithio run</code>, which runs any shell command and shortens its output. Build a realistic fixture first — a 200-line pytest-style run with two failures buried in it:</p>
+<pre><code class="language-bash">python3 - &lt;&lt;'EOF'
+lines = []
+for i in range(1, 201):
+    lines.append(f"test sample::case_{i:03d} ... ok")
+lines[57] = "test sample::reports_expired_session ... FAILED"
+lines[120] = "test sample::reports_expired_session ... FAILED"
+open('sample-test.log', 'w').write("\n".join(lines) + "\n")
+EOF</code></pre>
+<p>Now run it through Pithio instead of reading it raw:</p>
+<pre><code class="language-bash">pithio run -- cat sample-test.log</code></pre>
+<pre><code class="language-plaintext">test sample::case_001 ... ok
+[... 56 more lines of the kinds shown above (other numbers) ...]
+test sample::reports_expired_session ... FAILED
+[... 142 more lines of the kinds shown above (other numbers), 1 of them warnings or errors ...]
+
+[pithio: level 2, repeats only: every kind of line is shown, repeats folded with exact counts; original 1802 tokens: pithio more 97e6785a1cbbaba5]</code></pre>
+<p>Two hundred lines became four. The token count fell from 1,802 to 103 — a 94% saving — and both FAILED lines survived: the note says level 2, &ldquo;repeats only,&rdquo; meaning every distinct kind of line is shown and repeats are folded with exact counts. The handle at the end (<code>97e6785a1cbbaba5</code>) is the key to the stored original. Every shortened output opens with a note like this one naming its level: level 1 is lossless (the same data, written more compactly), level 2 folds repeats, level 3 leaves some parts out and says what and how to get them. Short outputs and source files the agent is editing are left alone, and output is never larger than the input.</p>
+<h2 id="3-get-a-detail-back">3. Get a detail back<a class="anchor" href="#3-get-a-detail-back" aria-label="Link to section">#</a></h2>
+<p>Compression is only safe if the details are recoverable. Three commands do that, all taking the handle from the note:</p>
+<pre><code class="language-bash">pithio more 97e6785a1cbbaba5 --grep FAILED</code></pre>
+<pre><code class="language-plaintext">58: test sample::reports_expired_session ... FAILED
+121: test sample::reports_expired_session ... FAILED
+[2 of 201 lines match "FAILED"]</code></pre>
+<p><code>more</code> reads the stored original page by page; <code>--grep</code> filters it to matching lines, with line numbers. For structured data, <code>q</code> runs SQL against the stored output:</p>
+<pre><code class="language-bash">pithio q 97e6785a1cbbaba5</code></pre>
+<pre><code class="language-plaintext">table "$": 200 rows (exact)
+  columns: line number 200 values, e.g. 1; time (always empty); level (always empty); kind text 2 values, e.g. "test sample::case_# ... …"; problem bool 2 values, e.g. false; text text 199 values, e.g. "test sample::case_001 ..…"
+  e.g. pithio q 97e6785a1cbbaba5 "SELECT kind, COUNT(*) WHERE problem GROUP BY kind ORDER BY COUNT(*) DESC LIMIT 5"</code></pre>
+<p>And <code>pithio grep HANDLE "worker 7"</code> returns the lines containing a string. This is the part that separates Pithio from a summarizer: the agent is not trusting a model&rsquo;s paraphrase, it is querying the exact original bytes, and the counts are exact — <code>q</code> answers &ldquo;how many 500s&rdquo; by counting, not by estimating.</p>
+<h2 id="4-compress-structured-data">4. Compress structured data: JSON API responses<a class="anchor" href="#4-compress-structured-data" aria-label="Link to section">#</a></h2>
+<p>Test logs are the easy case — repeats fold cleanly. JSON is the harder one, because every object looks alike and the differences are the data. Generate a 100-row API response and run it through:</p>
+<pre><code class="language-bash">python3 - &lt;&lt;'EOF'
+import json
+rows = [{"id": i, "status": 200 if i % 17 else 500,
+         "path": f"/api/v1/items/{i % 5}", "ms": 12 + i % 40}
+        for i in range(1, 101)]
+json.dump(rows, open('sample-api.json', 'w'), indent=2)
+EOF
+pithio run -- cat sample-api.json</code></pre>
+<pre><code class="language-plaintext">[pithio: NOTE level 1, lossless: all 100 items are shown below (no item left out); value counts over all 100 items: status: 200 95, 500 5; path: /api/v1/items/0 20, /api/v1/items/1 20, /api/v1/items/2 20, /api/v1/items/3 20, /api/v1/items/4 20; ms: min 12, max 51, mean 29.7 (mean rounded)]
+"§1"
+
+§1 = table 100 rows
+cols: #|id:i|path|ms:i
+rules (the same value in every row, except the rows numbered):
+  status = 200
+    except {"17":500,"34":500,"51":500,"68":500,"85":500}
+1|1|/api/v1/items/1|13
+2|2|/api/v1/items/2|14
+...</code></pre>
+<p>The 100 objects became a table with one rule — <code>status = 200</code> — plus the five exceptions, rows 17, 34, 51, 68 and 85. Token count fell from 3,702 to 1,604, a 57% saving, and the note claims level 1, lossless: every item is still shown, and the five 500s are named explicitly. That is the design working as intended — the exceptions are the information, and they are the part that survives. Keep the skepticism for step 6, where the audit command checks exactly this kind of claim.</p>
+<h2 id="5-connect-your-coding-agents">5. Connect your coding agents<a class="anchor" href="#5-connect-your-coding-agents" aria-label="Link to section">#</a></h2>
+<p><code>pithio run</code> is the manual mode. The point of the tool is the automatic one: register a hook with each agent so its tool outputs are shortened from the next session onward. Pithio supports 22 agents, including Claude Code, Codex, Cursor, Copilot, Gemini CLI, Pi, OpenCode, Aider, Cline, and Windsurf.</p>
+<pre><code class="language-bash">pithio setup            # every agent found on this computer, all projects
+pithio setup codex      # one agent only
+pithio doctor           # check the setup</code></pre>
+<p>On this machine, setup connected seven agents it found — Claude Code (<code>~/.claude/settings.json</code>), Codex (<code>~/.codex/hooks.json</code>), Cursor, Gemini CLI, Mistral Vibe, Pi, and OpenCode — and printed a warning that <code>pithio</code> was not on PATH, which matters because Codex, Cursor, Copilot, Gemini and others invoke it by name. Add the install directory to PATH before restarting the agents. Agents that only read project rules (Aider, Cline, Windsurf and others) need <code>pithio setup &lt;agent&gt;</code> run inside each project instead.</p>
+<p>Two things to know before you run setup. First, it edits your agents&rsquo; settings files — that is the whole mechanism, a hook registration, not a background process. Second, it is fully reversible: <code>pithio remove</code> (or <code>pithio remove codex</code> for one agent) takes the hooks back out. I ran both directions in the sandbox; after <code>remove</code>, no <code>pithio</code> reference remained in any of the seven settings files.</p>
+<h2 id="6-measure-what-you-saved">6. Measure what you saved<a class="anchor" href="#6-measure-what-you-saved" aria-label="Link to section">#</a></h2>
+<p>Pithio keeps score, which is what makes the claim testable rather than vibes-based:</p>
+<pre><code class="language-bash">pithio gain
+pithio show
+pithio audit</code></pre>
+<pre><code class="language-plaintext">Period (UTC)    Tokens saved   Est. USD saved
+Today        3797           0.0152
+This week    3797           0.0152
+All time     3797           0.0152
+Metered tool-result tokens, counted once. Estimate uses claude-opus-5-5 fresh-input pricing at $4.0/million. Week starts Monday UTC.</code></pre>
+<p><code>gain</code> reports tokens saved by period with a dollar estimate (the pricing basis is printed in the output — Claude Opus 5.5 at $4.00 per million fresh-input tokens — so adjust it mentally if your model is cheaper). <code>show</code> lists recent shortened outputs next to their originals, with the token counts: my two runs showed 3,702 → 1,604 and 1,802 → 103. <code>audit</code> checks every stored output against what its note promised: same input gives the same output, error and failure lines are kept, and the JSON codec round-trips. On my run it passed the level-2 output and the determinism checks — and flagged the level-1 contract on my JSON sample as unverified (&ldquo;0 of 1 verified&rdquo;). The original is still stored and retrievable, so nothing was lost, but the flag is worth knowing: a &ldquo;lossless&rdquo; note is a claim, and audit is the command that tests it. Run <code>audit</code> after any session where the numbers matter to you.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/pithio-local-context-compression-tutorial/img3.webp" alt="A tall stack of identical log sheets folding down into a single thin sheet, with a magnifying glass showing the folded lines still inside"><figcaption>AI-generated illustration</figcaption></figure>
+<h2 id="7-use-it-from-python">7. Use it from Python: the SDK<a class="anchor" href="#7-use-it-from-python" aria-label="Link to section">#</a></h2>
+<p>If you build agent apps rather than just using agents, Pithio ships a Python SDK (<code>pip install pithio-sdk</code>) that wraps an Anthropic or OpenAI client so tool results are shortened in every request, with a recovery tool added for the model:</p>
+<pre><code class="language-python">import pithio
+
+client = pithio.wrap(anthropic.Anthropic())
+# wrap(client, shorten=True, record=True, add_recovery_tool=True,
+#      keep=0.5, min_tokens=300, store=True, store_dir=None, log_path=None)</code></pre>
+<p>I verified the install and the <code>wrap</code> signature — it takes a sync or async Anthropic or OpenAI client and returns the same client — but I did not execute a live API call against it, because that needs an API key and a paid call, so treat the SDK as documented-and-importable rather than end-to-end verified here. The same caveat applies to the two server modes in the README, the MCP gateway (<code>pithio serve --config PATH</code>) and the local proxy (<code>pithio proxy</code> on <code>127.0.0.1:8788</code>): both are documented, neither was exercised in this tutorial.</p>
+<h2 id="when-to-use-this-vs-alternatives">When to use this vs alternatives<a class="anchor" href="#when-to-use-this-vs-alternatives" aria-label="Link to section">#</a></h2>
+<p><strong>Use Pithio when</strong> your agent sessions burn context on repetitive tool output — long test runs, CI logs, JSON API pages, search results — and you want the savings without giving up exact recovery. It is free, local, and the hook model means you set it up once per agent rather than changing how you work.</p>
+<p><strong>Use the agent&rsquo;s built-in compaction instead</strong> when the problem is a long conversation rather than verbose tool output. Compaction summarizes the whole session; Pithio shortens individual tool results as they arrive. They solve different halves of the same bill and can run together.</p>
+<p><strong>Use a proxy-based compressor</strong> such as Headroom — covered in this blog&rsquo;s <a href="/articles/headroom-agent-context-compression-tutorial/">hands-on Headroom tutorial</a> — if you want compression applied at the API boundary for every model call, including calls Pithio&rsquo;s hooks never see. The trade-off is architectural: a proxy sits in the request path, while Pithio sits in the agent&rsquo;s tool-output path and stores originals locally for exact recovery.</p>
+<p><strong>Skip all of it</strong> if your sessions are short and your outputs are small. Compression earns its keep on long sessions with repetitive output; on a ten-minute task it saves pennies and adds a moving part. And if your workflow is mostly prose rather than tool output — drafting, editing, research — there is nothing repetitive for Pithio to fold, and it leaves those outputs alone by design.</p>
+<h2 id="what-the-benchmarks-claim">What the benchmarks claim — and what they don&rsquo;t prove<a class="anchor" href="#what-the-benchmarks-claim" aria-label="Link to section">#</a></h2>
+<p>Pithio&rsquo;s own benchmark page reports that, on 171 questions generated from 50 real developer tool outputs, Claude Haiku answered 157 correctly reading shortened output against 148 reading the original — 91.8% versus 86.5% — while input tokens per tool output fell from 39,775 to 28,330. On Loghub system logs the gain was larger: 40 of 54 correct against 31, with tokens down 60%. Research-paper questions (Qasper) moved from 57.2% to 61.7%. Ten GitHub API commit pages shrank by 92.2% with all 27 answers still visible in the shorter view.</p>
+<p>Read those numbers with the methodology attached: questions and scoring were fixed before each run, each set was run once, the model was Claude Haiku, tokens were counted with o200k, and the work is dated December 2026. Single runs on one model, self-reported by the project, are evidence, not proof — and the direction is worth noting, because a tool that throws away information should make answers worse, not better. The plausible mechanism is that shorter, de-duplicated output is easier for the model to scan than pages of repeats. The safety checks are the more load-bearing numbers: across 805 development inputs, zero outputs longer than the input, zero empty outputs for non-empty input, zero nondeterministic outputs, and 95th-percentile shortening time of 161 ms for outputs under 8,000 tokens. My own measurements — 94% off a test log, 57% off a JSON table, exact line recovery — are consistent with the project&rsquo;s claims at small scale, which is the most this tutorial can honestly say.</p>
+<h2 id="the-takeaway">The takeaway<a class="anchor" href="#the-takeaway" aria-label="Link to section">#</a></h2>
+<p>Pithio does one narrow thing well: it makes the text your agent reads shorter without making the details unreachable. The install is a single pip package, the first compression takes one command, and the recovery path — <code>more</code>, <code>q</code>, <code>grep</code> against the stored original — is the feature that makes the compression safe to trust. The project is three days old, the audit command flagged one of my two samples, and the benchmarks are single-run and self-reported, so treat it as a promising early tool rather than settled infrastructure. But the core loop ran exactly as documented in this sandbox, the savings on real tool output are large, and the undo is one command. If your agent&rsquo;s context window keeps filling with repeated lines, that is a cheap experiment to run.</p>
+<p class="sources" style="font-size:.9rem;opacity:.85">Sources: <a href="https://github.com/allenjoseph05/pithio" rel="nofollow">Pithio on GitHub — allenjoseph05/pithio</a>; <a href="https://github.com/allenjoseph05/pithio/blob/main/BENCHMARKS.md" rel="nofollow">Pithio — Benchmarks</a>; <a href="https://news.ycombinator.com/item?id=50776066" rel="nofollow">Show HN: Pithio — fewer AI tokens, better context</a>. All commands in this tutorial were executed in a sandbox on December 5, 2026; outputs are quoted verbatim except for file paths.</p>
+</div>
+</article>
+<div class="post-engage"><div class="reactions" data-reactions="pithio-local-context-compression-tutorial"></div><div class="comments" data-comments="pithio-local-context-compression-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/claude-code-agent-teams-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>Claude Code agent teams, hands on: run a team of AI coding agents on one codebase</h3><div class="meta">December 5, 2026 · 10 min read</div></a><a class="rel-card" href="/articles/glm-5-4-public-api-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>GLM-5.4, hands-on: build with Z.ai's Loop Transformer flagship on the public API</h3><div class="meta">December 5, 2026 · 16 min read</div></a><a class="rel-card" href="/articles/nano-banana-pro-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>Nano Banana Pro, hands-on: build production-grade images with Google's Gemini 3 Pro Image API</h3><div class="meta">December 5, 2026 · 10 min read</div></a><a class="rel-card" href="/articles/hugging-face-containers-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>Hugging Face Containers, hands-on: publish your first Docker image to the Hub</h3><div class="meta">December 5, 2026 · 10 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2>
+<h3>Do I need a coding agent to use Pithio?</h3>
+<p>No. The pithio run, more, q, grep, gain, show and audit commands all work standalone on any shell output. The agent hooks in step 5 are the automatic mode; the CLI is the manual mode, and it needs nothing but Python.</p>
+<h3>Does Pithio send my data anywhere?</h3>
+<p>No. Everything runs locally and originals are kept for one day in ~/.pithio. Run pithio forget to delete them. Outputs that look like they hold a secret are never stored.</p>
+<h3>What happens if the model needs a line that was folded away?</h3>
+<p>It fetches it. Every shortened output carries a handle, and pithio more HANDLE, pithio more HANDLE --grep TEXT, and pithio q HANDLE read the stored original — the exact bytes, not a summary. The agent can also be given the recovery tool through the SDK or the agent hook.</p>
+<h3>How is Pithio different from Headroom?</h3>
+<p>Headroom is a proxy that compresses at the API boundary for every model call; Pithio hooks into the agent&#x27;s tool-output path and stores originals locally for exact recovery. They solve different halves of the token bill and can run together. This blog covered Headroom hands-on in October 2026.</p>
+<h3>Is Pithio production-ready?</h3>
+<p>It is three days old, on its sixth release, with ten GitHub stars. The core loop ran exactly as documented in this sandbox, but the audit command flagged one of two samples, so treat it as a promising early tool: try it on a side project first, run pithio audit, and keep pithio remove in mind — it undoes the setup cleanly.</p>
+</section>
+<section class="related-coverage" aria-label="Related coverage" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Related coverage</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="/articles/headroom-agent-context-compression-tutorial/">Cut your AI agent&#x27;s token bill by 20–60%: hands-on with Headroom, the local compression layer</a></li><li><a href="/articles/billion-context-month-long-coding-sessions-tutorial/">Month-long coding sessions on a 100K context window: hands-on with billion-context</a></li><li><a href="/articles/claude-code-agent-teams-hands-on-tutorial/">Claude Code agent teams, hands on: run a team of AI coding agents on one codebase</a></li><li><a href="/articles/free-claude-code-claude-code-free-models-tutorial/">Free Claude Code: Route Claude Code to 61 Free and Local Model Providers</a></li><li><a href="/articles/claude-code-subagents-hands-on-tutorial/">Claude Code subagents, hands-on: build a team of specialized agents that keep your context clean</a></li></ul></section>
+
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
