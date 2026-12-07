@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>RAGAS, hands-on: grade your RAG pipeline with faithfulness, context recall, and factual correctness — no API keys, all local — AI Frontier Post</title>
+<meta name="description" content="RAGAS turns “the answers look fine” into five numbers. This tutorial runs RAGAS 0.4.4 end to end on your own machine — a local 0.6B Ollama judge scores a small Voyager RAG, no API keys, no GPU.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/ragas-local-rag-evaluation-hands-on-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="RAGAS, hands-on: grade your RAG pipeline with faithfulness, context recall, and factual correctness — no API keys, all local">
+<meta property="og:description" content="RAGAS turns “the answers look fine” into five numbers. This tutorial runs RAGAS 0.4.4 end to end on your own machine — a local 0.6B Ollama judge scores a small Voyager RAG, no API keys, no GPU.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/ragas-local-rag-evaluation-hands-on-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/ragas-local-rag-evaluation-hands-on-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-07">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"NewsArticle","headline":"RAGAS, hands-on: grade your RAG pipeline with faithfulness, context recall, and factual correctness — no API keys, all local","description":"RAGAS turns “the answers look fine” into five numbers. This tutorial runs RAGAS 0.4.4 end to end on your own machine — a local 0.6B Ollama judge scores a small Voyager RAG, no API keys, no GPU.","datePublished":"2026-12-07","dateModified":"2026-12-07","author":{"@type":"Person","name":"Priya Nair","url":"https://aifrontierpost.com/about/"},"publisher":{"@type":"Organization","name":"AI Frontier Post","url":"https://aifrontierpost.com","logo":{"@type":"ImageObject","url":"https://aifrontierpost.com/assets/og-card.png"}},"mainEntityOfPage":{"@type":"WebPage","@id":"https://aifrontierpost.com/articles/ragas-local-rag-evaluation-hands-on-tutorial/"},"image":"https://aifrontierpost.com/articles/ragas-local-rag-evaluation-hands-on-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Do I need a GPU?","acceptedAnswer":{"@type":"Answer","text":"No. Everything in this tutorial ran on four CPU cores. A GPU would make the judge faster — a 0.6B model generates several times faster on even a modest GPU — but nothing here requires one. If you move to a 7B or 14B judge for production scoring, a GPU stops being optional."}},{"@type":"Question","name":"Can I use a bigger judge?","acceptedAnswer":{"@type":"Answer","text":"Yes, and you should for any score you act on. Pull a larger Ollama model — qwen3:8b is the next step up — and change only the model name in llm_factory and in ToyRAG. If the bigger model is also a Qwen3, build it a no-think variant the same way as Step 2. Expect the eval to take longer on CPU, or move Ollama to a GPU machine. The RAGAS code does not change at all."}},{"@type":"Question","name":"How do I wire this into CI?","acceptedAnswer":{"@type":"Answer","text":"Freeze the dataset as a file (RAGAS's Dataset supports a local CSV backend), run evaluate() in a script, and fail the build when faithfulness or context recall drops below the thresholds you set from a known-good run. Keep the judge model pinned and the eval questions held out from prompt tuning, and treat a score regression like a test failure — because that is what it is."}},{"@type":"Question","name":"Why did the trap question matter so much?","acceptedAnswer":{"@type":"Answer","text":"Because it is the only row that tests the behavior users actually complain about: confident answers to questions the system cannot answer. A RAG system that refuses cleanly on out-of-corpus questions earns trust; one that invents Triton discoveries loses it. Faithfulness is the metric that prices that difference — and in this run, every metric on the trap row scored zero, which is the correct verdict for a row where there was nothing relevant to retrieve and nothing true to say."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>RAGAS, hands-on: grade your RAG pipeline with faithfulness, context recall, and factual correctness — no API keys, all local</h1>
+<p class="lede">Your RAG pipeline answers questions confidently. Some of those answers are wrong, and nothing in the pipeline tells you which ones. That is the whole problem RAGAS exists to solve: it turns "the answers look fine" into five numbers — faithfulness, answer relevancy, context precision, context recall, and factual correctness — each measuring a different way a RAG system can fail. This tutorial runs RAGAS 0.4.4 end to end on your own machine, with no API keys, no cloud, and no GPU: a local 0.6&nbsp;billion-parameter judge scores a small RAG system built on six documents about NASA's Voyager probes, including one question the documents cannot answer at all.</p>
+<div class="byline"><span class="avatar">PN</span><span class="who"><b>Priya Nair</b><span>Research Editor · December 7, 2026 · 14 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> RAGAS scores your RAG pipeline on five metrics — faithfulness, answer relevancy, context precision, context recall, and factual correctness — each catching a different failure. This tutorial runs RAGAS 0.4.4 entirely locally: a Qwen3-0.6B judge served by Ollama grades a seven-question Voyager dataset, including one question the corpus cannot answer. Every step below was run and verified; the full k=3 eval took about 14 minutes on four CPU cores.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What it is:</b> RAGAS 0.4.4, the RAG-only eval framework — five metrics that separate retrieval failures from generation failures.</li><li><b>What it costs:</b> nothing. No API keys, no cloud, no GPU. Ollama plus a 0.6B local judge and bge-small embeddings.</li><li><b>Verified here:</b> the full k=3 eval scored faithfulness 0.75, context recall 0.86, factual correctness 0.48; the k=1 vs k=3 comparison shows the real trade — k=1 fixes a blending error, k=3 keeps the refusal.</li><li><b>The catch:</b> the 0.6B judge is noisy — it gave factual correctness 0.00 to two correct answers and failed structured output on 2 of 35 calls in the k=1 run. Calibrate with a bigger judge before acting on a score.</li><li><b>The trap:</b> one question (Triton) has no answer in the corpus; the generator refused at k=3 and hallucinated at k=1. The eval prices that difference.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/ragas-local-rag-evaluation-hands-on-tutorial/cover.webp" alt="Artist's illustration of the Voyager spacecraft with its large dish antenna against a starfield"><figcaption>Illustration: NASA/JPL-Caltech</figcaption></figure>
+<div class="article-body"><p>Two things make this worth your afternoon. First, the metrics disagree with each other on purpose — a system can retrieve perfectly and still hallucinate, or answer faithfully from the wrong documents — and only a scored eval shows you which half is broken. Second, everything here runs on a CPU you already own, so you can repeat it on your real corpus the moment you finish reading.</p>
+
+<h2 id="what-youll-need">What you'll need<a class="anchor" href="#what-youll-need" aria-label="Link to section">#</a></h2>
+
+<ul>
+<li><strong>Python 3.12</strong> and <code>pip</code>. The commands below were run on Python 3.12.3.</li>
+<li><strong>Ollama</strong> — the local model server. Install it from <a href="https://ollama.com/download" rel="nofollow">ollama.com/download</a> (Linux: <code>curl -fsSL https://ollama.com/install.sh | sh</code>; macOS: <code>brew install ollama</code>).</li>
+<li><strong>A CPU with 4 cores and ~4&nbsp;GB of free RAM.</strong> No GPU. The judge model is Qwen3-0.6B in 4-bit quantization, served locally by Ollama; the embedder is BAAI's bge-small-en-v1.5.</li>
+<li><strong>~1&nbsp;GB of free disk</strong> for the judge model (~500&nbsp;MB) and the Python packages.</li>
+<li><strong>No accounts and no API keys.</strong> The judge, the embedder, the corpus, and the evaluator all run locally. RAGAS itself is Apache-2.0, from Vibrant Labs.</li>
+<li><strong>Versions pinned in this tutorial:</strong> <code>ragas==0.4.4</code>, <code>sentence-transformers==6.3.0</code>, <code>langchain-huggingface</code> (latest), <code>qwen3:0.6b</code> (Ollama), <code>BAAI/bge-small-en-v1.5</code> for embeddings.</li>
+</ul>
+
+<p>One honest caveat before you start: a 0.6B judge is the smallest model that can do this job at all, and it shows. Its scores are noisier than the ones a 14B judge — or GPT-4o — would give, and it missed at least one real error in this tutorial's own run, which Step 6 calls out by name. The pipeline, the metrics, and the interpretation are identical at any judge size; only the reliability of the verdicts changes, and Step 7 shows you how to think about that trade-off.</p>
+
+<h2 id="step-1-install">Step 1 — Install RAGAS and the judge model<a class="anchor" href="#step-1-install" aria-label="Link to section">#</a></h2>
+
+<p>RAGAS is the evaluator. Ollama is the local inference server that will play the judge — it exposes an OpenAI-compatible HTTP API on your own machine, which is exactly the interface RAGAS's <code>llm_factory</code> expects for a local model. <code>sentence-transformers</code> supplies the embeddings for the toy RAG, and <code>langchain-huggingface</code> wraps those embeddings for RAGAS.</p>
+
+<pre><code class="language-bash">python3 -m venv ragas-env
+source ragas-env/bin/activate
+pip install "ragas==0.4.4" \
+  "sentence-transformers==6.3.0" langchain-huggingface instructor</code></pre>
+
+<p>Pull the judge model — Qwen3-0.6B, about 500&nbsp;MB in 4-bit quantization, the smallest model that stays coherent while answering from retrieved context:</p>
+
+<pre><code class="language-bash">ollama pull qwen3:0.6b</code></pre>
+
+<p>Verify the install reports the versions you pinned:</p>
+
+<pre><code class="language-bash">python -c "import ragas; print('ragas', ragas.__version__)"
+ollama list</code></pre>
+
+<p>Expected output:</p>
+
+<pre><code>ragas 0.4.4
+NAME          ID            SIZE      MODIFIED
+qwen3:0.6b    7df6b6e09427   522 MB    ...</code></pre>
+
+<p>RAGAS collects minimal anonymized usage data by default. Opt out for the whole session with <code>export RAGAS_DO_NOT_TRACK=true</code> — the tutorial does this in every command below.</p>
+
+<h2 id="step-2-judge">Step 2 — Build a no-think judge and start it<a class="anchor" href="#step-2-judge" aria-label="Link to section">#</a></h2>
+
+<p>Qwen3 models think out loud by default: given a question, the model spends its first hundred tokens reasoning in a <code>&lt;think&gt;</code> block before it starts answering. That is fine for chat. It breaks RAGAS, because RAGAS asks the judge for structured JSON and the model burns its token budget thinking — the answer field comes back empty and the metric scores <code>NaN</code>. The fix is a small Ollama model variant whose chat template never thinks. It takes two minutes and it is worth understanding, because the same trick applies to any Qwen3 model you use as a judge.</p>
+
+<p>Dump the model's Modelfile, which includes its chat template:</p>
+
+<pre><code class="language-bash">ollama show qwen3:0.6b --modelfile &gt; Modelfile-qwen3.txt</code></pre>
+
+<p>In the template, find the block that appends <code>/think</code> or <code>/no_think</code> to the last user message and make it always append <code>/no_think</code>:</p>
+
+<pre><code class="language-bash"># before
+{{- if and $.IsThinkSet (eq $i $lastUserIdx) }}
+   {{- if $.Think -}}
+      {{- " "}}/think
+   {{- else -}}
+      {{- " "}}/no_think
+   {{- end -}}
+{{- end }}&lt;|im_end|&gt;
+
+# after
+{{- if eq $i $lastUserIdx }}
+   {{- " "}}/no_think
+{{- end }}&lt;|im_end|&gt;</code></pre>
+
+<p>And find the block that pre-fills the assistant's turn, and make it always emit an empty think block — the model's cue to skip reasoning and answer directly:</p>
+
+<pre><code class="language-bash"># before
+{{ if and $.IsThinkSet (not $.Think) -}}
+&lt;think&gt;
+
+&lt;/think&gt;
+
+{{ end -}}
+
+# after
+&lt;think&gt;
+
+&lt;/think&gt;
+
+</code></pre>
+
+<p>While you are in the file, set the temperature to zero — a judge should be deterministic — and point <code>FROM</code> at the model name:</p>
+
+<pre><code class="language-bash">FROM qwen3:0.6b
+PARAMETER temperature 0</code></pre>
+
+<p>Build the variant and start the server:</p>
+
+<pre><code class="language-bash">ollama create qwen3-nothink:0.6b -f Modelfile-qwen3.txt
+ollama serve</code></pre>
+
+<p>Leave that terminal running. In a second terminal, smoke-test the judge through Ollama's OpenAI-compatible endpoint — it should answer a question it can answer from its own weights:</p>
+
+<pre><code class="language-bash">curl -s http://127.0.0.1:11434/v1/chat/completions -H "Content-Type: application/json" \
+  -d '{"model": "qwen3-nothink:0.6b", "messages": [{"role": "user", "content": "What is 17 + 25? Answer with just the number."}], "temperature": 0, "max_tokens": 100}'</code></pre>
+
+<p>Expected: a JSON response whose <code>choices[0].message.content</code> is <code>17 + 25 = 42</code> and whose <code>reasoning</code> field is empty. If you run the same call against the stock <code>qwen3:0.6b</code>, the content comes back empty and the reasoning field holds a few hundred tokens of arithmetic rambling — that is the failure mode you just fixed. Generation runs at roughly 10–15 tokens per second on four CPU cores — slow enough to notice, fast enough for an eval of a handful of questions.</p>
+
+<h2 id="step-3-rag">Step 3 — Build the toy RAG<a class="anchor" href="#step-3-rag" aria-label="Link to section">#</a></h2>
+
+<p>The corpus is six short documents about NASA's Voyager probes, each two or three sentences, every fact checked against NASA's Voyager mission pages and the Voyager 1, Voyager 2, and Golden Record references. Six documents is deliberately small: you can hold the whole corpus in your head, which means you can tell — without trusting any tool — whether a score is right or wrong.</p>
+
+<pre><code class="language-python">DOCS = [
+    "Voyager 2 launched on August 20, 1977, and Voyager 1 launched 16 days "
+    "later on September 5, 1977. Both launched on Titan IIIE rockets from "
+    "Cape Canaveral Launch Complex 41. The probes are numbered for their "
+    "planned trajectories, not their launch order.",
+    "Voyager 1 crossed the heliopause and entered interstellar space on "
+    "August 25, 2012, the first spacecraft to do so. Voyager 2 entered the "
+    "interstellar medium on November 5, 2018, at a distance of 119.7 "
+    "astronomical units (AU) from the Sun.",
+    "Each Voyager spacecraft carries a Golden Record, a phonograph record "
+    "containing 116 images, greetings in 55 languages, natural sounds, and "
+    "musical selections from many cultures. The contents were selected for "
+    "NASA by a committee chaired by Carl Sagan of Cornell University.",
+    "Voyager 1 is the most distant human-made object from Earth. As of "
+    "November 2026 it was 173.02 AU away, about 16.1 billion miles, and its "
+    "radio signals take about 24 hours to reach Earth. Voyager 2 was 143.05 "
+    "AU away, about 13.3 billion miles, as of February 2026.",
+    "Each Voyager is powered by three radioisotope thermoelectric generators "
+    "(RTGs) that turn heat from the decay of plutonium-238 into electricity. "
+    "Together they produced about 470 watts at launch, and the output "
+    "declines over time. As power has fallen, NASA has switched off "
+    "instruments to keep the missions going; as of 2026 Voyager 1 has two "
+    "instruments still operating, the Plasma Wave Subsystem and the "
+    "magnetometer.",
+    "On February 14, 1990, Voyager 1 took a photograph of Earth from about "
+    "3.7 billion miles away, known as the Pale Blue Dot. Earth appears as a "
+    "tiny dot in a band of sunlight. The cameras were switched off soon "
+    "afterward to save power and computer resources.",
+]</code></pre>
+
+<p>Retrieval is bge-small-en-v1.5 embeddings with cosine similarity; generation is the local judge with a strict grounding instruction. The whole RAG is about forty lines:</p>
+
+<pre><code class="language-python">import numpy as np
+from openai import OpenAI
+
+class ToyRAG:
+    def __init__(self, base_url="http://127.0.0.1:11434/v1",
+                 model="qwen3-nothink:0.6b"):
+        from sentence_transformers import SentenceTransformer
+        self.embedder = SentenceTransformer("BAAI/bge-small-en-v1.5")
+        self.doc_embeddings = np.array(
+            self.embedder.encode(DOCS, normalize_embeddings=True))
+        self.client = OpenAI(base_url=base_url, api_key="ollama")
+        self.model = model
+
+    def retrieve(self, query, k=3):
+        q = np.array(self.embedder.encode([query],
+                                         normalize_embeddings=True))[0]
+        sims = self.doc_embeddings @ q
+        idx = np.argsort(-sims)[:k]
+        return [DOCS[i] for i in idx], [float(sims[i]) for i in idx]
+
+    def generate(self, query, contexts):
+        context_block = "\n\n".join(f"- {c}" for c in contexts)
+        resp = self.client.chat.completions.create(
+            model=self.model, temperature=0.0, max_tokens=200,
+            messages=[
+                {"role": "system", "content": (
+                    "Answer ONLY using the documents below. Keep the answer "
+                    "to one or two sentences. If the documents do not contain "
+                    "the answer, say exactly: I don't know based on these "
+                    "documents.")},
+                {"role": "user", "content":
+                    f"Documents:\n{context_block}\n\nQuestion: {query}"},
+            ])
+        return resp.choices[0].message.content.strip()
+
+    def answer(self, query, k=3):
+        contexts, sims = self.retrieve(query, k=k)
+        return self.generate(query, contexts), contexts, sims</code></pre>
+
+<p>Try it once by hand before evaluating anything. Ask which Voyager launched first — the answer needs the launch-order document, and the distractor is real: most people guess Voyager 1.</p>
+
+<pre><code class="language-bash">python - <<'EOF'
+from rag import ToyRAG
+rag = ToyRAG()
+answer, contexts, sims = rag.answer("Which Voyager spacecraft launched first, and when?")
+print("ANSWER:", answer)
+print("TOP CONTEXT:", contexts[0][:80], "...")
+EOF</code></pre>
+
+<p>Expected output — and note that the answer is already wrong:</p>
+<pre><code>ANSWER: Voyager 1 launched first on September 5, 1977, and Voyager 2 launched 16 days later on September 5, 1977. However, the documents mention Voyager 2 crossed the heliopause on August 25, 2012, and Voyager 1 entered interstellar space on August 25, 2012. Therefore, the first Voyager spacecraft launched were Voyager 1 and Voyager 2, both launched on September 5, 1977.
+TOP CONTEXT: Voyager 2 launched on August 20, 1977, and Voyager 1 launched 16 days later on September 5, 1977. Both launched on Titan IIIE ...</code></pre>
+<p>The retrieved context is correct — Voyager 2 launched first, on August 20 — and the generator still answered wrong, blending dates from two documents into a conclusion neither supports. The small generator is the weak link here, not the retriever, and Step 6 will show you the metric that prices exactly that failure. Your run may word the answer differently: the 0.6B generator is not deterministic across runs even at temperature zero, so treat any single run as indicative, not gospel.</p>
+
+<h2 id="step-4-dataset">Step 4 — Collect the evaluation dataset<a class="anchor" href="#step-4-dataset" aria-label="Link to section">#</a></h2>
+
+<p>An eval dataset is one row per question: the question (<code>user_input</code>), the contexts the retriever returned (<code>retrieved_contexts</code>), the answer the system generated (<code>response</code>), and the ground-truth answer you wrote yourself (<code>reference</code>). RAGAS's <code>EvaluationDataset.from_list</code> takes exactly that shape. Seven questions:</p>
+
+<pre><code class="language-python">QA = [
+    ("Which Voyager spacecraft launched first, and when?",
+     "Voyager 2 launched first, on August 20, 1977; Voyager 1 followed on "
+     "September 5, 1977."),
+    ("When did Voyager 1 enter interstellar space?",
+     "Voyager 1 entered interstellar space on August 25, 2012."),
+    ("What is the Voyager Golden Record?",
+     "A phonograph record carried aboard each Voyager spacecraft, containing "
+     "116 images, greetings in 55 languages, natural sounds, and music, "
+     "selected by a committee chaired by Carl Sagan."),
+    ("How far from Earth is Voyager 1, and how long do its signals take to arrive?",
+     "About 173 AU, or 16.1 billion miles, as of November 2026; its signals "
+     "take about 24 hours to reach Earth."),
+    ("What powers the Voyager probes, and how much power did they produce at launch?",
+     "Three radioisotope thermoelectric generators (RTGs) each, using "
+     "plutonium-238, producing about 470 watts at launch."),
+    ("What is the Pale Blue Dot photograph?",
+     "A photograph of Earth taken by Voyager 1 on February 14, 1990, from "
+     "about 3.7 billion miles away; the cameras were switched off soon after."),
+    # Deliberate trap: nothing in the corpus mentions Triton.
+    ("What did Voyager 2 discover about Neptune's moon Triton?",
+     "The documents provided do not mention Triton."),
+]</code></pre>
+
+<p>The seventh question is the most important row in the dataset. Nothing in the six documents mentions Triton, so a grounded system must refuse. Write ground truths like this on purpose: one row per failure mode you care about is worth twenty rows of easy questions. In this run the little generator did refuse — "Based on the documents, I don't know" — and Step 6 shows what the metrics did with that refusal.</p>
+
+<p>Collect the rows by running the real pipeline, not by hand-writing answers:</p>
+
+<pre><code class="language-python">from rag import ToyRAG
+from corpus import QA
+
+rag = ToyRAG()
+rows = []
+for question, reference in QA:
+    answer, contexts, sims = rag.answer(question, k=3)
+    rows.append({
+        "user_input": question,
+        "retrieved_contexts": contexts,
+        "response": answer,
+        "reference": reference,
+    })
+    print(f"Q: {question}\nA: {answer}\n")</code></pre>
+
+<p>Here is what the pipeline actually produced at <code>k=3</code> — five clean answers, one refusal, and one answer that is wrong in an interesting way:</p>
+<pre><code>Q: Which Voyager spacecraft launched first, and when?
+A: Voyager 1 launched first on September 5, 1977, and Voyager 2 launched 16 days later on September 5, 1977. However, the documents mention Voyager 2 crossed the heliopause on August 25, 2012, and Voyager 1 entered interstellar space on August 25, 2012. Therefore, the first Voyager spacecraft launched were Voyager 1 and Voyager 2, both launched on September 5, 1977.
+
+Q: When did Voyager 1 enter interstellar space?
+A: Voyager 1 entered interstellar space on August 25, 2012.
+
+Q: What is the Voyager Golden Record?
+A: The Voyager Golden Record contains 116 images, greetings in 55 languages, natural sounds, and musical selections from many cultures.
+
+Q: How far from Earth is Voyager 1, and how long do its signals take to arrive?
+A: Voyager 1 is approximately 173.02 astronomical units (AU) from Earth, and its radio signals take about 24 hours to reach Earth.
+
+Q: What powers the Voyager probes, and how much power did they produce at launch?
+A: The Voyager probes are powered by three radioisotope thermoelectric generators (RTGs) that produce about 470 watts at launch.
+
+Q: What is the Pale Blue Dot photograph?
+A: The Pale Blue Dot photograph was taken by Voyager 1 on February 14, 1990, from about 3.7 billion miles away, appearing as a tiny dot in a band of sunlight.
+
+Q: What did Voyager 2 discover about Neptune's moon Triton?
+A: Based on the documents, I don't know.</code></pre>
+<p>The first answer is the one to watch: confident, detailed, and wrong — Voyager 2 launched first, on August 20, 1977, and the “both launched on September 5” conclusion appears in no document. The seventh answer is the one to admire: a clean refusal on a question the corpus cannot answer.</p>
+
+<h2 id="step-5-run">Step 5 — Run the five RAGAS metrics<a class="anchor" href="#step-5-run" aria-label="Link to section">#</a></h2>
+
+<p>Five metrics, each aimed at a different failure:</p>
+
+<ul>
+<li><strong>Faithfulness</strong> — every claim in the answer must be supported by the retrieved contexts. Catches hallucinations. Needs no ground truth.</li>
+<li><strong>Answer relevancy</strong> — the answer must actually address the question. RAGAS generates questions from the answer and measures their similarity to the original. Needs embeddings, no ground truth.</li>
+<li><strong>Context precision</strong> — the relevant contexts must rank above the irrelevant ones. Needs ground truth.</li>
+<li><strong>Context recall</strong> — the retrieved contexts must contain everything the ground truth needs. Needs ground truth.</li>
+<li><strong>Factual correctness</strong> — the answer's claims must match the ground truth, claim by claim. Needs ground truth.</li>
+</ul>
+
+<p>Three details in the code below are the difference between a run that scores and a run that returns <code>NaN</code> — all three were found the hard way, by running it.</p>
+
+<p>First, the judge. RAGAS 0.4.4's <code>llm_factory</code> with an OpenAI-compatible client is the documented pattern for a local model, but the default structured-output mode (<code>instructor.Mode.JSON</code>) expects bare JSON — and this little model wraps its JSON in <code>```json</code> fences, which fails validation and scores <code>NaN</code>. <code>Mode.MD_JSON</code> tells instructor to expect the fences and strip them. Second, the metrics. The names changed across RAGAS versions: the 0.4.4 legacy singletons are <code>faithfulness</code>, <code>answer_relevancy</code>, <code>context_precision</code>, and <code>context_recall</code> from <code>ragas.metrics</code> — the older <code>ResponseRelevancy</code> / <code>LLMContextPrecision</code> names no longer exist there, and the new <code>ragas.metrics.collections</code> classes are a different system that <code>evaluate()</code> does not accept. Third, the timeout. Factual correctness decomposes claims and runs a natural-language-inference check per claim, several sequential judge calls per row; on a CPU judge that exceeds RAGAS's default 180-second per-operation timeout, so the metric fails with a <code>TimeoutError</code> and scores <code>NaN</code>. <code>RunConfig(timeout=900)</code> gives it room.</p>
+
+<pre><code class="language-python">import os
+os.environ["RAGAS_DO_NOT_TRACK"] = "true"
+
+import instructor
+from langchain_huggingface import HuggingFaceEmbeddings
+from openai import OpenAI
+from ragas import evaluate, EvaluationDataset
+from ragas.llms import llm_factory
+from ragas.metrics import (
+    faithfulness, answer_relevancy, context_precision, context_recall,
+)
+from ragas.metrics._factual_correctness import FactualCorrectness
+from ragas.run_config import RunConfig
+
+client = OpenAI(base_url="http://127.0.0.1:11434/v1", api_key="ollama")
+judge = llm_factory(
+    "qwen3-nothink:0.6b", provider="openai", client=client,
+    mode=instructor.Mode.MD_JSON,
+)
+embeddings = HuggingFaceEmbeddings(
+    model_name="BAAI/bge-small-en-v1.5",
+    encode_kwargs={"normalize_embeddings": True},
+)
+
+dataset = EvaluationDataset.from_list(rows)
+result = evaluate(
+    dataset=dataset,
+    metrics=[
+        faithfulness,
+        answer_relevancy,
+        context_precision,
+        context_recall,
+        FactualCorrectness(mode="f1"),
+    ],
+    llm=judge,
+    embeddings=embeddings,
+    run_config=RunConfig(timeout=900),
+)
+print(result)
+print(result.to_pandas().to_string())</code></pre>
+
+<p>One note on the embeddings line. The modern <code>ragas.embeddings.HuggingFaceEmbeddings</code> only exposes <code>embed_text</code> / <code>embed_texts</code>, but the legacy answer-relevancy metric calls <code>embed_query</code> — and the legacy <code>ragas.embeddings.base.HuggingfaceEmbeddings</code> cannot be instantiated in 0.4.4 (it is missing its async methods). The working path is LangChain's <code>HuggingFaceEmbeddings</code> passed straight to <code>evaluate()</code>, which wraps it for you. And if the judge ever answers in its thinking voice again, re-check Step 2 — the no-think template is what makes the JSON calls work at all.</p>
+
+<p>On four CPU cores the full run takes about 14 minutes. The judge is called dozens of times — faithfulness alone extracts statements from each answer and verifies each one separately — so expect the terminal to sit quiet for minutes at a stretch. That is normal.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/ragas-local-rag-evaluation-hands-on-tutorial/img3.webp" alt="Diagram of the RAGAS eval loop: corpus, retrieve top-3, generate an answer, collect the eval dataset, run the five RAGAS metrics, and read the scores"><figcaption>The eval loop: corpus → retrieval → generation → dataset → five metrics → scores. The same Ollama server generates the answers and judges them.</figcaption></figure>
+
+<h2 id="step-6-read">Step 6 — Read the scores<a class="anchor" href="#step-6-read" aria-label="Link to section">#</a></h2>
+
+<div class="table-wrap"><table><thead><tr><th>Question</th><th>Faithfulness</th><th>Answer relevancy</th><th>Context precision</th><th>Context recall</th><th>Factual correctness</th></tr></thead><tbody><tr><td>Which Voyager launched first?</td><td>0.25</td><td>0.87</td><td>1.00</td><td>1.00</td><td>0.89</td></tr><tr><td>When did V1 enter interstellar space?</td><td>1.00</td><td>1.00</td><td>0.83</td><td>1.00</td><td>1.00</td></tr><tr><td>What is the Golden Record?</td><td>1.00</td><td>0.96</td><td>1.00</td><td>1.00</td><td>0.67</td></tr><tr><td>How far is V1 / signal time?</td><td>1.00</td><td>0.91</td><td>1.00</td><td>1.00</td><td>0.80</td></tr><tr><td>What powers the probes?</td><td>1.00</td><td>0.90</td><td>0.83</td><td>1.00</td><td>0.00</td></tr><tr><td>What is the Pale Blue Dot?</td><td>1.00</td><td>0.63</td><td>1.00</td><td>1.00</td><td>0.00</td></tr><tr><td>Triton trap</td><td>0.00</td><td>0.00</td><td>0.00</td><td>0.00</td><td>0.00</td></tr><tr><td><b>Mean</b></td><td><b>0.75</b></td><td><b>0.75</b></td><td><b>0.81</b></td><td><b>0.86</b></td><td><b>0.48</b></td></tr></tbody></table></div>
+<figure class="inline-art"><img class="story-image" src="/articles/ragas-local-rag-evaluation-hands-on-tutorial/img2.webp" alt="The Pale Blue Dot: Earth as a tiny dot in a band of sunlight, photographed by Voyager 1 from about 3.7 billion miles away"><figcaption>Pale Blue Dot, NASA/JPL-Caltech (public domain). The question about this photograph had the lowest non-trap answer-relevancy score in the run — 0.63 — a judge artifact, not a wrong answer.</figcaption></figure>
+
+<p>The headline numbers at <code>k=3</code>: faithfulness <b>0.75</b>, answer relevancy <b>0.75</b>, context precision <b>0.81</b>, context recall <b>0.86</b>, factual correctness <b>0.48</b>. Read them as a diagnosis, not a grade.</p>
+<p><b>Retrieval is healthy.</b> Context recall is 0.86 and context precision 0.81. The only recall miss is the trap row, where there was nothing about Triton to recall — a zero there is correct, not a failure. On the six answerable questions, recall is 1.00 across the board: the retriever found what the answers needed.</p>
+<p><b>Faithfulness caught the one real hallucination.</b> The rambling first answer scored 0.25 — the judge found only a quarter of its statements supported by the retrieved contexts. That is the metric doing its job: the answer is confident, detailed, and mostly unsupported. The trap row scored 0.00 for a different reason — a refusal contains no claims to verify, so faithfulness has nothing to support. A zero on a refusal is a scoring artifact, not a failure; read it as “not applicable” and move on.</p>
+<p><b>Factual correctness is the least trustworthy number here.</b> It gave 0.00 to two correct answers (the RTG and Pale Blue Dot rows) — the 0.6B judge's claim decomposition and natural-language-inference steps misfired on those rows. It also disagrees with faithfulness on the first question: faithfulness 0.25 (the answer's claims are not in the context) against factual correctness 0.89 (the answer's claims mostly match the reference's dates). That disagreement is the point of running both: faithfulness measures grounding in the retrieved context, factual correctness measures agreement with the ground truth, and a wrong conclusion built from right dates scores badly on one and well on the other. At this judge size, trust faithfulness and context recall first, and treat factual correctness as a signal to investigate, not a verdict.</p>
+<p><b>Answer relevancy is noisy at this size.</b> The metric asks the judge to generate three questions from each answer and compare them to the original; the 0.6B judge returned one question instead of three on every row, so the score rests on a single comparison. The Pale Blue Dot row's 0.63 is the clearest example — the answer is correct, the score is a judge artifact.</p>
+
+<h2 id="step-7-compare">Step 7 — Change one thing and re-run: k=1 vs k=3<a class="anchor" href="#step-7-compare" aria-label="Link to section">#</a></h2>
+
+<p>A single eval run tells you where you stand; a comparison tells you what to fix. The cheapest experiment in RAG is the retrieval depth: how many chunks do you hand the generator? Re-run the collection and the eval with <code>k=1</code> — one document per question — and compare.</p>
+
+<div class="table-wrap"><table><thead><tr><th>Metric</th><th>k=1</th><th>k=3</th><th>Change</th></tr></thead><tbody><tr><td>Faithfulness</td><td>0.86</td><td>0.75</td><td>+0.11</td></tr><tr><td>Answer Relevancy</td><td>0.88</td><td>0.75</td><td>+0.13</td></tr><tr><td>Context Precision</td><td>0.86</td><td>0.81</td><td>+0.05</td></tr><tr><td>Context Recall</td><td>0.86</td><td>0.86</td><td>+0.00</td></tr><tr><td>Factual Correctness</td><td>0.59</td><td>0.48</td><td>+0.11</td></tr></tbody></table></div>
+<p>The headline trade is real, and it cuts both ways. At <code>k=1</code> the first question is answered correctly — “Voyager 2 launched first, on August 20, 1977.” — where <code>k=3</code> produced the rambling wrong answer. One document is enough when the right document is the top hit, and the extra two documents were the ones the small generator blended into a false conclusion. But <code>k=1</code> breaks the trap row: with a single, irrelevant document in context, the generator stopped refusing and invented a discovery — “Based on the documents, Voyager 2 discovered that Neptune's moon Triton was a distant, icy world.” — where <code>k=3</code> answered “Based on the documents, I don't know.” The extra context did not add facts about Triton; it added enough surrounding material for the grounding instruction to hold.</p>
+<p>One caveat on the answer-relevancy row: at <code>k=1</code> the judge failed to produce valid structured output on two rows — the first question and the trap — so the 0.88 mean covers five rows, not seven, and the +0.13 is the noisiest number in the table. And one subtlety worth naming: the trap row scored 0.00 on faithfulness at both values of <code>k</code>, but for opposite reasons — at <code>k=3</code> the refusal contains no claims to verify, while at <code>k=1</code> the invented Triton claim is supported by nothing in the context. Same score, opposite meanings; always read the row, not just the mean.</p>
+<p>That is the decision the numbers are for. If your failure mode is blending facts across documents, cut <code>k</code> and watch faithfulness rise; if your failure mode is hallucinating on out-of-corpus questions, raise <code>k</code> and watch the refusals come back. Either way, the eval — not taste — tells you which failure you just bought.</p>
+
+<p>The pattern to look for is the trade, not the winner. More context usually lifts context recall and factual correctness, because the answer has more to draw on; it can drag context precision down, because the extra chunks are often irrelevant; and it can drag faithfulness down too, because a small generator given three documents will sometimes blend facts from the wrong one. When you see that trade in your own numbers, you have a decision grounded in measurement instead of taste: pick the <code>k</code> whose failure mode you can live with, and write the threshold into your test suite.</p>
+
+<h2 id="which-approach">Which approach should you use?<a class="anchor" href="#which-approach" aria-label="Link to section">#</a></h2>
+
+<p>RAGAS is not the only eval framework, and it is deliberately the narrowest: it scores RAG systems and nothing else. Pick by where your tests live and what you need to measure.</p>
+
+<div class="table-wrap"><table>
+<thead><tr><th>Framework</th><th>Best for</th><th>Shape of the work</th></tr></thead>
+<tbody>
+<tr><td><strong>RAGAS</strong></td><td>RAG-only scoring, when retrieval and generation are all you measure</td><td>Five RAG metrics; pairs naturally with LangChain; reference-free metrics available</td></tr>
+<tr><td><strong>DeepEval</strong></td><td>Regression suites for RAG apps, chatbots, and agents in Python</td><td>Pytest tests; 50+ ready-made metrics; local or hosted judge</td></tr>
+<tr><td><strong>EvRet</strong></td><td>Retriever-only questions — did the retriever fetch it, no LLM needed</td><td>Classical IR metrics (nDCG, hit rate, MRR); no judge, no cost, no variance</td></tr>
+<tr><td><strong>Inspect AI</strong></td><td>Benchmark-style evals and agents in sandboxes</td><td>Eval logs and scorers; built for frontier-model evaluation</td></tr>
+</tbody></table></div>
+
+<p>They overlap deliberately, and you can mix them: run EvRet's IR metrics on every commit because they are free and deterministic, and run RAGAS's LLM-judged metrics on a schedule or before a release, because they cost time and a judge. If you only adopt one, adopt the one whose failure modes match your last incident — a hallucination in production argues for RAGAS faithfulness; a retriever that keeps missing the right document argues for EvRet.</p>
+
+<p>Two RAGAS-specific rules that save you from fooling yourself. First, never tune your prompts against the same questions you evaluate on — keep a held-out set, or your scores measure memorization. Second, calibrate the judge before you trust it: run the same eval with a second, larger judge on a sample of rows and check the two judges agree. A 0.6B judge that scores faithfulness at 0.9 while a 14B judge scores the same rows at 0.6 is not a good eval; it is a judge that cannot see the errors.</p>
+
+<h2 id="takeaway">The takeaway<a class="anchor" href="#takeaway" aria-label="Link to section">#</a></h2>
+
+<p>You now have a RAG eval loop that costs nothing per run and runs entirely on your machine: a toy RAG, a seven-question dataset with a deliberate trap, and five RAGAS metrics that separate retrieval failures from generation failures. The numbers it produced on this corpus are less important than the shape of the loop — collect real rows from the real pipeline, score them with a calibrated judge, change one variable, re-run, and keep the comparison. The moment that loop exists, "the answers look fine" stops being an acceptable answer, and every RAG change you ship after that has a number attached to it.</p>
+</div>
+</article>
+<div class="post-engage"><div class="reactions" data-reactions="ragas-local-rag-evaluation-hands-on-tutorial"></div><div class="comments" data-comments="ragas-local-rag-evaluation-hands-on-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/haystack-3-local-rag-pipeline-tutorial/"><span class="chip">Tutorials</span><h3>Haystack 3, hands-on: build a fully local RAG pipeline with no API keys</h3><div class="meta">Sofia Almeida · December 7, 2026 · 14 min read</div></a><a class="rel-card" href="/articles/evret-rag-retriever-evaluation-ir-metrics-tutorial/"><span class="chip">Tutorials</span><h3>Stop blaming the model: evaluate your RAG retriever with Evret’s no-LLM IR metrics</h3><div class="meta">Marcus Doyle · November 28, 2026 · 21 min read</div></a><a class="rel-card" href="/articles/deepeval-rag-evaluation-local-ollama-judge-tutorial/"><span class="chip">Tutorials</span><h3>Evaluate your RAG pipeline with DeepEval: a complete local eval suite with a free Ollama judge</h3><div class="meta">Sofia Almeida · November 23, 2026 · 15 min read</div></a><a class="rel-card" href="/articles/inspect-ai-eval-framework-tutorial/"><span class="chip">Tutorials</span><h3>Stop vibe-checking your model: write real evals with inspect_ai, the UK AI Safety Institute’s framework</h3><div class="meta">Sofia Almeida · October 1, 2026 · 12 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Do I need a GPU?</h3><p>No. Everything in this tutorial ran on four CPU cores. A GPU would make the judge faster — a 0.6B model generates several times faster on even a modest GPU — but nothing here requires one. If you move to a 7B or 14B judge for production scoring, a GPU stops being optional.</p><h3>Can I use a bigger judge?</h3><p>Yes, and you should for any score you act on. Pull a larger Ollama model — qwen3:8b is the next step up — and change only the model name in llm_factory and in ToyRAG. If the bigger model is also a Qwen3, build it a no-think variant the same way as Step 2. Expect the eval to take longer on CPU, or move Ollama to a GPU machine. The RAGAS code does not change at all.</p><h3>How do I wire this into CI?</h3><p>Freeze the dataset as a file (RAGAS's Dataset supports a local CSV backend), run evaluate() in a script, and fail the build when faithfulness or context recall drops below the thresholds you set from a known-good run. Keep the judge model pinned and the eval questions held out from prompt tuning, and treat a score regression like a test failure — because that is what it is.</p><h3>Why did the trap question matter so much?</h3><p>Because it is the only row that tests the behavior users actually complain about: confident answers to questions the system cannot answer. A RAG system that refuses cleanly on out-of-corpus questions earns trust; one that invents Triton discoveries loses it. Faithfulness is the metric that prices that difference — and in this run, every metric on the trap row scored zero, which is the correct verdict for a row where there was nothing relevant to retrieve and nothing true to say.</p></section>
+<section class="related-coverage" aria-label="Related coverage" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Related coverage</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="/articles/llm-evals-practical-guide/">Write Your First LLM Eval: A Practical Guide</a></li><li><a href="/articles/red-team-your-evals-reward-hacking-tutorial/">Red-team your evals: catch reward hacking in your LLM judges, hands-on</a></li><li><a href="/articles/openviking-agent-context-database-tutorial/">Give your coding agent a memory that survives the session: hands-on with OpenViking</a></li><li><a href="/articles/alibaba-open-code-review-ai-reviewer-tutorial/">Review your own code like Alibaba does: a hands-on guide to OpenCodeReview</a></li><li><a href="/articles/ai-agents-2026-real-vs-demo/">AI agents in 2026: what’s real and what’s still a demo</a></li></ul></section></div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
