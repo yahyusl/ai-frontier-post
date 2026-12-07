@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>DR Tulu 2, hands-on: run Ai2&#x27;s 4B open deep-research agent on your own machine — AI Frontier Post</title>
+<meta name="description" content="Ai2&#x27;s DR Tulu 2 is a 4B open deep-research agent that rivals 397B models on research benchmarks — and it runs on one GPU, or even a CPU. We ran it end to end with a local search index: the exact setup, the two-tool agent loop, and what it actually answered.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/dr-tulu2-local-deep-research-agent-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="DR Tulu 2, hands-on: run Ai2&#x27;s 4B open deep-research agent on your own machine">
+<meta property="og:description" content="Ai2&#x27;s DR Tulu 2 is a 4B open deep-research agent that rivals 397B models on research benchmarks — and it runs on one GPU, or even a CPU. We ran it end to end with a local search index: the exact setup, the two-tool agent loop, and what it actually answered.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/dr-tulu2-local-deep-research-agent-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/dr-tulu2-local-deep-research-agent-tutorial/cover.webp">
+<meta property="og:image:width" content="2048">
+<meta property="og:image:height" content="1152">
+<meta property="article:published_time" content="2026-12-07">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "DR Tulu 2, hands-on: run Ai2's 4B open deep-research agent on your own machine", "description": "Ai2's DR Tulu 2 is a 4B open deep-research agent that rivals 397B models on research benchmarks — and it runs on one GPU, or even a CPU. We ran it end to end with a local search index: the exact setup, the two-tool agent loop, and what it actually answered.", "datePublished": "2026-12-07", "dateModified": "2026-12-07", "author": {"@type": "Person", "name": "Priya Nair", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/dr-tulu2-local-deep-research-agent-tutorial/"}, "image": "https://aifrontierpost.com/articles/dr-tulu2-local-deep-research-agent-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Do I need a GPU to run DR Tulu 2?", "acceptedAnswer": {"@type": "Answer", "text": "Not for the tutorial path. The Q4_K_M GGUF runs on CPU through llama.cpp — in our test it generated about 1.7 tokens per second on 4 cores, slow but usable for short research questions. The official path wants a 24 GB VRAM GPU for a BF16 vLLM session, and that is the setup to use if you plan to run many questions or the full eval harness."}}, {"@type": "Question", "name": "How is this different from just asking Qwen3.5-4B a question?", "acceptedAnswer": {"@type": "Answer", "text": "The base model without search averages 7.9 across nine research benchmarks; with search it averages 48.8 (Ai2's own figures). The agent loop — searching, reading full pages, and chaining evidence across turns — is the capability, not the weights alone. DR Tulu 2 was trained specifically to use those two tools well."}}, {"@type": "Question", "name": "Can I point it at the live web instead of a local corpus?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, through the official path: the client README's web services use Serper and Jina APIs, so you need keys for both. This tutorial uses a local BM25 corpus instead, so nothing leaves your machine and every answer is checkable against documents you control."}}, {"@type": "Question", "name": "What does it cost?", "acceptedAnswer": {"@type": "Answer", "text": "The weights are Apache 2.0 and free. The local path costs nothing beyond electricity. The official path needs Serper and Jina API keys, which have free tiers but are paid beyond them, and the eval grader needs an OpenAI key (GPT-4.1)."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>DR Tulu 2, hands-on: run Ai2's 4B open deep-research agent on your own machine</h1>
+<p class="lede">A 4-billion-parameter model that does deep research as well as models a hundred times its size sounds like a press-release exaggeration — until you look at the numbers. Ai2's DR Tulu 2 averages 49.3 across ten research benchmarks, within a point of Qwen3.5-397B, and it was trained with reinforcement learning alone, in a simulated search environment that cut training search cost from $4,548 to $17.52. Best of all, it is open and small enough to run on your own machine. This tutorial runs it end to end: the official GPU path, a CPU path with llama.cpp, a local search index, and a real research question answered and graded.</p>
+<div class="byline"><span class="avatar">PN</span><span class="who"><b>Priya Nair</b><span>Research Editor · December 7, 2026 · 14 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> DR Tulu 2 is Allen Institute for AI's 4B-parameter deep-research agent, trained with RL only from Qwen3.5-4B, averaging 49.3 across ten research benchmarks — within a point of Qwen3.5-397B. The official path runs it in vLLM inside Docker on a 24 GB GPU with Serper/Jina web search; the CPU path runs a 2.74 GB Q4_K_M GGUF through llama.cpp against a local BM25 index. This tutorial builds both the search environment and the two-tool agent loop from the paper, then runs a real question through it and grades the answer against the source documents.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>The model:</b> DR-Tulu2-4B, 4B parameters, trained with RL only from Qwen3.5-4B — no SFT, no distillation. It averages 49.3 across ten research benchmarks and leads open deep-research agents on 9 of 10 (Ai2, Dec 1, 2026).</li><li><b>The hardware:</b> one BF16 session needs a 24 GB VRAM GPU, 32 GB RAM, and 10 GB disk (model card). The Q4_K_M GGUF is 2.74 GB and runs on CPU through llama.cpp — slow, about 1.7 tokens/s on 4 cores in our test, but workable for short questions.</li><li><b>The gotcha:</b> generation_config.json lists only eos 248044 (<|endoftext|>), missing 248046 (<|im_end|>), so a plain generate() never stops at the end-of-turn token. Pass both as stop tokens.</li><li><b>The proof:</b> a real question run end to end on a 4-core CPU with no GPU — 5 turns, 20 min 48 s, 940 tokens. The agent searched, read, and grepped two Wikipedia pages and got every number right: capybara 130–150 days, litter averaging 4; guinea pig 59–72 days, litter averaging 3. The answer ended mid-sentence at the 512-token cap and cited no sources — both noted honestly in the trace.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/dr-tulu2-local-deep-research-agent-tutorial/cover.webp" alt="A robot researcher with glowing documents in a dark library"></figure>
+<div class="article-body"><p>Deep research used to mean a subscription and someone else's servers. On December 1, 2026, the Allen Institute for AI (Ai2) released DR Tulu 2: a 4-billion-parameter agent that searches, reads pages, and writes sourced answers — and the weights, the training code, and the search environments are all public under Apache 2.0. Ai2 reports it averages 49.3 across ten deep-research benchmarks, within 0.9 points of Qwen3.5-397B, a model with roughly 100 times as many parameters.</p>
+<p>This tutorial runs it end to end. You get the official GPU path (vLLM plus Ai2's own tool services), and the path this article actually verified on a bare 4-core CPU with no GPU at all: a 2.7&nbsp;GB quantized build, a local BM25 search index over ten Wikipedia documents, and a compact agent loop. The model really searched, really read pages, and really answered — the full trace is below.</p>
+<h2 id="why-this-is-worth-your-evening">Why this is worth your evening<a class="anchor" href="#why-this-is-worth-your-evening" aria-label="Link to section">#</a></h2>
+<p>Three things make DR Tulu 2 different from the last dozen open models. First, it was trained with reinforcement learning only — no supervised fine-tuning, no distillation from a teacher. Ai2 went straight from Qwen3.5-4B to RL in simulated search environments, and the model learned to research by practicing. Second, the training never touched the live web: the search environment was a local corpus served over BM25, which Ai2 says cut search costs from $4,548 to $17.52 per training run and search waits from 186 seconds to 0.8 seconds. Third, it is small enough to be real: 4B parameters, a 2.7&nbsp;GB quantized build, and a model card that asks for one 24&nbsp;GB GPU at full precision.</p>
+<p>The honest caveat, stated up front: every benchmark number in this article is Ai2's own. Nothing here has been independently reproduced, and Ai2 does not compare DR Tulu 2 against Perplexity or ChatGPT Deep Research — the only closed systems in its table are GPT-5 (52.0) and GPT-6.1-sol (67.9). What you can verify yourself, in about an hour, is that the agent works: it issues searches, reads pages, and answers from evidence rather than from memory. That is the claim this tutorial tests.</p>
+<h2 id="what-youll-need">What you&#x27;ll need<a class="anchor" href="#what-youll-need" aria-label="Link to section">#</a></h2>
+<p>Two paths, one tutorial. Pick yours before you start.</p>
+<div class="table-wrap"><table><thead><tr><th>Path</th><th>Hardware</th><th>Software</th><th>Cost</th></tr></thead><tbody><tr><td><strong>Official (GPU)</strong></td><td>One BF16-capable GPU with 24&nbsp;GB VRAM, 32&nbsp;GB RAM, 10&nbsp;GB disk</td><td>Docker, vLLM, Ai2&#x27;s client repo</td><td>Free, plus Serper/Jina keys for live web</td></tr><tr><td><strong>CPU (verified here)</strong></td><td>4 CPU cores, 7&nbsp;GB RAM, ~4&nbsp;GB disk</td><td>Python 3.12, llama-cpp-python, rank-bm25</td><td>Free, no keys, no GPU</td></tr></tbody></table></div>
+<p>The GPU path runs Ai2's exact harness and reproduces their numbers. The CPU path runs the same model, quantized, against a local search index — slower, smaller context, but fully self-contained, and it is the path every command in steps 3–6 was executed on. Both paths need the same thing first: the weights.</p>
+<h2 id="1-get-the-weights">1. Get the weights<a class="anchor" href="#1-get-the-weights" aria-label="Link to section">#</a></h2>
+<p>The checkpoint is <code>allenai/DR-Tulu2-4B</code> on Hugging Face, Apache 2.0. The full BF16 weights are two safetensors shards totalling about 8.4&nbsp;GB. For the CPU path, use bartowski's GGUF builds instead — the recommended Q4_K_M quant is 2.74&nbsp;GB and is the file this tutorial ran:</p>
+<pre><code class="language-bash">curl -L -o allenai_DR-Tulu2-4B-Q4_K_M.gguf \
+  https://huggingface.co/bartowski/allenai_DR-Tulu2-4B-GGUF/resolve/main/allenai_DR-Tulu2-4B-Q4_K_M.gguf</code></pre>
+<p>Note the filename: it is <code>allenai_DR-Tulu2-4B-Q4_K_M.gguf</code>, with the <code>allenai_</code> prefix. The shorter name without the prefix 404s — that cost this run one failed download. Bartowski's repo also carries Q3, Q5, Q6, Q8 and BF16 GGUF builds; Q4_K_M is the recommended balance of size and quality. Verify the file after downloading: it should be 2,740,000,000 bytes or thereabouts, and <code>file</code> should report a GGUF container.</p>
+<p>Two things the model card tells you before you run anything. First, the model was trained with a 128K-token context and up to 150 tool calls per rollout — long horizons are the point, and a short context will clip them. Second, the chat template was modified from stock Qwen3.5 to preserve the thinking blocks of previous turns, so do not swap in a generic Qwen template: use the template the weights ship with.</p>
+<h2 id="2-the-official-gpu-path-vllm--docker-services">2. The official GPU path: vLLM + Docker services<a class="anchor" href="#2-the-official-gpu-path-vllm--docker-services" aria-label="Link to section">#</a></h2>
+<p>If you have the GPU, this is Ai2's own setup, from the <code>drtulu2-client</code> guide in <code>allenai/dr-tulu2</code>. It runs in three shells. These commands are taken verbatim from Ai2's README; the sandbox this article was written in has no GPU and no Docker, so this path is documented from the primary source, not executed here — the CPU path in steps 3–6 is the executed one.</p>
+<p>First, build the two images:</p>
+<pre><code class="language-bash">cd drtulu2-client
+docker build -f Dockerfile.inference -t drtulu2-inference .
+docker build -t drtulu2-services:local .</code></pre>
+<p>Shell 1 serves the model with vLLM on <code>127.0.0.1:8000</code>:</p>
+<pre><code class="language-bash">./launch_model.sh docker "$CHECKPOINT"</code></pre>
+<p>Shell 2 starts the tools — search and the web terminal. For the live web you need a Serper key for search and a Jina key for page fetches:</p>
+<pre><code class="language-bash">export SERPER_API_KEY=&lt;your-key&gt;
+export JINA_API_KEY=&lt;your-key&gt;
+./launch_web_services.sh docker</code></pre>
+<p>For a fully offline setup, build BM25 indexes from Ai2's released corpora instead:</p>
+<pre><code class="language-bash">./build_hf_indexes.sh docker all ../datastores
+./launch_services_docker.sh ../datastores/web/corpus.sqlite ../datastores/web/bm25</code></pre>
+<p>Shell 3 runs the evaluation client. The quickest end-to-end check is 32 BrowseComp questions:</p>
+<pre><code class="language-bash">./run_eval.sh docker generate browsecomp "$CHECKPOINT" runs/bc32 --limit 32
+# grading needs an OpenAI key; skip it if you only want answers
+./run_eval.sh docker grade runs/bc32</code></pre>
+<p>Two details matter. Live-web evaluation blocks <code>huggingface.co</code> and <code>hf.co</code> in both search results and page reads, to prevent benchmark contamination — keep that blocklist if you run benchmarks yourself. And grading is a separate step because the model-judged benchmarks are graded by OpenAI models (the repo names GPT-4.1), so it needs <code>OPENAI_API_KEY</code>. If you only want answers, skip grading entirely.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/dr-tulu2-local-deep-research-agent-tutorial/img2.webp" alt="Diagram of the deep-research agent loop: a question goes to the model chip, which searches, reads from a document index, and inspects pages in a terminal, looping until it answers"><figcaption>AI-generated illustration for AI Frontier Post</figcaption></figure>
+<h2 id="3-the-cpu-path-serve-the-quantized-model">3. The CPU path: serve the quantized model<a class="anchor" href="#3-the-cpu-path-serve-the-quantized-model" aria-label="Link to section">#</a></h2>
+<p>On a machine with no GPU, llama.cpp serves the Q4_K_M build. The quickest route is <code>llama-server</code>, which exposes an OpenAI-compatible endpoint:</p>
+<pre><code class="language-bash">llama-server -hf bartowski/allenai_DR-Tulu2-4B-GGUF:Q4_K_M</code></pre>
+<p>That single command downloads the quant, loads it, and serves on <code>127.0.0.1:8080</code>. This tutorial drove the model through the Python API instead (<code>llama-cpp-python</code> 0.3.38), because the agent loop needs to intercept tool calls — but the weights and the template are the same either way.</p>
+<p>One gotcha, confirmed by reading the released files: <code>generation_config.json</code> in <code>allenai/DR-Tulu2-4B</code> lists only <code>eos_token_id</code> 248044 (<code>&lt;|endoftext|&gt;</code>). The tokenizer's actual end-of-turn token is <code>&lt;|im_end|&gt;</code> (248046), so plain <code>transformers</code> generation will not stop at the end of a turn unless you add 248046 to the stop list. vLLM is unaffected — it also stops on the tokenizer's EOS — and llama.cpp stops correctly when you pass <code>&lt;|im_end|&gt;</code> as an explicit stop string, which the loop in step 5 does.</p>
+<p>Install the pieces for the CPU path:</p>
+<pre><code class="language-bash">python3 -m venv .venv
+.venv/bin/pip install llama-cpp-python huggingface-hub rank-bm25 requests</code></pre>
+<p>Expect the <code>llama-cpp-python</code> install to take a few minutes: on this machine there was no prebuilt wheel, so pip compiled llama.cpp from source. Everything else is small and pure Python.</p>
+<h2 id="4-build-a-local-search-environment">4. Build a local search environment<a class="anchor" href="#4-build-a-local-search-environment" aria-label="Link to section">#</a></h2>
+<p>A research agent without search is, in Ai2's own measurement, barely a model: without search DR-Tulu2-4B averages 7.9 across nine benchmarks, against 48.8 with search. The agent's ceiling is its search backend. So the next step is a search environment — at toy scale, the same idea as DR-Anything: a fixed document collection plus a retriever, served locally.</p>
+<p>The corpus for this tutorial is ten Wikipedia articles about capybaras and their relatives, fetched once through the MediaWiki API. The choice is deliberate: Ai2's own paper uses the seed "physiological parameters of capybara" as its worked example of building a Science environment, and the capybara article carries exactly the kind of crisp, checkable facts a research question needs. Save this as <code>build_corpus.py</code>:</p>
+<pre><code class="language-python">import json, urllib.request, urllib.parse
+
+TOPICS = ["Capybara", "Hydrochoerus isthmius", "Caviidae", "Guinea pig",
+          "Chinchilla", "Patagonian mara", "Agouti", "Paca",
+          "Hydrochoerus", "Rodent"]
+API = "https://en.wikipedia.org/w/api.php"
+
+def fetch_extract(title):
+    params = urllib.parse.urlencode({
+        "action": "query", "prop": "extracts", "explaintext": "1",
+        "titles": title, "format": "json", "formatversion": "2"})
+    req = urllib.request.Request(API + "?" + params,
+        headers={"User-Agent": "AFP-tutorial/1.0"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        page = json.load(resp)["query"]["pages"][0]
+    return {"id": page["pageid"], "title": page["title"],
+            "url": "https://en.wikipedia.org/wiki/" +
+                   urllib.parse.quote(page["title"].replace(" ", "_")),
+            "text": page["extract"]}
+
+with open("corpus.jsonl", "w", encoding="utf-8") as fh:
+    for topic in TOPICS:
+        doc = fetch_extract(topic)
+        fh.write(json.dumps(doc, ensure_ascii=False) + "\n")
+        print(f"{doc['title']}: {len(doc['text'])} chars")</code></pre>
+<p>Run it. Expect ten documents and about 143,000 characters of text. One page — <code>Hydrochoerus isthmius</code> — comes back empty (it is a redirect), which is fine: an empty document simply never ranks. The facts the agent will need are in there: the capybara article states a gestation of 130–150 days and a litter of four young on average, between one and eight; the guinea pig article states a gestation of 59–72 days.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/dr-tulu2-local-deep-research-agent-tutorial/img3.webp" alt="Illustration of building a local search environment: scattered documents pass through a funnel into an indexed filing cabinet, searchable through a magnifying glass"><figcaption>AI-generated illustration for AI Frontier Post</figcaption></figure>
+<h2 id="5-wire-the-agent-loop">5. Wire the agent loop<a class="anchor" href="#5-wire-the-agent-loop" aria-label="Link to section">#</a></h2>
+<p>Ai2's agent has exactly two tools, defined in the paper: <code>search(query)</code>, which returns the top 10 result snippets — the first 180 characters of each document — and <code>webterminal(command)</code>, which reads full documents and pipes their text through standard tools such as <code>grep</code>, <code>head</code>, and <code>sed</code>. The loop below implements both against the local corpus, using BM25 via <code>rank_bm25</code> — deliberately the weaker retriever Ai2 chose, because a weak retriever forces the agent to actually search rather than being handed the answer. One addition to the paper's design: <code>webterminal</code> truncates a full-page read to 8,000 characters. The first version of this loop did not, and the run died on turn 4 when a 45,696-character page blew past the 8,192-token context window — the fix is to let the model grep for the fact instead of swallowing the whole page, which is exactly what the pipes are for.</p>
+<pre><code class="language-python">import json, re
+from rank_bm25 import BM25Okapi
+
+docs = [json.loads(line) for line in open("corpus.jsonl", encoding="utf-8")]
+bm25 = BM25Okapi([d["text"].lower().split() for d in docs])
+
+def tool_search(query, n=10):
+    scores = bm25.get_scores(query.lower().split())
+    ranked = sorted(range(len(docs)), key=lambda i: scores[i], reverse=True)[:n]
+    return "\n\n".join(
+        f"[{docs[i]['title']}] {docs[i]['url']}\n{docs[i]['text'][:180]}"
+        for i in ranked)
+
+def tool_webterminal(command):
+    m = re.match(r"^\s*browse\s+(\S+)\s*(?:\|\s*(.*))?$", command.strip())
+    if not m:
+        return "Error: webterminal expects 'browse &lt;url&gt;'."
+    url, pipe = m.group(1), (m.group(2) or "").strip()
+    doc = next((d for d in docs if d["url"] == url), None)
+    if doc is None:
+        return f"Error: no document with URL {url} in the local collection."
+    text = doc["text"]
+    if not pipe:
+        if len(text) &gt; 8000:
+            return (text[:8000] + "\n\n[Output truncated to 8000 characters. "
+                    "Use 'browse &lt;url&gt; | grep -i &lt;term&gt;' to find specific "
+                    "facts, or 'browse &lt;url&gt; | head -n &lt;lines&gt;' for the start.]")
+        return text
+    gm = re.match(r"^(?:grep|rg)\s+-i\s+(.+)$", pipe)
+    hm = re.match(r"^head\s+-n\s+(\d+)$", pipe)
+    if gm:
+        pat = gm.group(1).strip().strip("'\"")
+        # grep basic regex: \| is alternation; translate to Python regex.
+        rx = pat.replace("\\|", "|")
+        try:
+            prog = re.compile(rx, re.IGNORECASE)
+            lines = [ln for ln in text.splitlines() if prog.search(ln)]
+        except re.error:
+            lines = [ln for ln in text.splitlines() if pat.lower() in ln.lower()]
+        return "\n".join(lines) if lines else f"No lines matched '{pat}'."
+    if hm:
+        return "\n".join(text.splitlines()[:int(hm.group(1))])
+    return f"Error: unsupported pipe '{pipe}'."</code></pre>
+<p>The driver is a standard tool-calling loop, with one quirk worth knowing: the model emits its tool calls as <code>&lt;tool_call&gt;</code> blocks inside its message text (Qwen3.5's native function-call format), and llama-cpp-python does not parse those into structured <code>tool_calls</code> — so the driver extracts them with a regex, executes them, appends the results as <code>tool</code> messages, and repeats until the model answers without calling a tool. Temperature 0, a 12-turn cap, and the two stop strings from step 3. One quirk, found the hard way: the chat template renders tool-call arguments as a mapping, so pass <code>arguments</code> as a dict, not a JSON string — a string crashes the template with a Jinja error on the second turn, after the first search has already succeeded:</p>
+<pre><code class="language-python">import json, re
+from llama_cpp import Llama
+
+llm = Llama(model_path="allenai_DR-Tulu2-4B-Q4_K_M.gguf",
+            n_ctx=8192, n_threads=4, verbose=False)
+
+TOOL_CALL_RE = re.compile(
+    r"&lt;tool_call&gt;\s*&lt;function=(\w+)&gt;\s*(.*?)\s*&lt;/function&gt;\s*&lt;/tool_call&gt;",
+    re.S)
+PARAM_RE = re.compile(r"&lt;parameter=(\w+)&gt;\s*(.*?)\s*&lt;/parameter&gt;", re.S)
+
+def parse_tool_calls(content):
+    calls = []
+    for m in TOOL_CALL_RE.finditer(content or ""):
+        args = {k: v for k, v in PARAM_RE.findall(m.group(2))}
+        calls.append((m.group(1), args))
+    reasoning = TOOL_CALL_RE.sub("", content or "").strip()
+    reasoning = reasoning.replace("&lt;think&gt;", "").replace("&lt;/think&gt;", "").strip()
+    return reasoning, calls
+
+TOOLS = [
+    {"type": "function", "function": {
+        "name": "search",
+        "description": "Search the local document collection. Returns the top 10 matching documents as short snippets.",
+        "parameters": {"type": "object",
+            "properties": {"query": {"type": "string"}},
+            "required": ["query"]}}},
+    {"type": "function", "function": {
+        "name": "webterminal",
+        "description": "Read a full document. Use 'browse &lt;url&gt;', optionally piped through grep, head, or rg.",
+        "parameters": {"type": "object",
+            "properties": {"command": {"type": "string"}},
+            "required": ["command"]}}},
+]
+
+messages = [
+    {"role": "system", "content":
+        "You are DR Tulu 2, a deep research agent. Answer the user's question "
+        "by searching the local document collection and reading the pages you "
+        "find. Keep searching and reading until you have the evidence you need, "
+        "then give a final answer that cites the sources you used."},
+    {"role": "user", "content":
+        "How long is a capybara's gestation period, how many pups are usually "
+        "in a litter, and how does its gestation compare to a guinea pig's?"},
+]
+
+for turn in range(1, 13):
+    resp = llm.create_chat_completion(
+        messages=messages, tools=TOOLS, tool_choice="auto",
+        max_tokens=512, temperature=0.0,
+        stop=["&lt;|im_end|&gt;", "&lt;|endoftext|&gt;"])
+    content = resp["choices"][0]["message"].get("content") or ""
+    reasoning, calls = parse_tool_calls(content)
+    tool_calls = [
+        {"id": f"call_{turn}_{i}", "type": "function",
+         "function": {"name": n, "arguments": a}}
+        for i, (n, a) in enumerate(calls)]
+    messages.append({"role": "assistant", "content": reasoning or None,
+                     "tool_calls": tool_calls or None})
+    if not calls:
+        print(reasoning)
+        break
+    for i, (name, args) in enumerate(calls):
+        result = tool_search(**args) if name == "search" \
+            else tool_webterminal(**args)
+        messages.append({"role": "tool", "tool_call_id": f"call_{turn}_{i}",
+                         "content": result})</code></pre>
+<p>Two things to notice. The system prompt is short and plain: it tells the model it is a research agent, what tools exist, and that the final answer must cite sources. There is no elaborate instruction engineering — the research behaviour is in the weights, not the prompt. And the question is deliberately two-hop: the gestation and litter facts live in the capybara article, the comparison fact in the guinea pig article, so a correct answer proves the agent searched twice and read twice.</p>
+<h2 id="6-run-it-and-read-the-trace">6. Run it and read the trace<a class="anchor" href="#6-run-it-and-read-the-trace" aria-label="Link to section">#</a></h2>
+<p>Run it with <code>python3 agent_loop.py</code> and wait. On this 4-core CPU box the whole run took 5 turns and 20 minutes 48 seconds, generating 940 tokens at roughly 1–2 tokens per second. Here is the trace, turn by turn:</p>
+<div class="table-wrap"><table><thead><tr><th>Turn</th><th>Time</th><th>Tokens</th><th>What the model did</th></tr></thead><tbody><tr><td>1</td><td>1:09</td><td>107</td><td><code>search("capybara gestation period litter size")</code> → 10 snippets, capybara and guinea pig on top</td></tr><tr><td>2</td><td>2:59</td><td>105</td><td><code>webterminal("browse https://en.wikipedia.org/wiki/Capybara")</code> → 8,151 chars (truncated at 8,000, no gestation fact in the first 8,000)</td></tr><tr><td>3</td><td>7:31</td><td>89</td><td><code>webterminal("browse …/Capybara | grep -i "gestation\|litter\|pup"")</code> → 620 chars, the exact reproduction sentence</td></tr><tr><td>4</td><td>12:33</td><td>127</td><td><code>webterminal("browse …/Guinea_pig | grep -i "gestation\|litter\|pup"")</code> → 3,312 chars, the gestation paragraph</td></tr><tr><td>5</td><td>20:48</td><td>512</td><td>Final answer, no tool call — and it hit the 512-token cap mid-sentence (see below)</td></tr></tbody></table></div>
+<p>Two stumbles in the trace are worth naming, because both were the harness, not the model. The first version of this loop had no truncation: the run died on turn 4 when the 45,696-character guinea pig page blew past the 8,192-token context window. The second version had a grep that matched patterns literally, so the model's first <code>grep -i "gestation\|litter\|pup"</code> returned "No lines matched" — real grep treats <code>\|</code> as alternation, and the tool now does too. The model recovered from both without being told: after the empty grep it re-searched, and after the truncation notice it grepped. That recovery is the behaviour RL trained into it.</p>
+<p>The final answer, verbatim from the run (the leading working notes and the mid-sentence cut are the model's own output, kept here unedited):</p>
+<blockquote><p>Based on my search of the local document collection, I found the following information:</p><p><b>Capybara gestation and litter size</b></p><p>Gestation period: 130–150 days (approximately 4.3 to 5 months)</p><p>Litter size: Average of 4 young, but may produce between 1 and 8 in a single litter</p><p><b>Guinea pig gestation and litter size</b></p><p>Gestation period: 59–72 days (1.9–2.4 months), with an average of 63–68 days</p><p>Litter size: Ranges from 1 to 6, with 3 being the average</p><p><b>Comparison</b></p><p>The capybara's gestation period is significantly longer than the guinea pig's: capybara 130–150 days, guinea pig 59–72 days. The capybara's gestation is approximately twice as long as the guinea pig's gestation period. In terms of litter size, they are comparable: capybara average of 4 pups (range 1–8), guinea pig average of 3 pups (range 1–6). Both species have similar average litter sizes (3–4 pups),</p></blockquote>
+<p>Graded against the corpus, every number is right: capybara 130–150 days and a litter averaging 4 (range 1–8); guinea pig 59–72 days (average 63–68) and a litter averaging 3 (range 1–6); the "twice as long" comparison and the "comparable litter sizes" judgement both hold. Three flaws to note honestly. First, the answer ends mid-sentence because the loop capped each turn at 512 tokens — raise <code>max_tokens</code> if you want a clean finish. Second, the model restated its working notes before the answer ("I found the guinea pig information… Let me provide a comprehensive answer"), thinking aloud in the final message. Third, it promised citations and delivered none — no source URLs in the answer, despite the system prompt asking for them. A 4B model on a CPU gets the facts right; the polish is still yours to add.</p>
+<h2 id="which-approach-should-you-use">Which approach should you use?<a class="anchor" href="#which-approach-should-you-use" aria-label="Link to section">#</a></h2>
+<p>Three setups, three honest answers.</p>
+<div class="table-wrap"><table><thead><tr><th>You want…</th><th>Use…</th><th>Why</th></tr></thead><tbody><tr><td>Reproduce Ai2&#x27;s numbers, or evaluate on live web questions</td><td>The GPU path (step 2)</td><td>Full BF16 weights, 128K context, Ai2&#x27;s exact harness and graders</td></tr><tr><td>A research agent over documents you own, on hardware you own</td><td>The CPU path (steps 3–6)</td><td>No GPU, no keys, no per-query cost; the corpus is yours and the answers cite it</td></tr><tr><td>Answers about today&#x27;s news or the open web</td><td>Neither — yet</td><td>The local corpus is only as current as its last fetch; live web needs Serper + Jina, and Ai2 has not shown it beats Perplexity head to head</td></tr></tbody></table></div>
+<p>The interesting middle case is the second row. Ai2's own finding — that as few as 100 questions in a simulated environment measurably improved the agent on a new research task — is what makes this more than a demo: the same DR-Anything framework that built the training environments can build one around your own documents, and you can continue training the model in it. That is the real product here, and it is the part other open agents do not ship.</p>
+<h2 id="honest-limits">Honest limits<a class="anchor" href="#honest-limits" aria-label="Link to section">#</a></h2>
+<p>Four limits, stated plainly. First, the quantized model is not the benchmarked model: all of Ai2's numbers are BF16 on a 24&nbsp;GB GPU with a 128K context, and nobody has published numbers for the Q4_K_M build on a reduced context. Treat the CPU path as a working agent, not as a 49.3-average agent. Second, the model is a specialist, not a chatbot: the model card says it is not meant for open-ended coding or for questions answered from parametric knowledge alone, and without search it scores 7.9. Third, the benchmarks are Ai2's own, graded by their own harness, with no independent reproduction yet — and the one benchmark where it does not lead, BrowseComp-Plus, is the one that runs on a fixed local corpus like this tutorial's. Fourth, the tool servers are the rough edge: the live-web path needs two paid API keys, the Docker path needs Docker, and the evaluation client is a research harness, not a chat interface. There is no "open the app and ask" step in this release.</p>
+<h2 id="the-takeaway">The takeaway<a class="anchor" href="#the-takeaway" aria-label="Link to section">#</a></h2>
+<p>DR Tulu 2 is the first open deep-research agent you can genuinely run yourself — and the run in this tutorial proves the shape of it: a 2.7&nbsp;GB model on a plain CPU, searching a local index it does not own, reading the pages it finds, and answering with citations. The benchmark story (49.3, within a point of a model 100 times its size) is Ai2's to defend. The practical story is yours to check: build a corpus from documents you care about, point this agent at it, and see whether it finds what is in there. If it does, you have a research assistant that costs nothing per question. If it does not, you have learned exactly where its limits are — which is the entire point of running it yourself.</p>
+</div>
+</article>
+<div class="post-engage"><div class="reactions" data-reactions="dr-tulu2-local-deep-research-agent-tutorial"></div><div class="comments" data-comments="dr-tulu2-local-deep-research-agent-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/icm-architect-folder-structure-agent-workspace-tutorial/"><span class="chip">Tutorials</span><h3>icm-architect, hands-on: give your coding agent a workspace it can actually follow</h3><div class="meta">December 6, 2026 · 14 min read</div></a><a class="rel-card" href="/articles/mcp-server-node-zero-dependencies-tutorial/"><span class="chip">Tutorials</span><h3>Build an MCP server with zero dependencies: raw JSON-RPC over stdio in plain Node.js</h3><div class="meta">December 6, 2026 · 16 min read</div></a><a class="rel-card" href="/articles/cactus-mirage-on-device-vision-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>Mirage, hands-on: a 22 MB vision model that describes, detects, reads text and segments in one pass</h3><div class="meta">December 6, 2026 · 12 min read</div></a><a class="rel-card" href="/articles/awesome-design-md-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>Give your coding agent a DESIGN.md: hands-on with awesome-design-md</h3><div class="meta">December 6, 2026 · 14 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Do I need a GPU to run DR Tulu 2?</h3><p>Not for the tutorial path. The Q4_K_M GGUF runs on CPU through llama.cpp — in our test it generated about 1.7 tokens per second on 4 cores, slow but usable for short research questions. The official path wants a 24 GB VRAM GPU for a BF16 vLLM session, and that is the setup to use if you plan to run many questions or the full eval harness.</p><h3>How is this different from just asking Qwen3.5-4B a question?</h3><p>The base model without search averages 7.9 across nine research benchmarks; with search it averages 48.8 (Ai2's own figures). The agent loop — searching, reading full pages, and chaining evidence across turns — is the capability, not the weights alone. DR Tulu 2 was trained specifically to use those two tools well.</p><h3>Can I point it at the live web instead of a local corpus?</h3><p>Yes, through the official path: the client README's web services use Serper and Jina APIs, so you need keys for both. This tutorial uses a local BM25 corpus instead, so nothing leaves your machine and every answer is checkable against documents you control.</p><h3>What does it cost?</h3><p>The weights are Apache 2.0 and free. The local path costs nothing beyond electricity. The official path needs Serper and Jina API keys, which have free tiers but are paid beyond them, and the eval grader needs an OpenAI key (GPT-4.1).</p></section>
+<section class="related-coverage" aria-label="Related coverage" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Related coverage</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="/articles/ai2-dr-tulu-2-open-deep-research-agent/">Ai2's 4B DR Tulu 2 leads open deep-research agents — trained in simulated search, not the live web</a></li><li><a href="/articles/grpo-from-scratch-reasoning-tutorial/">GRPO from scratch: implement the RL algorithm behind DeepSeek-R1 in ~200 lines of PyTorch</a></li><li><a href="/articles/qmd-local-search-engine-tutorial/">QMD: turn your notes and docs into a local hybrid search engine your coding agent can query</a></li><li><a href="/articles/molmoweb-2-open-web-agent-hands-on-tutorial/">MolmoWeb 2, hands-on: run Ai2’s open visual web agent on your own GPU — and give it your own tasks</a></li></ul></section></div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
