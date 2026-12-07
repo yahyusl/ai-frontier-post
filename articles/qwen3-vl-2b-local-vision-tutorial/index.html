@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Qwen3-VL 2B, hands-on: a vision model that reads receipts, charts, and screenshots on your own CPU — AI Frontier Post</title>
+<meta name="description" content="Alibaba&#x27;s smallest vision-language model runs on a 4-core CPU with no GPU and no API key. This tutorial runs Qwen3-VL-2B on a photo, a receipt, a chart, and a screenshot — and measures exactly where the 2B model gets things right and where it starts to guess.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/qwen3-vl-2b-local-vision-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Qwen3-VL 2B, hands-on: a vision model that reads receipts, charts, and screenshots on your own CPU">
+<meta property="og:description" content="Alibaba&#x27;s smallest vision-language model runs on a 4-core CPU with no GPU and no API key. This tutorial runs Qwen3-VL-2B on a photo, a receipt, a chart, and a screenshot — and measures exactly where the 2B model gets things right and where it starts to guess.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/qwen3-vl-2b-local-vision-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/qwen3-vl-2b-local-vision-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-07">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Qwen3-VL 2B, hands-on: a vision model that reads receipts, charts, and screenshots on your own CPU", "description": "Alibaba's smallest vision-language model runs on a 4-core CPU with no GPU and no API key. This tutorial runs Qwen3-VL-2B on a photo, a receipt, a chart, and a screenshot — and measures exactly where the 2B model gets things right and where it starts to guess.", "datePublished": "2026-12-07", "dateModified": "2026-12-07", "author": {"@type": "Person", "name": "Priya Nair", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/qwen3-vl-2b-local-vision-tutorial/"}, "image": "https://aifrontierpost.com/articles/qwen3-vl-2b-local-vision-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type": "Question", "name": "Do I need a GPU?", "acceptedAnswer": {"@type": "Answer", "text": "No. Everything in this tutorial ran on four CPU cores with 8 GB of RAM — the model file is 1.11 GB and the vision projector 445 MB. A GPU makes generation several times faster, and the same files run under Transformers, vLLM, or Ollama if you have one, but nothing here requires it."}}, {"@type": "Question", "name": "What happens if I forget the mmproj file?", "acceptedAnswer": {"@type": "Answer", "text": "The server starts normally and text-only requests work — then every image request fails. If that happens, stop the server, check the --mmproj path, and confirm the /v1/models response lists \"multimodal\" in the model's capabilities before sending images."}}, {"@type": "Question", "name": "Can I use a bigger model from the same family?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. The 4B is the next step up for better OCR and reasoning on a laptop CPU, and the 8B is the default if you have a GPU — it is the strongest open model in the family for OCR and documents. The download, server command, and prompts in this tutorial are identical; only the file names change."}}, {"@type": "Question", "name": "How do I handle rotated or sideways photos?", "acceptedAnswer": {"@type": "Answer", "text": "Rotate the image before you send it. A 90-degree rotation is the extreme end of what the model tolerates, and transcription degrades. Pillow's ImageOps.exif_transpose handles the common case — phone photos that carry a rotation flag the model never sees — in one line."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Qwen3-VL 2B, hands-on: a vision model that reads receipts, charts, and screenshots on your own CPU</h1>
+<p class="lede">Your photos, receipts, and screenshots are yours — but every vision model you have used reads them in someone else&#x27;s data center. Qwen3-VL-2B is the counterpoint: Alibaba&#x27;s smallest vision-language model, small enough to run on a laptop CPU, good enough to read a receipt to the cent, find a chart&#x27;s peak, and read a settings screen to the toggle. This tutorial runs it end to end on your own machine, with no GPU, no API key, and nothing leaving the machine — and measures exactly where the 2-billion-parameter model gets things right and where it starts to guess.</p>
+<div class="byline"><span class="avatar">PN</span><span class="who"><b>Priya Nair</b><span>Research Editor · December 7, 2026 · 14 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Qwen3-VL-2B is Alibaba&#x27;s smallest vision-language model — 2 billion parameters, Apache 2.0, native 256K context — and it runs on a 4-core CPU with no GPU and no API key. This tutorial serves it with llama.cpp and puts it through four everyday jobs: describing a photo, transcribing a receipt to JSON, reading a bar chart, and answering questions about a screenshot. Every step below was run and verified; the receipt came back exact to the cent.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What it is:</b> Qwen3-VL-2B-Instruct, the smallest of Alibaba's Qwen3-VL family (2B/4B/8B/32B dense plus two MoE sizes), served locally with llama.cpp b12823.</li><li><b>What it costs:</b> nothing. No API keys, no cloud, no GPU. Two files — a 1.11&nbsp;GB model and a 445&nbsp;MB vision projector — under Apache 2.0.</li><li><b>Verified here:</b> receipt transcribed exactly (7 items, $52.84 total) in 52.9s; screenshot Q&amp;A 4/4 correct; chart peak right (August, 431&nbsp;kWh) but the minimum wrong (said November 377; true low September 359).</li><li><b>The catch:</b> a 2B model compares chart bars approximately instead of reading every label — verify any extremum against the labels, and verify counts above two.</li><li><b>The speed:</b> a new image costs ~30s on 4 CPU cores (first receipt call: 30.8s); repeats of the same image+prompt hit the server cache at ~0.7s.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/qwen3-vl-2b-local-vision-tutorial/cover.webp" alt="Illustration of a laptop on a wooden desk at night, with printed photos, a receipt, and a bar chart laid out in front of it"><figcaption>AI-generated illustration for this tutorial.</figcaption></figure>
+<div class="article-body"><p>Every vision-language demo you have seen this year runs in a cloud data center. The model reads your photo on someone else's GPU, and the bill — in money, latency, and privacy — follows. Qwen3-VL-2B is the counterpoint: Alibaba's smallest vision-language model, small enough to run on a laptop CPU, good enough to read a receipt, a chart, and a settings screen without phoning home.</p>
+<p>This tutorial runs it end to end. You will download two files, start one local server, and put the model through four everyday jobs — describing a photo, transcribing a receipt to JSON, reading a bar chart, and answering questions about a screenshot — plus two limit tests that show exactly where a 2-billion-parameter model starts to guess. Everything below was executed on a 4-core CPU with no GPU and no API key, and every number in this article comes from that run.</p>
+
+<h2 id="what-youll-need">What you'll need<a class="anchor" href="#what-youll-need" aria-label="Link to section">#</a></h2>
+<ul>
+<li><strong>A 64-bit Linux or macOS machine with 4 CPU cores and 8&nbsp;GB of RAM.</strong> The run in this tutorial used 4 cores and 8&nbsp;GB. A 2-core machine works; it is just slower.</li>
+<li><strong>About 2&nbsp;GB of free disk</strong> for the two model files (1.11&nbsp;GB + 445&nbsp;MB) plus the llama.cpp binaries (~60&nbsp;MB).</li>
+<li><strong>llama.cpp b12823</strong> (or newer). llama.cpp is the C++ inference engine that serves the model over an OpenAI-compatible HTTP API. No build step: the project ships prebuilt binaries.</li>
+<li><strong>Python 3.10+</strong> with the <code>requests</code> library for the client script. Nothing else — no torch, no transformers, no GPU libraries.</li>
+<li><strong>No accounts, no API keys, no cloud.</strong> Both files come from Hugging Face under the Apache 2.0 license, which permits commercial use.</li>
+</ul>
+<p>One decision up front: which size? Qwen3-VL ships in six sizes — 2B, 4B, 8B, 32B dense, plus 30B-A3B and 235B-A22B mixture-of-experts — each in Instruct and Thinking editions. This tutorial uses the 2B Instruct, the only size that is genuinely comfortable on a CPU. The 8B is the better model and still fits a single consumer GPU; the section at the end tells you when to step up.</p>
+
+<h2 id="step-1-download-the-two-files">Step 1 — Download the two files<a class="anchor" href="#step-1-download-the-two-files" aria-label="Link to section">#</a></h2>
+<p>A vision model in GGUF format is two files, not one. The first is the language model itself; the second is the vision projector (the <code>mmproj</code>), a small network that converts image pixels into tokens the language model can read. Forget the projector and the server will load happily — then fail the moment you send an image. Download both from the official Qwen GGUF repository:</p>
+<pre><code class="language-bash">mkdir -p ~/qwen3vl &amp;&amp; cd ~/qwen3vl
+curl -L -o Qwen3VL-2B-Instruct-Q4_K_M.gguf \
+  "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/main/Qwen3VL-2B-Instruct-Q4_K_M.gguf"
+curl -L -o mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf \
+  "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/main/mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf"</code></pre>
+<p>Verify the downloads before you go further. The model file is 1,107,409,952 bytes with SHA-256 <code>089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae</code>; the projector is 445,053,216 bytes with SHA-256 <code>f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82</code>:</p>
+<pre><code class="language-bash">sha256sum Qwen3VL-2B-Instruct-Q4_K_M.gguf mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf</code></pre>
+<p>About the quantizations: <code>Q4_K_M</code> is the 4-bit build, the right default on a CPU — 1.11&nbsp;GB for the whole 2B model. <code>Q8_0</code> is the 8-bit build and exists in this repo only for the projector, which is small enough that the extra precision is free. If you have a GPU and want the most accurate 2B, the same repo also ships an <code>F16</code> build of both files; on a CPU, stick with Q4_K_M.</p>
+<p>Then fetch llama.cpp. The release below is the build this run verified; newer releases keep the same layout:</p>
+<pre><code class="language-bash">curl -L -o llama.tar.gz \
+  "https://github.com/ggml-org/llama.cpp/releases/download/b12823/llama-b12823-bin-ubuntu-x64.tar.gz"
+tar xzf llama.tar.gz
+ls llama-b12823/llama-server</code></pre>
+<p>If you are on macOS, take the <code>macos-arm64</code> asset from the same release page instead; the commands after this point are identical.</p>
+
+<h2 id="step-2-start-the-server">Step 2 — Start the server<a class="anchor" href="#step-2-start-the-server" aria-label="Link to section">#</a></h2>
+<p>One command starts the model as a local API server on port 8080:</p>
+<pre><code class="language-bash">./llama-b12823/llama-server \
+  -m Qwen3VL-2B-Instruct-Q4_K_M.gguf \
+  --mmproj mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf \
+  --host 127.0.0.1 --port 8080 \
+  -c 4096 --threads 3 --batch-size 512</code></pre>
+<p>Three flags deserve an explanation. <code>--mmproj</code> loads the vision projector — without it, the server starts fine and every image request fails, which is the single most common setup mistake with vision models in llama.cpp. <code>-c 4096</code> sets the context window to 4,096 tokens: enough for a photo plus a long answer, small enough to keep the key-value cache modest on 8&nbsp;GB of RAM. <code>--threads 3</code> leaves one core free for the operating system on a 4-core box; on an 8-core machine, use 6 or 7.</p>
+<p>Wait for the line <code>model loaded</code> and <code>listening on http://127.0.0.1:8080</code>. Then check the server knows it has a multimodal model:</p>
+<pre><code class="language-bash">curl -s http://127.0.0.1:8080/health
+curl -s http://127.0.0.1:8080/v1/models | python3 -m json.tool | head -20</code></pre>
+<p>The models response lists the model file with <code>"capabilities": ["completion", "multimodal"]</code>. If <code>multimodal</code> is missing, the projector did not load — stop the server and check the <code>--mmproj</code> path.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/qwen3-vl-2b-local-vision-tutorial/img2.webp" alt="Diagram of how Qwen3-VL-2B processes an image: photo, receipt, or chart goes into the vision encoder, through the projector, and into the language model, which outputs text"><figcaption>Two files, one model: the vision encoder (mmproj, 445 MB) turns pixels into tokens; the language model (Q4_K_M, 1.11 GB) turns tokens into answers. Diagram drawn for this tutorial.</figcaption></figure>
+<p>Before any image, run a text-only smoke test. It confirms the language model itself is healthy, so that if an image call later fails you know the problem is in the vision path, not the model load:</p>
+<pre><code class="language-bash">curl -s http://127.0.0.1:8080/v1/chat/completions -H "Content-Type: application/json" -d '{
+  "model": "qwen3-vl-2b",
+  "messages": [{"role": "user", "content": "What is 17 times 23? Answer with just the number."}],
+  "temperature": 0, "max_tokens": 32
+}'</code></pre>
+<p>The answer is 391. In this run it arrived in 0.9 seconds. If you get 391, the server is ready for images.</p>
+
+<h2 id="step-3-describe-a-photo">Step 3 — Ask it to describe a photo<a class="anchor" href="#step-3-describe-a-photo" aria-label="Link to section">#</a></h2>
+<p>From here on, a small Python client is easier than curl: images have to be base64-encoded into the request, and Python does that in two lines. Save this as <code>ask.py</code> — it is the only client this tutorial needs:</p>
+<pre><code class="language-python">import base64, requests
+
+BASE = "http://127.0.0.1:8080"
+
+def ask(prompt, image=None, temperature=0.7, max_tokens=1024):
+    content = [{"type": "text", "text": prompt}]
+    if image:
+        with open(image, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode()
+        ext = "png" if image.endswith(".png") else "jpeg"
+        content.append({"type": "image_url",
+                        "image_url": {"url": f"data:image/{ext};base64,{b64}"}})
+    body = {"model": "qwen3-vl-2b", "max_tokens": max_tokens,
+            "messages": [{"role": "user", "content": content}],
+            "temperature": temperature, "top_p": 0.8, "top_k": 20}
+    r = requests.post(BASE + "/v1/chat/completions", json=body, timeout=900)
+    r.raise_for_status()
+    return r.json()["choices"][0]["message"]["content"]
+
+if __name__ == "__main__":
+    import sys
+    print(ask(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None))</code></pre>
+<p>The sampling parameters are the ones from the model's own card for vision tasks: temperature 0.7, top_p 0.8, top_k 20. For extraction tasks later you will see temperature 0 instead — same client, different argument.</p>
+<p>First image: a market photograph of a fruit stall (Wikimedia Commons), resized to 768&nbsp;px on the long edge. Resizing matters on a CPU: the vision encoder turns the image into tokens, and a 768&nbsp;px image produces far fewer tokens than a full-resolution photo, which means a much faster answer for no visible loss on this kind of question.</p>
+<pre><code class="language-bash">python3 ask.py "Describe this photograph in two or three sentences. \
+What kind of place is it, and what is happening in it?" market_768.jpg</code></pre>
+<p>The model answered, in 29.5 seconds:</p>
+<blockquote><p>This photograph captures a vibrant and bustling fruit market, likely in a tropical or subtropical region. The scene is filled with an overwhelming abundance of fresh produce, meticulously arranged in towering, colorful displays that showcase a wide variety of fruits, including oranges, apples, pineapples, melons, and various types of grapes. The sheer volume and colorful array of fruit create a festive and lively atmosphere, suggesting a market in a region where fresh produce is a major part of daily life and commerce.</p></blockquote>
+<p>That is a correct description: a fruit stall piled with produce at a market. Note what it did not do — it did not invent shoppers, prices, or a location. A 2B model describing a photo is the easiest of the four jobs; the interesting tests are the ones where the answer has to be exact.</p>
+
+<h2 id="step-4-receipt-to-json">Step 4 — Turn a receipt into JSON<a class="anchor" href="#step-4-receipt-to-json" aria-label="Link to section">#</a></h2>
+<p>Receipts are the classic local-vision job: the data is yours, it is sensitive, and sending it to a cloud API is exactly what you want to avoid. The test receipt is a synthetic one drawn for this tutorial — a grocery receipt from "Riverside Grocers" with seven items and a $52.84 total — so every value in the answer can be checked against ground truth.</p>
+<p>The prompt asks for structured output, and the sampling is deterministic:</p>
+<pre><code class="language-bash">python3 ask.py "Transcribe this receipt exactly as JSON with these keys: \
+store, date, time, items (a list of objects with name and price), total. \
+Copy every value exactly as printed." receipt.png</code></pre>
+<p>With <code>temperature=0</code> in the client (change the default in <code>ask()</code> or pass it through), the model returned, in 52.9 seconds:</p>
+<pre><code class="language-json">{
+  &quot;store&quot;: &quot;RIVERSIDE GROCERS&quot;,
+  &quot;date&quot;: &quot;Nov 28, 2026&quot;,
+  &quot;time&quot;: &quot;14:07&quot;,
+  &quot;items&quot;: [
+    {
+      &quot;name&quot;: &quot;Whole wheat bread&quot;,
+      &quot;price&quot;: &quot;3.75&quot;
+    },
+    {
+      &quot;name&quot;: &quot;Free-range eggs 12&quot;,
+      &quot;price&quot;: &quot;6.49&quot;
+    },
+    {
+      &quot;name&quot;: &quot;Salmon fillet 400g&quot;,
+      &quot;price&quot;: &quot;14.20&quot;
+    },
+    {
+      &quot;name&quot;: &quot;Basmati rice 2kg&quot;,
+      &quot;price&quot;: &quot;11.99&quot;
+    },
+    {
+      &quot;name&quot;: &quot;Tomatoes 1kg&quot;,
+      &quot;price&quot;: &quot;4.10&quot;
+    },
+    {
+      &quot;name&quot;: &quot;Dark chocolate 85%&quot;,
+      &quot;price&quot;: &quot;4.99&quot;
+    },
+    {
+      &quot;name&quot;: &quot;Sparkling water 6x&quot;,
+      &quot;price&quot;: &quot;7.32&quot;
+    }
+  ],
+  &quot;total&quot;: &quot;$52.84&quot;
+}</code></pre>
+<p>Every field matches the receipt: the store, the date and time, all seven items with their prices, and the $52.84 total. Two details are worth copying into your own prompts. First, "Copy every value exactly as printed" is doing real work — without it, small models round prices and normalize dates. Second, temperature 0 is the right call for extraction: you want the most likely transcription, not a creative one. If the model returns JSON wrapped in a markdown fence, strip the fence in your code rather than fighting the model — a two-line cleanup beats a paragraph of prompt engineering.</p>
+
+<h2 id="step-5-read-a-chart">Step 5 — Read a chart<a class="anchor" href="#step-5-read-a-chart" aria-label="Link to section">#</a></h2>
+<p>Charts test a different skill: the model has to read numbers off axes and compare them, not just transcribe text. The test chart shows six months of household electricity use — June 412, July 388, August 431, September 359, October 402, November 377 kWh — with the values labeled above each bar:</p>
+<pre><code class="language-bash">python3 ask.py "This is a bar chart of household electricity use. \
+Which month used the most electricity and how many kWh? \
+Which month used the least and how many kWh? Answer in one sentence." chart.png</code></pre>
+<p>The answer, in 36.8 seconds:</p>
+<blockquote><p>August used the most electricity with 431 kWh, and November used the least electricity with 377 kWh.</p></blockquote>
+<p>Half right, and the wrong half is the lesson. August at 431&nbsp;kWh is indeed the peak — but the low is September at 359&nbsp;kWh, not November at 377&nbsp;kWh. The model read the tallest bar correctly and then picked the wrong shortest bar: November's 377 is the second-lowest, and the model settled on it instead of September's 359. This is the characteristic failure of a small vision model on charts: it compares bars approximately rather than reading every label. The fix is to ask for the full table first ("List every month and its value") and compare the numbers yourself, or to ask one question at a time — maximum, then minimum — instead of both in a single sentence. Never take a chart extremum from a 2B model without checking it against the labels.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/qwen3-vl-2b-local-vision-tutorial/img3.webp" alt="Diagram of the four everyday jobs run in this tutorial: describe a photo, transcribe a receipt, read a chart, and answer questions about a screenshot"><figcaption>The four jobs in this tutorial, with the verified answer to each. Same endpoint, same prompt format — only the image and the question change.</figcaption></figure>
+
+<h2 id="step-6-interrogate-a-screenshot">Step 6 — Interrogate a screenshot<a class="anchor" href="#step-6-interrogate-a-screenshot" aria-label="Link to section">#</a></h2>
+<p>Screenshots are where a vision model earns its keep for anyone building or testing software: read the state of a UI from pixels, the way a human would. The test image is a synthetic Preferences window for a fictional photo app — an export format dropdown, an auto-save interval, a dark-mode toggle that is on, a notifications toggle that is off, and a blue "Save changes" button:</p>
+<pre><code class="language-bash">python3 ask.py "This is a screenshot of an app's Preferences window. Answer exactly: \
+1) What is the value in the 'Auto-save every' field? \
+2) Is Dark mode on or off? \
+3) Is Notifications on or off? \
+4) What does the blue button at the bottom right say?" screenshot.png</code></pre>
+<p>The answer, in 42.9 seconds:</p>
+<blockquote><p>1) 10 minutes
+2) On
+3) Off
+4) Save changes</p></blockquote>
+<p>The ground truth is: auto-save every 10 minutes; dark mode on; notifications off; the button says "Save changes". The toggle states are the hard part — the model has to read the position of a small knob inside a switch, not just the label next to it — and this is the question where a 2B model is most likely to slip. Check the model's answer against those four facts before you trust it on your own screenshots.</p>
+
+<h2 id="step-7-limits">Step 7 — Find the limits: counting and rotated text<a class="anchor" href="#step-7-limits" aria-label="Link to section">#</a></h2>
+<p>A tutorial that only shows successes is a sales pitch. Two quick tests map the edges of the 2B model.</p>
+<p><strong>Counting.</strong> Ask "How many cats are in this image? Answer with just a number." on a photo of two cats. The model answered "2" in 21.7 seconds. Small vision models are notoriously unreliable counters — they answer from a global impression of the scene rather than enumerating instances — so treat any count above three as a guess, and verify counts over two with a second look.</p>
+<p><strong>Rotated text.</strong> Take the same receipt from Step 4, rotate it 90 degrees, and ask for the same JSON transcription. The model returned:</p>
+<blockquote><p>```json
+{
+  &quot;store&quot;: &quot;RIVERSIDE GROCERS&quot;,
+  &quot;date&quot;: &quot;Nov 28, 2026&quot;,
+  &quot;time&quot;: &quot;14:07&quot;,
+  &quot;items&quot;: [
+    {
+      &quot;name&quot;: &quot;Whole wheat bread&quot;,
+      &quot;price&quot;: 3.75
+    },
+    {
+      &quot;name&quot;: &quot;Free-range eggs&quot;,
+      &quot;price&quot;: 6.49
+    },
+    {
+      &quot;name&quot;: &quot;Salmon fillet&quot;,
+      &quot;price&quot;: 14.20
+    },
+    {
+      &quot;name&quot;: &quot;Basmati rice&quot;,
+      &quot;price&quot;: 11.99
+    },
+    {
+      &quot;name&quot;: &quot;Tomatoes&quot;,
+      &quot;price&quot;: 4.10
+    },
+    {
+      &quot;name&quot;: &quot;Dark chocolate&quot;,
+      &quot;price&quot;: 4.99
+    },
+    {
+      &quot;name&quot;: &quot;Sparkling water&quot;,
+      &quot;price&quot;: 7.32
+    }
+  ],
+  &quot;total&quot;: 52.84
+}
+```</p></blockquote>
+<p>The model card claims robustness to tilt, and a 90-degree rotation is the extreme end of that claim. The transcription held up in 54.5 seconds: same store, same date and time, all seven prices correct, total 52.84. The only losses are small fidelity details — item names came back shortened ("Free-range eggs" instead of "Free-range eggs 12", "Salmon fillet" instead of "Salmon fillet 400g") and the total as a bare number instead of "$52.84". That is a good result, and better than the chart test: orientation is a solved problem for this model, comparing numbers is not. Still rotate the image before you send it when you can — a one-line preprocessing step (Pillow's <code>ImageOps.exif_transpose</code> handles the common case, where phone photos carry a rotation flag the model never sees) costs nothing and removes a failure mode entirely.</p>
+
+<h2 id="step-8-speed">Step 8 — Measure the speed<a class="anchor" href="#step-8-speed" aria-label="Link to section">#</a></h2>
+<p>Five sequential receipt-total calls, same image, same prompt, temperature 0:</p>
+<div class="table-wrap"><table><thead><tr><th>Call</th><th>Seconds</th></tr></thead><tbody><tr><td>1</td><td>30.8</td></tr><tr><td>2</td><td>0.7</td></tr><tr><td>3</td><td>0.6</td></tr><tr><td>4</td><td>0.7</td></tr><tr><td>5</td><td>0.6</td></tr></tbody></table></div>
+<p>Median 0.7 seconds, mean 6.7 seconds, on 4 CPU cores — but read the table before you quote either number. The first call took 30.8 seconds; the next four took 0.6–0.7 seconds each. That gap is prompt caching: the server reuses the encoded image and prompt from the first call, so repeats are nearly free. The honest speed of a 2B vision model on a CPU is the first-call number: roughly 30 seconds to encode an image and generate a short answer, and 30–55 seconds for the longer answers in this tutorial (the receipt transcription took 52.9s, the photo description 29.5s). Text generation itself runs at a few tokens per second on a CPU, and each image costs roughly 300–600 prompt tokens before a single word is generated. Short answers are cheap; long ones are not — and the first time the server sees an image is always the most expensive.</p>
+<p>If that is too slow, the levers in order of effect are: shrink the image (768&nbsp;px on the long edge is the sweet spot for this model), shorten the answer (ask for one sentence, or JSON only), and move to a GPU — the same files run under Transformers, vLLM, or Ollama, where the 2B generates several times faster. What does not help much is a bigger context window: <code>-c 4096</code> is already more than these jobs need.</p>
+
+<h2 id="which-size">Which size should you use?<a class="anchor" href="#which-size" aria-label="Link to section">#</a></h2>
+<p>The family is one download decision, not six. Pick by hardware and by how much a wrong answer costs you:</p>
+<div class="table-wrap"><table><thead><tr><th>Size</th><th>Q4_K_M download</th><th>Runs on</th><th>Use it for</th></tr></thead><tbody>
+<tr><td><strong>2B</strong></td><td>~1.9&nbsp;GB</td><td>Any CPU, 8&nbsp;GB RAM</td><td>Receipts, charts, screenshots, and anything where you verify the output. This tutorial.</td></tr>
+<tr><td><strong>4B</strong></td><td>~3.3&nbsp;GB</td><td>Laptop CPU or 8&nbsp;GB GPU</td><td>Noticeably better OCR and reasoning when the 2B starts guessing.</td></tr>
+<tr><td><strong>8B</strong></td><td>~6.1&nbsp;GB</td><td>Single 24&nbsp;GB GPU / Apple Silicon 32&nbsp;GB+</td><td>The default if you have a GPU: the strongest open model in the family for OCR and documents.</td></tr>
+<tr><td><strong>32B</strong></td><td>~21&nbsp;GB</td><td>24&nbsp;GB+ GPU</td><td>Near-frontier document understanding; overkill for receipts.</td></tr>
+<tr><td><strong>30B-A3B / 235B-A22B</strong></td><td>MoE</td><td>Server GPUs</td><td>Datacenter deployments, not a laptop.</td></tr>
+</tbody></table></div>
+<p>The Ollama sizes above are the Q4_K_M downloads from the Ollama registry; the GGUF repositories carry the same quantizations plus Q8_0 and F16. If you would rather skip llama.cpp entirely, <code>ollama pull qwen3-vl:2b</code> and <code>ollama run qwen3-vl:2b</code> give you the same model behind Ollama's chat interface — the prompts and the expected answers in this tutorial still apply. And if you have a GPU and prefer Python, the model card's Transformers quickstart (<code>Qwen3VLForConditionalGeneration</code> plus <code>AutoProcessor</code>, transformers 4.57.0 or later) is the documented path.</p>
+<p>One more thing to know before you choose: Qwen's newer Qwen3.5 models fold vision into the main model line, so new projects with a GPU should evaluate Qwen3.5 as well. Qwen3-VL remains the right pick when you want the proven, widely packaged vision-language family with day-one support in every local runtime — llama.cpp, Ollama, vLLM, and SGLang all ship it.</p>
+
+<h2 id="takeaway">The takeaway<a class="anchor" href="#takeaway" aria-label="Link to section">#</a></h2>
+<p>A 2-billion-parameter model that fits in 1.11&nbsp;GB can read a receipt to the cent, find a chart's peak, and read a settings screen to the toggle — on a CPU, with no account and nothing leaving the machine. It is not a frontier model: it picked the wrong minimum on a bar chart, it shortens item names when text is rotated, and it answers in tens of seconds, not milliseconds. But for the four everyday jobs in this tutorial, "good enough, local, and private" beats "best in the world, in someone else's cloud" — and now you have the server, the client, and the measured numbers to prove it on your own images.</p>
+</div>
+</article>
+<div class="post-engage"><div class="reactions" data-reactions="qwen3-vl-2b-local-vision-tutorial"></div><div class="comments" data-comments="qwen3-vl-2b-local-vision-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/qwen4-35b-a3b-run-locally-tutorial/"><span class="chip">Tutorials</span><h3>Qwen4-35B-A3B, hands-on: run Alibaba’s 1M-context model on your own hardware</h3><div class="meta">Marcus Doyle · December 4, 2026 · 14 min read</div></a><a class="rel-card" href="/articles/nano-banana-pro-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>Nano Banana Pro, hands-on: build production-grade images with Google&#x27;s Gemini 3 Pro Image API</h3><div class="meta"> · December 5, 2026 · 14 min read</div></a><a class="rel-card" href="/articles/molmoweb-2-open-web-agent-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>MolmoWeb 2, hands-on: run Ai2&#x27;s open visual web agent on your own GPU — and give it your own tasks</h3><div class="meta"> · December 3, 2026 · 14 min read</div></a><a class="rel-card" href="/articles/medgemma-2-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>MedGemma 2, hands-on: run Google’s open health AI model on your own machine</h3><div class="meta">Marcus Doyle · December 4, 2026 · 16 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Do I need a GPU?</h3><p>No. Everything in this tutorial ran on four CPU cores with 8 GB of RAM — the model file is 1.11 GB and the vision projector 445 MB. A GPU makes generation several times faster, and the same files run under Transformers, vLLM, or Ollama if you have one, but nothing here requires it.</p><h3>What happens if I forget the mmproj file?</h3><p>The server starts normally and text-only requests work — then every image request fails. If that happens, stop the server, check the --mmproj path, and confirm the /v1/models response lists &quot;multimodal&quot; in the model&#x27;s capabilities before sending images.</p><h3>Can I use a bigger model from the same family?</h3><p>Yes. The 4B is the next step up for better OCR and reasoning on a laptop CPU, and the 8B is the default if you have a GPU — it is the strongest open model in the family for OCR and documents. The download, server command, and prompts in this tutorial are identical; only the file names change.</p><h3>How do I handle rotated or sideways photos?</h3><p>Rotate the image before you send it. A 90-degree rotation is the extreme end of what the model tolerates, and transcription degrades. Pillow&#x27;s ImageOps.exif_transpose handles the common case — phone photos that carry a rotation flag the model never sees — in one line.</p></section>
+<section class="related-coverage" aria-label="Related coverage" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Related coverage</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="/articles/llama-cpp-1-0-stable-c-api-tutorial/">Build your own AI app on llama.cpp 1.0: the stable C API, hands-on</a></li><li><a href="/articles/ollama-local-llm-hands-on-tutorial/">Run open models on your own machine: the complete Ollama hands-on guide</a></li><li><a href="/articles/minicpm-ocr-parse-documents-locally-tutorial/">Turn PDFs and phone photos into Markdown on your own machine: hands-on with MiniCPM-OCR</a></li><li><a href="/articles/gguf-radar-model-malware-scanner-tutorial/">GGUF Radar, hands-on: scan your local models for hidden malware and poisoned chat templates</a></li><li><a href="/articles/qwen4-35b-a3b-run-locally-tutorial/">Qwen4-35B-A3B, hands-on: run Alibaba’s 1M-context model on your own hardware</a></li></ul></section></div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
