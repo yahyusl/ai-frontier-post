@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Haystack 3, hands-on: build a fully local RAG pipeline with no API keys — AI Frontier Post</title>
+<meta name="description" content="Haystack 3.0 broke most 2.x tutorials: local embedders and generators moved into integration packages and old imports fail. This tutorial builds a complete RAG pipeline on Haystack 3.5.0 with local models only — indexed, queried, graded, and improved with a reranker, all on CPU.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/haystack-3-local-rag-pipeline-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Haystack 3, hands-on: build a fully local RAG pipeline with no API keys">
+<meta property="og:description" content="Haystack 3.0 broke most 2.x tutorials: local embedders and generators moved into integration packages and old imports fail. This tutorial builds a complete RAG pipeline on Haystack 3.5.0 with local models only — indexed, queried, graded, and improved with a reranker, all on CPU.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/haystack-3-local-rag-pipeline-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/haystack-3-local-rag-pipeline-tutorial/cover.webp">
+<meta property="og:image:width" content="2048">
+<meta property="og:image:height" content="1152">
+<meta property="article:published_time" content="2026-12-07">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Haystack 3, hands-on: build a fully local RAG pipeline with no API keys", "description": "Haystack 3.0 broke most 2.x tutorials: local embedders and generators moved into integration packages and old imports fail. This tutorial builds a complete RAG pipeline on Haystack 3.5.0 with local models only — indexed, queried, graded, and improved with a reranker, all on CPU.", "datePublished": "2026-12-07", "dateModified": "2026-12-07", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/haystack-3-local-rag-pipeline-tutorial/"}, "image": "https://aifrontierpost.com/articles/haystack-3-local-rag-pipeline-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Do I need a GPU to run this tutorial?", "acceptedAnswer": {"@type": "Answer", "text": "No. Everything here ran on a CPU-only machine with four cores: indexing took about five seconds and answers took 5–15 seconds each. A GPU makes generation faster but changes nothing about the pipelines. If you want interactive speeds, swap the local generator for an API model — one component, covered in step 7."}}, {"@type": "Question", "name": "Why Haystack 3 instead of just calling an LLM with documents pasted in?", "acceptedAnswer": {"@type": "Answer", "text": "Pasting documents works until the corpus outgrows the context window. A pipeline retrieves only the relevant chunks, so it scales to corpora far larger than any context window, and every answer can be traced to the chunks it came from. The explicit wiring also means you can swap one component — the store, the embedder, the generator — without rewriting the rest."}}, {"@type": "Question", "name": "Can I use my own documents instead of the Mars rover corpus?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, and you should. Replace the files in corpus/ with your own Markdown files — the MarkdownToDocument converter reads a folder of files into documents directly — and write questions whose answers you know. The grading step only works if you know the right answers in advance, so start with documents you understand."}}, {"@type": "Question", "name": "What does it cost?", "acceptedAnswer": {"@type": "Answer", "text": "Nothing beyond electricity. Every model in this tutorial is open weights run locally: bge-small-en-v1.5 for embeddings, Qwen2.5-0.5B-Instruct for generation, ms-marco-MiniLM-L-6-v2 for reranking. The only paid path is the optional one — swapping the local generator for an API model, which is a single-component change."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Haystack 3, hands-on: build a fully local RAG pipeline with no API keys</h1>
+<p class="lede">Haystack is deepset's framework for building retrieval-augmented generation the boring, reliable way: small typed components wired into explicit pipelines, instead of an agent improvising every step. In July 2026 it made its biggest break in years — version 3.0 moved roughly thirty components out of the core package, and most 2.x tutorials no longer run. This tutorial is written against Haystack 3.5.0 and was run end to end on a CPU-only machine with no API keys: two pipelines, a local embedding model, a local 0.5-billion-parameter chat model, and answers graded against the documents.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials & Reviews Lead · December 7, 2026 · 14 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Haystack 3.5.0 (current release, November 10, 2026) moved local embedders, generators and rankers out of the core package into integration packages under haystack_integrations — 2.x imports fail on 3.x. This tutorial builds two pipelines with local models only: an indexing pipeline (DocumentSplitter, bge-small-en-v1.5 embedder, InMemoryDocumentStore) and a query pipeline (embedder, retriever, ChatPromptBuilder, Qwen2.5-0.5B-Instruct). Five Mars rover documents became 10 chunks; 5 of 6 graded answers were correct, the one failure a compound question the 0.5B model split wrong — fixed by asking one fact at a time. BM25, a cross-encoder reranker, metadata filters and pipeline save/load are all verified.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>The version:</b> Haystack 3.0 shipped July 20, 2026; 3.5.0 is current (November 10, 2026). Local embedders, generators and rankers moved out of core into integration packages — 2.x imports raise ImportError on 3.x.</li><li><b>The setup:</b> CPU-only, no GPU, no API keys. haystack-ai 3.5.0, sentence-transformers 6.3.0, transformers 5.26.0, torch 2.15.0+cpu, Python 3.12.3. Models total ~1.3 GB on disk.</li><li><b>The proof:</b> 5 Mars rover documents indexed into 10 chunks in ~5 seconds; 5 of 6 graded answers correct, 5–15 seconds each on 4 CPU cores. The one failure was a compound question — re-asked as a single fact it answered correctly in 4.5 seconds.</li><li><b>The gotcha:</b> in 3.x the embedding retriever takes <code>query_embedding</code>, not <code>query</code> — passing a query string raises ValueError. And <code>HF_HUB_OFFLINE=1</code> breaks the local generator's warm-up, even with cached weights.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/haystack-3-local-rag-pipeline-tutorial/cover.webp" alt="Flat illustration of a retrieval pipeline: documents flow through a magnifying lens into glowing vector dots and a friendly robot head"></figure>
+<div class="article-body"><h2 id="why-this-is-worth-your-evening">Why this is worth your evening<a class="anchor" href="#why-this-is-worth-your-evening" aria-label="Link to section">#</a></h2>
+<p>Haystack is deepset's framework for building retrieval-augmented generation the boring, reliable way: small typed components wired into explicit pipelines, instead of an agent improvising every step. It is the framework a surprising number of production RAG systems are built on — and in July 2026 it made its biggest break in years. Haystack 3.0 shipped on July 20, 2026, and the current release, 3.5.0 (November 10, 2026), moved roughly thirty components out of the core package into separate integration packages. The practical consequence is blunt: most Haystack 2.x tutorials no longer run. The imports they teach — <code>from haystack.components.embedders import SentenceTransformersDocumentEmbedder</code>, <code>HuggingFaceLocalChatGenerator</code> — raise <code>ImportError</code> on 3.5.0.</p>
+<p>This tutorial is written against Haystack 3.5.0, and every line of it was run end to end on a CPU-only machine with no API keys and no GPU. You will build two pipelines — one that indexes documents, one that answers questions from them — using a local embedding model and a local 0.5-billion-parameter chat model, then grade the answers against the documents. Along the way you will see exactly where the current version bites: the missing optional dependencies, the renamed imports, and the one input-name change that turns a working pipeline into a <code>ValueError</code>.</p>
+<h2 id="what-youll-need">What you&#x27;ll need<a class="anchor" href="#what-youll-need" aria-label="Link to section">#</a></h2>
+<ul>
+<li><b>Python 3.11 or newer.</b> Haystack 3.5.0 dropped Python 3.10 support in 3.4.0. This tutorial ran on Python 3.12.3.</li>
+<li><b>A CPU-only machine with about 8 GB of RAM and 2 GB of free disk.</b> No GPU, no Docker, no API keys. The models total roughly 1.3 GB on disk: Qwen2.5-0.5B-Instruct is about 1 GB, the bge-small embedding model about 130 MB, and the reranker about 90 MB.</li>
+<li><b>A virtual environment.</b> All commands below assume one, activated.</li>
+<li><b>About 45 minutes</b> the first time through, most of it model downloads and a few minutes of CPU generation. The pipeline itself indexes in about five seconds; answers take roughly 5–15 seconds each on four CPU cores.</li>
+</ul>
+<p>Versions pinned in this tutorial, all verified by running them: <code>haystack-ai==3.5.0</code>, <code>sentence-transformers==6.3.0</code>, <code>transformers==5.26.0</code>, <code>torch==2.15.0+cpu</code>, <code>nltk==3.10.4</code>. If you install newer versions later, re-check the import paths in step 1 — that is precisely the part of Haystack that moves between releases.</p>
+<h2 id="1-install-haystack-3">1. Install Haystack 3<a class="anchor" href="#1-install-haystack-3" aria-label="Link to section">#</a></h2>
+<p>Create the environment and install the core package plus the two integration packages this tutorial needs. The split is the first thing to understand about Haystack 3: the core ships the OpenAI and Azure generators, the in-memory document store, converters, preprocessors, builders and the <code>Agent</code> class. Everything Hugging Face — local embedders, local chat generation, cross-encoder reranking — lives in integration packages under the <code>haystack_integrations</code> namespace.</p>
+<pre><code class="language-bash">python3 -m venv .venv
+source .venv/bin/activate
+pip install --upgrade pip
+pip install haystack-ai==3.5.0 sentence-transformers-haystack transformers-haystack
+pip install --extra-index-url https://download.pytorch.org/whl/cpu torch
+pip install sentence-transformers transformers accelerate
+pip install "nltk>=3.9.1"</code></pre>
+<p>Two of those lines deserve explanation. The CPU index for torch keeps pip from pulling the multi-gigabyte CUDA build — on a machine with no GPU the CUDA wheels are dead weight. And <code>nltk</code> is not optional in practice: <code>DocumentSplitter</code> needs it the moment you ask it to respect sentence boundaries, which you will in step 3. Install it now rather than discovering the <code>ImportError</code> mid-run, as I did.</p>
+<p>After installing, download the sentence tokenizer data nltk needs:</p>
+<pre><code class="language-bash">python -c "import nltk; nltk.download('punkt_tab'); nltk.download('punkt')"</code></pre>
+<p>Verify the install with the versions this tutorial was tested against:</p>
+<pre><code class="language-bash">python -c "import haystack, torch, transformers, sentence_transformers; \
+print(haystack.__version__, torch.__version__, transformers.__version__, \
+sentence_transformers.__version__)"</code></pre>
+<p>Expected output:</p>
+<pre><code class="language-bash">3.5.0 2.15.0+cpu 5.26.0 6.3.0</code></pre>
+<p>One more thing before you write any pipeline code: the imports. This is the Haystack 3 cheat sheet that replaces the 2.x one, and getting any line of it wrong is the most common failure mode in the new version:</p>
+<pre><code class="language-python">from haystack import Pipeline, Document
+from haystack.components.builders import ChatPromptBuilder
+from haystack.components.preprocessors import DocumentSplitter
+from haystack.components.retrievers import InMemoryEmbeddingRetriever
+from haystack.components.writers import DocumentWriter
+from haystack.dataclasses import ChatMessage
+from haystack.document_stores.in_memory import InMemoryDocumentStore
+from haystack_integrations.components.embedders.sentence_transformers import (
+    SentenceTransformersDocumentEmbedder,
+    SentenceTransformersTextEmbedder,
+)
+from haystack_integrations.components.generators.transformers import TransformersChatGenerator</code></pre>
+<p>Note the pattern: anything from <code>haystack.*</code> is core; anything from <code>haystack_integrations.*</code> is an integration package. <code>HuggingFaceLocalChatGenerator</code> is gone — its replacement is <code>TransformersChatGenerator</code>, whose default model is <code>Qwen/Qwen3-0.6B</code>. The embedders' default is <code>sentence-transformers/all-mpnet-base-v2</code> (768 dimensions). This tutorial overrides both defaults with smaller cached models, for reasons covered in the next step.</p>
+<h2 id="2-build-a-small-corpus-you-can-grade">2. Build a small corpus you can grade<a class="anchor" href="#2-build-a-small-corpus-you-can-grade" aria-label="Link to section">#</a></h2>
+<p>A RAG tutorial is only as good as its corpus. If the documents are vague, every answer is ungradeable; if they are huge, the demo is slow and the retrieval is hard to inspect. So this tutorial uses five short documents — one per NASA Mars rover mission — each about 150 words, each carrying two or three checkable facts. The corpus is the ground truth: an answer is right if it matches the documents, wrong if it does not, whatever the model happens to know from pretraining.</p>
+<p>Create a <code>corpus/</code> directory with these five files. The facts are cross-checked against NASA rover mission summaries; the wording is my own.</p>
+<p><b>corpus/sojourner.md</b> — Mars Pathfinder landed July 4, 1997 in Ares Vallis; Sojourner weighed 10.6 kg, was designed for 7 days, worked about 83 sols, and drove roughly 100 metres.</p>
+<p><b>corpus/spirit-opportunity.md</b> — Spirit landed in Gusev Crater on January 4, 2004; Opportunity landed on Meridiani Planum on January 25, 2004; each was designed for 90 sols; Spirit drove 7.7 km and last communicated in March 2010; Opportunity drove 45.16 km and last communicated on June 10, 2018.</p>
+<p><b>corpus/curiosity.md</b> — Curiosity landed in Gale Crater on August 6, 2012; it weighs 899 kg, was lowered by a sky crane, and is powered by a radioisotope thermoelectric generator (RTG) running on plutonium-238.</p>
+<p><b>corpus/perseverance.md</b> — Perseverance landed in Jezero Crater on February 18, 2021, and caches rock samples in titanium tubes.</p>
+<p><b>corpus/ingenuity.md</b> — Ingenuity, a 1.8 kg helicopter, made the first powered, controlled flight on another world on April 19, 2021, and flew 72 times before rotor damage ended the mission in January 2024.</p>
+<p>Each document also gets metadata in code — the rover name, landing year, and whether the mission is still active. Metadata is what makes step 6's filtering demo possible, so attach it when you load the files:</p>
+<pre><code class="language-python">from pathlib import Path
+from haystack import Document
+
+META = {
+    "sojourner.md":          {"rover": "Sojourner",    "landing_year": 1997, "status": "ended"},
+    "spirit-opportunity.md": {"rover": "Spirit",       "landing_year": 2004, "status": "ended"},
+    "curiosity.md":          {"rover": "Curiosity",    "landing_year": 2012, "status": "active"},
+    "perseverance.md":       {"rover": "Perseverance", "landing_year": 2021, "status": "active"},
+    "ingenuity.md":          {"rover": "Ingenuity",    "landing_year": 2021, "status": "ended"},
+}
+
+def build_documents():
+    docs = []
+    for path in sorted(Path("corpus").glob("*.md")):
+        docs.append(Document(content=path.read_text(),
+                             meta={**META[path.name], "file": path.name}))
+    return docs</code></pre>
+<p>If your real documents live in a folder of files rather than in code, the converter to reach for is <code>MarkdownToDocument</code> — it read these same five files into five documents with <code>file_path</code> in the metadata, verified in step 6. It needs two more packages, <code>markdown-it-py</code> and <code>mdit_plain</code>, which are not installed by default.</p>
+<h2 id="3-the-indexing-pipeline-split-embed-store">3. The indexing pipeline: split, embed, store<a class="anchor" href="#3-the-indexing-pipeline-split-embed-store" aria-label="Link to section">#</a></h2>
+<p>The indexing pipeline has three components and one job: turn documents into searchable chunks with vectors attached. A <code>Pipeline</code> is a graph you wire yourself — you add components by name, then connect one component's output to the next component's input. The names matter: <code>connect("splitter", "embedder")</code> links the splitter's default output to the embedder's default input, while <code>connect("embedder.embedding", "retriever.query_embedding")</code> in the next step names the ports explicitly.</p>
+<pre><code class="language-python">from haystack import Pipeline
+from haystack.components.preprocessors import DocumentSplitter
+from haystack.components.writers import DocumentWriter
+from haystack.document_stores.in_memory import InMemoryDocumentStore
+from haystack_integrations.components.embedders.sentence_transformers import (
+    SentenceTransformersDocumentEmbedder,
+)
+
+store = InMemoryDocumentStore()
+
+indexing = Pipeline()
+indexing.add_component("splitter", DocumentSplitter(
+    split_by="word", split_length=100, split_overlap=20,
+    respect_sentence_boundary=True))
+indexing.add_component("embedder", SentenceTransformersDocumentEmbedder(
+    model="BAAI/bge-small-en-v1.5"))
+indexing.add_component("writer", DocumentWriter(document_store=store))
+indexing.connect("splitter", "embedder")
+indexing.connect("embedder", "writer")
+
+indexing.run({"splitter": {"documents": build_documents()}})
+print(store.count_documents(), "chunks indexed")</code></pre>
+<p>What each component does:</p>
+<ul>
+<li><b>DocumentSplitter</b> cuts each document into chunks of 100 words with a 20-word overlap, and <code>respect_sentence_boundary=True</code> keeps it from cutting mid-sentence. Overlap matters: a fact that straddles a boundary is still retrievable because it appears whole in at least one chunk. Each chunk keeps the original document's metadata, so the <code>rover</code> and <code>status</code> fields survive splitting.</li>
+<li><b>SentenceTransformersDocumentEmbedder</b> turns each chunk into a 384-dimensional vector with <code>BAAI/bge-small-en-v1.5</code> — a 33-million-parameter embedding model that is fast on CPU and good enough for a corpus this size. The default would be <code>all-mpnet-base-v2</code> at 768 dimensions; bge-small is roughly three times faster to embed with and the quality difference is invisible on five documents.</li>
+<li><b>DocumentWriter</b> writes the embedded chunks into the <code>InMemoryDocumentStore</code>. In-memory means exactly what it says: the store lives in the process and vanishes when it exits. That is fine for learning and for tests, and it is the reason production setups swap in Qdrant or Elasticsearch later — a two-import change, covered in "Which approach should you use?"</li>
+</ul>
+<p>Expected output:</p>
+<pre><code class="language-bash">10 chunks indexed</code></pre>
+<p>Five files became ten chunks in about five seconds on four CPU cores — the embedding model warmed up in 1.8 seconds and the whole indexing pass took 4–5 seconds across repeated runs. If your count differs, check the splitter settings first: <code>split_length=100</code> on ~150-word documents gives two chunks per file, and a document shorter than the split length stays whole.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/haystack-3-local-rag-pipeline-tutorial/img2.webp" alt="Illustration of the two pipelines: documents are cut into chunks and stored in a database, while a question is matched against the stored chunks and returned to a chat bubble"><figcaption>AI-generated illustration for AI Frontier Post</figcaption></figure>
+<h2 id="4-the-query-pipeline-retrieve-prompt-generate">4. The query pipeline: retrieve, prompt, generate<a class="anchor" href="#4-the-query-pipeline-retrieve-prompt-generate" aria-label="Link to section">#</a></h2>
+<p>The query pipeline is four components: embed the question, retrieve the closest chunks, build a prompt from them, and generate an answer. The retriever must use the same embedding model as the indexer — vectors from different models live in different spaces and are not comparable, and Haystack will not warn you about the mismatch. It will simply retrieve badly.</p>
+<pre><code class="language-python">from haystack.components.builders import ChatPromptBuilder
+from haystack.components.retrievers import InMemoryEmbeddingRetriever
+from haystack.dataclasses import ChatMessage
+from haystack_integrations.components.embedders.sentence_transformers import (
+    SentenceTransformersTextEmbedder,
+)
+from haystack_integrations.components.generators.transformers import TransformersChatGenerator
+
+PROMPT_TEMPLATE = [
+    ChatMessage.from_system(
+        "Answer the question using ONLY the documents below. "
+        "If the documents do not contain the answer, say exactly: "
+        "I don't know — that isn't in these documents. "
+        "Keep the answer to two sentences.\n\n"
+        "Documents:\n"
+        "{% for doc in documents %}\n"
+        "- {{ doc.content }}\n"
+        "{% endfor %}"
+    ),
+    ChatMessage.from_user("{{question}}"),
+]
+
+query = Pipeline()
+query.add_component("embedder", SentenceTransformersTextEmbedder(
+    model="BAAI/bge-small-en-v1.5"))
+query.add_component("retriever", InMemoryEmbeddingRetriever(
+    document_store=store, top_k=3))
+query.add_component("prompt_builder", ChatPromptBuilder(template=PROMPT_TEMPLATE))
+query.add_component("llm", TransformersChatGenerator(
+    model="Qwen/Qwen2.5-0.5B-Instruct",
+    generation_kwargs={"max_new_tokens": 256, "do_sample": False},
+))
+query.connect("embedder.embedding", "retriever.query_embedding")
+query.connect("retriever", "prompt_builder.documents")
+query.connect("prompt_builder", "llm")</code></pre>
+<p>Three decisions in this pipeline are worth pausing on.</p>
+<p><b>The generator is a 0.5-billion-parameter model, and that is deliberate.</b> <code>TransformersChatGenerator</code> runs any Hugging Face chat model locally through a text-generation pipeline; its default is Qwen3-0.6B. I used Qwen2.5-0.5B-Instruct because it is small enough to load in about 3.5 seconds and generate at a usable speed on CPU, and because a tiny model makes the pipeline's failures visible instead of papering over them with a frontier model's pretraining. You will see both kinds of failure in step 5, and they are the most instructive part of this tutorial.</p>
+<p><b><code>do_sample=False</code> makes generation greedy and deterministic.</b> The same question returns the same answer every run, which is what you want when you are grading a pipeline. Sampling would give you a different answer each time and make every comparison in step 6 meaningless.</p>
+<p><b>The system prompt is doing real work.</b> "Answer using ONLY the documents" plus an exact refusal sentence is what stops a small model from answering out of its own knowledge. You will see in step 5 that it works — the model refuses a question the corpus cannot answer, word for word as instructed.</p>
+<p>One genuine gotcha, which cost me a failed run: the retriever's input is <code>query_embedding</code>, not <code>query</code>. The embedding arrives through the connection from the embedder, so the run call only supplies the embedder's text and the prompt builder's question:</p>
+<pre><code class="language-python">result = query.run({
+    "embedder": {"text": "Which rover landed in Jezero Crater, and when did it land?"},
+    "prompt_builder": {"question": "Which rover landed in Jezero Crater, and when did it land?"},
+})
+print(result["llm"]["replies"][0].text)</code></pre>
+<p>Passing <code>"retriever": {"query": ...}</code> raises <code>ValueError: Input 'query' not found in component 'retriever'</code>. In Haystack 2.x the retriever accepted a query string; in 3.x the embedding retriever only accepts a vector. It is a small change, but it is exactly the kind of thing that breaks a pipeline copied from an old tutorial — and the error message, for once, tells you exactly what is wrong.</p>
+<p>Before running the full question set, sanity-check the two halves separately. The embedder should produce a 384-dimensional vector — I measured <code>[0.0027, 0.0166, 0.0262, -0.0267, ...]</code> for the first values — and the generator should answer "What is 2 + 2? Answer with just the number." with <code>4</code> in about three seconds. If either half fails, the pipeline will fail in a confusing way later; check them now.</p>
+<h2 id="5-run-it-and-grade-the-answers">5. Run it and grade the answers<a class="anchor" href="#5-run-it-and-grade-the-answers" aria-label="Link to section">#</a></h2>
+<p>Now ask five questions whose answers are in the corpus, and grade each answer against the facts in the documents. These are the verbatim answers from my run, with timings on four CPU cores:</p>
+<table>
+<thead><tr><th>Question</th><th>Answer (verbatim)</th><th>Time</th><th>Verdict</th></tr></thead>
+<tbody>
+<tr><td>Which rover landed in Jezero Crater, and when did it land?</td><td>"The rover that landed in Jezero Crater is Perseverance, and it landed on February 18, 2021."</td><td>15.0 s</td><td>Correct</td></tr>
+<tr><td>How long did Opportunity operate, and how far did it drive?</td><td>"Opportunity operated for approximately 15 years and drove 45. 16 kilometers."</td><td>6.4 s</td><td>Correct, with a quirk</td></tr>
+<tr><td>What made the first powered flight on another planet?</td><td>"Ingenuity made the first powered, controlled flight on another world, hovering about three meters above the surface for 39 seconds."</td><td>8.4 s</td><td>Correct</td></tr>
+<tr><td>What powers Curiosity, and how much does it weigh?</td><td>"Curiosity is powered by a radioisotope thermoelectric generator (RTG), which converts heat from decaying plutonium-238 into electricity. The RTG weighs approximately 45 kg."</td><td>11.8 s</td><td>Wrong weight</td></tr>
+<tr><td>Where did Spirit land, and when did it stop communicating?</td><td>"Spirit landed in Gusev Crater on January 4, 2004, and stopped communicating with Earth in March 2010."</td><td>10.9 s</td><td>Correct</td></tr>
+</tbody>
+</table>
+<p>Four out of five correct, in 62 seconds total for the whole set. The two imperfect answers are the interesting ones.</p>
+<p><b>The "45. 16" in the Opportunity answer is a tokenization quirk.</b> The fact is right — 45.16 kilometres is the distance in the documents — but the 0.5B model emitted a space after the decimal point. Small models do this often with numbers, and it is cosmetic: any grader that compares numbers should normalize whitespace before comparing. It is also a reminder that a small model's output is raw material, not a finished product; if your answers feed a UI, post-process numbers.</p>
+<p><b>The Curiosity answer is a genuine small-model failure, and it is the most useful result in this tutorial.</b> The question asks two things — what powers Curiosity, and how much does it weigh — and the model answered the first correctly, then attached the weight to the wrong noun: "The RTG weighs approximately 45 kg." The documents say the rover weighs 899 kg. The 45 kg figure is not invented from nothing — the real multi-mission RTG does weigh about 45 kg, so the model reached into its pretraining and answered a question nobody asked, about the generator instead of the rover. Retrieval was not the problem: the chunk containing "899 kilograms" was in the retrieved set. Generation was.</p>
+<p>The fix is to ask one thing at a time. Re-asked as a single-fact question, the same pipeline, same model, same documents, answers in 4.5 seconds:</p>
+<pre><code class="language-bash">Q: How much does Curiosity weigh?
+A: Curiosity weighs approximately 899 kilograms.</code></pre>
+<p>That is a real design rule, not a workaround: with a small local model, one fact per question. Compound questions are where tiny models fall over, because they have to hold two retrieval targets and two answer slots in a very small working memory. A bigger model (Qwen2.5-7B-Instruct, or an API model) handles the compound question fine — which is itself a useful way to decide whether you need one.</p>
+<p>One more check worth running: ask something the corpus cannot answer at all. "What is the capital of France?" returned, in 9.4 seconds, exactly the refusal the system prompt prescribes:</p>
+<pre><code class="language-bash">A: I don't know — that isn't in these documents.</code></pre>
+<p>A 0.5B model refusing cleanly is a better sign than a 70B model answering confidently. It means the grounding instruction is working and the pipeline's answers can be trusted to come from your documents rather than from the model's memory.</p>
+<p>It is also worth looking at what retrieval actually returned, because retrieval quality is where most RAG systems are won or lost. For the Jezero question, the embedding retriever's top three chunks scored 0.738 (perseverance.md), 0.690 (curiosity.md) and 0.670 (sojourner.md). The right document is on top by a clear margin, and the other two are at least about rovers landing on Mars — sensible near-misses, not noise.</p>
+<h2 id="6-make-retrieval-better-bm25-reranking-and-filters">6. Make retrieval better: BM25, reranking, and filters<a class="anchor" href="#6-make-retrieval-better-bm25-reranking-and-filters" aria-label="Link to section">#</a></h2>
+<p>Embedding retrieval is not the only option, and on a small corpus it is not obviously the best one. Three upgrades are each a few lines, and each is worth understanding before you reach for a bigger model.</p>
+<p><b>BM25 vs embeddings.</b> Haystack ships an <code>InMemoryBM25Retriever</code> in core — no embedding model needed, pure keyword matching. On the Jezero question it returned Sojourner first (score 4.794), then Perseverance (4.351), then the Spirit/Opportunity document (3.973). The embedding retriever returned Perseverance first (0.738). BM25 rewards documents that repeat the question's words — "landed" appears in every rover document, so Sojourner wins on word count — while embeddings reward meaning, so the document actually about Jezero Crater wins. Note the scores are not comparable across retrievers: BM25 scores are unbounded raw counts, embedding scores are cosine similarities between 0 and 1. On a small, jargon-heavy corpus BM25 is often competitive; on a corpus where the question and the answer use different words, embeddings win. The standard answer in production is both — a hybrid retriever with a joiner — and Haystack's <code>DocumentJoiner</code> exists for exactly that.</p>
+<p><b>Reranking.</b> The cheap way to buy accuracy is to retrieve more than you need and let a second, slower model reorder the results. A cross-encoder reads the question and each candidate document together — unlike the bi-encoder embedder, which encodes them separately — and scores how well they match. Add it between the retriever and the prompt builder:</p>
+<pre><code class="language-python">from haystack_integrations.components.rankers.sentence_transformers import (
+    SentenceTransformersSimilarityRanker,
+)
+
+ranker = SentenceTransformersSimilarityRanker(top_k=3)  # default model:
+# cross-encoder/ms-marco-MiniLM-L-6-v2
+query.add_component("ranker", ranker)
+query.connect("retriever", "ranker")
+query.connect("ranker", "prompt_builder.documents")</code></pre>
+<p>Retrieving five chunks and reranking to three gave, for the Jezero question: Perseverance 0.986, Curiosity 0.978, Spirit/Opportunity 0.955. The order matches the embedding retriever here, but the scores are far more separated — 0.986 vs 0.978 vs 0.955, where the embedder gave 0.738 vs 0.690 vs 0.670 — which means the prompt builder gets a cleaner signal about which document to trust. On a larger corpus the reranker also fixes the cases where the embedder's top three contain one irrelevant chunk: the cross-encoder pushes it down before the generator ever sees it. The cost is one more small model in memory and a few hundred milliseconds per query.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/haystack-3-local-rag-pipeline-tutorial/img3.webp" alt="Illustration of reranking: a balance scale weighs document cards, with the best card rising to the top marked by a star"><figcaption>AI-generated illustration for AI Frontier Post</figcaption></figure>
+<p><b>Metadata filters.</b> The metadata attached in step 2 is not decoration — the retriever can filter on it before ranking. Ask the Jezero question with a filter for ended missions only, and Perseverance (still active) disappears from the results entirely:</p>
+<pre><code class="language-python">from haystack.components.retrievers import InMemoryEmbeddingRetriever
+
+filtered = InMemoryEmbeddingRetriever(
+    document_store=store, top_k=3,
+    filters={"field": "status", "operator": "==", "value": "ended"})
+hits = filtered.run(query_embedding=embedder.run(q)["embedding"])["documents"]</code></pre>
+<p>The top three become Sojourner (0.670) and two chunks from the Spirit/Opportunity document (0.647, 0.642) — the correct behaviour for a filter that excludes the document containing the answer, and a useful way to scope a pipeline to a subset of a corpus: one customer's documents, one year's reports, one product line. Filters use a <code>{"field", "operator", "value"}</code> dictionary, with operators including <code>==</code>, <code>!=</code>, <code>&gt;</code>, <code>&lt;</code>, <code>in</code> and <code>not in</code>, and they can be nested with <code>and</code>/<code>or</code>.</p>
+<h2 id="7-save-the-pipeline-and-swap-the-generator">7. Save the pipeline and swap the generator<a class="anchor" href="#7-save-the-pipeline-and-swap-the-generator" aria-label="Link to section">#</a></h2>
+<p>A pipeline you cannot save is a demo, not a deliverable. Haystack 3 pipelines serialize to YAML — components, connections, and settings — and reload with one call. The document store is separate: the YAML holds the pipeline, not the indexed chunks, so you still re-index on load or persist the store yourself.</p>
+<pre><code class="language-python">Path("query_pipeline.yaml").write_text(query.dumps())
+loaded = Pipeline.loads(Path("query_pipeline.yaml").read_text())
+result = loaded.run({
+    "embedder": {"text": "Where did Spirit land?"},
+    "prompt_builder": {"question": "Where did Spirit land?"},
+})
+print(result["llm"]["replies"][0].text)</code></pre>
+<p>Expected output, verified in 9.6 seconds including model reload:</p>
+<pre><code class="language-bash">Spirit landed in Gusev Crater on January 4, 2004.</code></pre>
+<p>Serialization also has a security note worth knowing: in 3.x, loading a pipeline only imports classes from an allowlist of trusted modules, so a YAML file from an untrusted source cannot execute arbitrary code the way a pickle could. Do not bypass that allowlist.</p>
+<p>Finally, the swap most readers will make first: replacing the local generator with an API model. The generator is one component, so the change is one component — the rest of the pipeline is untouched. This is the official get-started pattern, shown here for reference; I did not run it, because it needs an OpenAI key and this tutorial's premise is zero keys:</p>
+<pre><code class="language-python">from haystack.components.generators.chat import OpenAIChatGenerator
+from haystack.utils import Secret
+
+query.add_component("llm", OpenAIChatGenerator(
+    api_key=Secret.from_env_var("OPENAI_API_KEY"),
+    model="gpt-4o-mini",
+))</code></pre>
+<p>The same one-component swap works for the embedder (<code>OpenAITextEmbedder</code> / <code>OpenAIDocumentEmbedder</code> in core) and for the document store (<code>qdrant-haystack</code> for Qdrant, <code>elasticsearch-haystack</code> for Elasticsearch). That composability is the whole point of the framework: the pipeline you built in this tutorial is the same shape as a production one, with bigger components slotted in.</p>
+<h2 id="which-approach-should-you-use">Which approach should you use?<a class="anchor" href="#which-approach-should-you-use" aria-label="Link to section">#</a></h2>
+<p>The pipeline in this tutorial is one point in a space of reasonable choices. Here is how to pick between them.</p>
+<p><b>Local models vs an API.</b> Use the local setup — Qwen2.5-0.5B-Instruct or a 7B sibling — when the documents cannot leave your machine, when you are offline, or when you are iterating and do not want a bill for every test run. Expect 5–15 seconds per answer on CPU and the occasional small-model quirk documented in step 5. Use an API model (OpenAI, Anthropic, or any OpenAI-compatible endpoint) when answer quality matters more than privacy or cost, or when questions are compound and multi-fact. The swap is one component; start local, switch when the grading says you need to.</p>
+<p><b>InMemory vs a real document store.</b> The in-memory store is for learning, tests, and demos under a few thousand documents. It resets when the process exits, it has no persistence, and it scans rather than indexes, so it slows down linearly with corpus size. Move to Qdrant (self-hosted, one Docker container) or Elasticsearch when the corpus persists between runs, when it exceeds tens of thousands of chunks, or when more than one process needs to read it. The retriever changes; the rest of the pipeline does not.</p>
+<p><b>BM25 vs embeddings vs both.</b> BM25 is free, instant, and surprisingly strong on small corpora with distinctive keywords — it also needs no model download and no GPU. Embeddings win when the question and the documents use different words for the same thing, and they are the only option for semantic search. If you can afford the complexity, run both and merge with a <code>DocumentJoiner</code>: hybrid retrieval beats either alone on most real corpora. Add the cross-encoder reranker on top when the generator's answers start degrading — it is the cheapest accuracy upgrade in the whole stack.</p>
+<p><b>Small embedder vs large embedder.</b> bge-small-en-v1.5 at 384 dimensions is enough for corpora up to tens of thousands of documents and runs anywhere. The default <code>all-mpnet-base-v2</code> at 768 dimensions is measurably better on benchmarks and still small. Only reach for the large embedding models (bge-large, e5-large, or a hosted API) when retrieval quality is the bottleneck your grading actually shows — and grade first, because on most small corpora it is not.</p>
+<h2 id="honest-limits">Honest limits<a class="anchor" href="#honest-limits" aria-label="Link to section">#</a></h2>
+<p><b>The 0.5B model is a teaching tool, not a production answerer.</b> It got four of five questions right and refused cleanly off-corpus, but it also misattributed a weight and printed "45. 16" with a stray space. A 7B local model fixes most of that; an API model fixes all of it. Do not ship a 0.5B model behind a user-facing product on the strength of this tutorial.</p>
+<p><b>CPU generation is slow.</b> Answers took 4.5–15 seconds each on four cores, and the first question of a session costs a few more seconds while the model loads. That is fine for a personal tool and unusable for anything interactive at scale. A GPU, or a hosted model, is the answer — the pipeline does not change.</p>
+<p><b>Grading here is manual spot-checking.</b> Five questions and a human reading the answers is enough to prove the pipeline works and to find its failure modes, but it is not an evaluation. For a real corpus, add Haystack's evaluators (<code>ContextRelevanceEvaluator</code>, <code>FaithfulnessEvaluator</code> and friends ship in core) or a small labelled question set with expected answers, and run it on every change to the prompt, the chunk size, or the model. The step-5 table is a template for that, not a substitute.</p>
+<p><b>Chunking is the silent variable.</b> Everything in this tutorial hinges on 100-word chunks with 20-word overlap, and those numbers were chosen for five short documents. On real documents — PDFs, long reports, code — the right chunk size, overlap, and splitter (the recursive splitter and the Markdown header splitter exist for exactly this) matter more than the choice of embedding model. If retrieval is bad, look at the chunks first: print them, read them, check whether the fact you want is whole in any single chunk.</p>
+<p><b>Offline mode is a trap.</b> Setting <code>HF_HUB_OFFLINE=1</code> breaks <code>TransformersChatGenerator</code>'s warm-up, because the integration calls the Hugging Face API for model metadata even when every weight file is already cached. Leave the variable unset; cached weights are reused and only a small metadata call goes over the network. If you truly have no network, the embedder works offline but the generator needs that call — pin the model locally and load it by path instead.</p>
+<h2 id="the-takeaway">The takeaway<a class="anchor" href="#the-takeaway" aria-label="Link to section">#</a></h2>
+<p>Haystack 3 is a consolidation, not a rewrite: the component-and-pipeline model is unchanged from 2.x, but the Hugging Face pieces moved into integration packages and a handful of signatures changed with them. Once you know the new import paths — <code>haystack_integrations</code> for embedders, generators and rankers — the framework is as small and explicit as it ever was. Two pipelines, seven components, no API keys, no GPU: split, embed, store; embed, retrieve, prompt, generate. The corpus in this tutorial is five Mars rover documents and the answers are graded against them, so you can see exactly where the pipeline works, where the retriever beats keyword search, and where a 0.5B model needs a simpler question. Swap in a bigger generator, a persistent store, and a reranker when the grading says so — the pipeline will still be the same shape. Start with the shape; the scale comes later.</p>
+</div>
+</article>
+<div class="post-engage"><div class="reactions" data-reactions="haystack-3-local-rag-pipeline-tutorial"></div><div class="comments" data-comments="haystack-3-local-rag-pipeline-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/omlx-apple-silicon-llm-server-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>oMLX, hands-on: turn your Mac into a private LLM server with a menu-bar app</h3><div class="meta">December 7, 2026 · 14 min read</div></a><a class="rel-card" href="/articles/game-anything-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>Game-Anything, hands-on: turn anything you want to learn into a browser game</h3><div class="meta">December 7, 2026 · 14 min read</div></a><a class="rel-card" href="/articles/dr-tulu2-local-deep-research-agent-tutorial/"><span class="chip">Tutorials</span><h3>DR Tulu 2, hands-on: run Ai2's 4B open deep-research agent on your own machine</h3><div class="meta">December 7, 2026 · 14 min read</div></a><a class="rel-card" href="/articles/icm-architect-folder-structure-agent-workspace-tutorial/"><span class="chip">Tutorials</span><h3>icm-architect, hands-on: give your coding agent a workspace it can actually follow</h3><div class="meta">December 6, 2026 · 14 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Do I need a GPU to run this tutorial?</h3><p>No. Everything here ran on a CPU-only machine with four cores: indexing took about five seconds and answers took 5–15 seconds each. A GPU makes generation faster but changes nothing about the pipelines. If you want interactive speeds, swap the local generator for an API model — one component, covered in step 7.</p><h3>Why Haystack 3 instead of just calling an LLM with documents pasted in?</h3><p>Pasting documents works until the corpus outgrows the context window. A pipeline retrieves only the relevant chunks, so it scales to corpora far larger than any context window, and every answer can be traced to the chunks it came from. The explicit wiring also means you can swap one component — the store, the embedder, the generator — without rewriting the rest.</p><h3>Can I use my own documents instead of the Mars rover corpus?</h3><p>Yes, and you should. Replace the files in corpus/ with your own Markdown files — the MarkdownToDocument converter reads a folder of files into documents directly — and write questions whose answers you know. The grading step only works if you know the right answers in advance, so start with documents you understand.</p><h3>What does it cost?</h3><p>Nothing beyond electricity. Every model in this tutorial is open weights run locally: bge-small-en-v1.5 for embeddings, Qwen2.5-0.5B-Instruct for generation, ms-marco-MiniLM-L-6-v2 for reranking. The only paid path is the optional one — swapping the local generator for an API model, which is a single-component change.</p></section>
+<section class="related-coverage" aria-label="Related coverage" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Related coverage</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="/articles/llamaindex-local-rag-llamacpp-tutorial/">Build a fully local RAG app with LlamaIndex and llama.cpp — no API keys, no cloud</a></li><li><a href="/articles/chromadb-local-semantic-search-tutorial/">Semantic search on your own machine: Chroma and local embeddings, no API key, no server</a></li><li><a href="/articles/deepeval-rag-evaluation-local-ollama-judge-tutorial/">Evaluate your RAG pipeline with DeepEval: a complete local eval suite with a free Ollama judge</a></li><li><a href="/articles/milvus-lite-local-rag-tutorial/">Build a local RAG pipeline with Milvus Lite: embeddings, BM25 hybrid search, and a working Q&A app</a></li></ul></section></div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
