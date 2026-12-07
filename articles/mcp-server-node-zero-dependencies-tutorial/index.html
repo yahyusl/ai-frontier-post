@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Build an MCP server with zero dependencies: raw JSON-RPC over stdio in plain Node.js — AI Frontier Post</title>
+<meta name="description" content="No SDK, no npm install, no framework: a complete Model Context Protocol server in one Node.js file, speaking raw JSON-RPC 2.0 over stdio. We build it, test it against the 2025-06-18 spec, and wire it into Claude Code.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/mcp-server-node-zero-dependencies-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Build an MCP server with zero dependencies: raw JSON-RPC over stdio in plain Node.js">
+<meta property="og:description" content="No SDK, no npm install, no framework: a complete Model Context Protocol server in one Node.js file, speaking raw JSON-RPC 2.0 over stdio. We build it, test it against the 2025-06-18 spec, and wire it into Claude Code.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/mcp-server-node-zero-dependencies-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/mcp-server-node-zero-dependencies-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-06">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Build an MCP server with zero dependencies: raw JSON-RPC over stdio in plain Node.js", "description": "No SDK, no npm install, no framework: a complete Model Context Protocol server in one Node.js file, speaking raw JSON-RPC 2.0 over stdio. We build it, test it against the 2025-06-18 spec, and wire it into Claude Code.", "datePublished": "2026-12-06", "dateModified": "2026-12-06", "author": {"@type": "Person", "name": "Priya Nair", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/mcp-server-node-zero-dependencies-tutorial/"}, "image": "https://aifrontierpost.com/articles/mcp-server-node-zero-dependencies-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Do I need to install anything to build this server?", "acceptedAnswer": {"@type": "Answer", "text": "No. The server uses only Node.js built-ins: readline, fs, path and url. There is no npm install anywhere in this tutorial, no SDK and no framework. You need Node.js 18 or later; everything here was verified on Node.js 24.22.1."}}, {"@type": "Question", "name": "Does this server work with MCP clients other than Claude Code?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, with any client that speaks the standard stdio transport. The server implements the 2025-06-18 specification: the initialize handshake, version negotiation, tools, resources and prompts, and the standard JSON-RPC error codes. A client that follows the same specification can talk to it without knowing anything about this tutorial."}}, {"@type": "Question", "name": "Why stdio instead of HTTP?", "acceptedAnswer": {"@type": "Answer", "text": "Stdio is the right transport for a local server: the client spawns the server as a subprocess, the two talk over pipes, and there is no port to open, no URL to protect and no authentication surface. Streamable HTTP is the transport for remote servers with many clients; it adds sessions and headers, and it is the wrong default for a personal tool on your own machine."}}, {"@type": "Question", "name": "What happens if my server prints something to stdout?", "acceptedAnswer": {"@type": "Answer", "text": "It breaks the protocol. Stdout must carry nothing but JSON-RPC messages, one per line; a stray console.log line is not valid JSON, so the client fails to parse the stream and the session dies. Log to stderr instead, as this tutorial's log() helper does. That rule is the single most common bug in hand-written MCP servers."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Build an MCP server with zero dependencies: raw JSON-RPC over stdio in plain Node.js</h1>
+<p class="lede">No SDK, no npm install, no framework: a complete Model Context Protocol server in one Node.js file, speaking raw JSON-RPC 2.0 over stdio. We build it, test it against the 2025-06-18 spec, and wire it into Claude Code.</p>
+<div class="byline"><span class="avatar">PN</span><span class="who"><b>Priya Nair</b><span>Research Editor · December 6, 2026 · 16 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> A working MCP server in one file and about 300 lines of plain Node.js, using only built-in modules. It serves three tools, two resources and one prompt over the stdio transport, stores notes in a JSON file, and answers the full lifecycle &mdash; initialize, tools/list, tools/call, resources/read, prompts/get &mdash; with the standard error codes. A 32-assertion test harness passes on Node.js 24.22.1 with zero packages installed.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>Why now:</b> MCP turned two in November 2026 and the ecosystem is now mostly SDK-first; almost every tutorial starts from a framework. Building the server by hand, once, is the fastest way to understand what the SDKs do for you &mdash; and what breaks when they don&rsquo;t.</li><li><b>Install:</b> nothing. Node.js 18 or later (verified on 24.22.1). No npm install, no SDK, no account, no API key, no network.</li><li><b>Verified here:</b> the full lifecycle plus every method and the negative cases (unknown tool, unknown method, malformed JSON, requests before initialize) ran against the real server; 32 checks, 32 passed. The Claude Code wiring step is documented from Anthropic&rsquo;s docs, not executed here &mdash; no Claude Code subscription exists in the sandbox.</li><li><b>Cost:</b> free. The server is yours, the code is yours, and it runs on your machine.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/mcp-server-node-zero-dependencies-tutorial/cover.webp" alt="A laptop running a small local server exchanges glowing message envelopes with a coding agent"></figure>
+<div class="article-body">
+<p>The Model Context Protocol is, at its core, a very small idea: a client and a server exchange JSON messages, and the server exposes tools, resources and prompts the client&rsquo;s model can use. The protocol specification for the 2025-06-18 version fits in a handful of pages, and the stdio transport &mdash; the one local servers use &mdash; is one JSON object per line on standard input and output. That is the whole wire. Everything else in the ecosystem &mdash; the TypeScript SDK, the Python SDK, FastMCP, the clients &mdash; is convenience layered on top of that idea.</p>
+<p>Convenience is good, and this blog has covered the SDK route before. But convenience hides the protocol, and hidden protocols become black boxes: when a tool call fails, when a client refuses to connect, when a server logs something odd, you are debugging a system you have never seen. Building a server by hand, once, fixes that. You learn the handshake, the message shapes, the error codes and the one rule that breaks everything (never write to stdout), and after that every SDK is legible: you know exactly what it is doing for you.</p>
+<p>This tutorial builds <code>dev-notes</code>, a small notes server: three tools (<code>add_note</code>, <code>search_notes</code>, <code>list_notes</code>), a resource that exposes all notes at <code>notes://all</code> plus one note per URI, and a prompt that asks the model to summarize the most recent notes. Notes live in a <code>notes.json</code> file next to the server. One file, about 300 lines, zero dependencies, and every line in this article is the line that ran in verification.</p>
+<h2 id="what-youll-need">What you&rsquo;ll need<a class="anchor" href="#what-youll-need" aria-label="Link to section">#</a></h2>
+<ul>
+<li><b>Node.js 18 or later.</b> Everything below ran on Node.js 24.22.1. Check yours with <code>node --version</code>. No npm install is needed at any point in this tutorial.</li>
+<li><b>A text editor and a terminal.</b> The server is a single file, <code>server.mjs</code>, in a folder of your choice.</li>
+<li><b>About 30 minutes.</b> Most of that is reading; the server itself is short.</li>
+<li><b>Optional: a Claude Code subscription</b> for the last step, where the server is wired into a real client. The server itself needs no account, no key and no network, and every step before that one runs without it.</li>
+</ul>
+<h2 id="1-the-protocol-in-60-seconds">1. The protocol in 60 seconds<a class="anchor" href="#1-the-protocol-in-60-seconds" aria-label="Link to section">#</a></h2>
+<p>MCP is JSON-RPC 2.0 over a transport. On stdio, the transport is two pipes: the client writes JSON objects, one per line, to the server&rsquo;s stdin, and reads one JSON object per line from the server&rsquo;s stdout. Three message shapes cover everything:</p>
+<ul>
+<li><b>Request:</b> <code>{&quot;jsonrpc&quot;: &quot;2.0&quot;, &quot;id&quot;: 1, &quot;method&quot;: &quot;tools/list&quot;}</code> &mdash; has an <code>id</code>, and expects a response with the same <code>id</code>.</li>
+<li><b>Response:</b> <code>{&quot;jsonrpc&quot;: &quot;2.0&quot;, &quot;id&quot;: 1, &quot;result&quot;: {...}}</code> or <code>{&quot;jsonrpc&quot;: &quot;2.0&quot;, &quot;id&quot;: 1, &quot;error&quot;: {&quot;code&quot;: -32601, &quot;message&quot;: &quot;Method not found&quot;}}</code>.</li>
+<li><b>Notification:</b> <code>{&quot;jsonrpc&quot;: &quot;2.0&quot;, &quot;method&quot;: &quot;notifications/initialized&quot;}</code> &mdash; no <code>id</code>, no response, ever.</li>
+</ul>
+<p>The lifecycle is a fixed handshake. The client sends <code>initialize</code> with its protocol version, its capabilities and its client info. The server replies with the version it will speak, its capabilities and its server info. The client then sends the <code>notifications/initialized</code> notification, and only then may it call anything else. Before initialization completes, only <code>ping</code> is allowed. The server in this tutorial enforces that: a request before <code>initialize</code> gets error <code>-32600</code>.</p>
+<p>Version negotiation is part of the handshake. The client asks for a version; the server echoes it back if it supports it, and otherwise replies with a version it does support. Our server supports <code>2025-06-18</code> and <code>2025-03-26</code>, and answers with the requested version when it is one of those, the latest otherwise.</p>
+<p>The error codes are the JSON-RPC standard ones plus one MCP-specific code. Worth memorizing, because they are the whole debugging vocabulary:</p>
+<pre><code class="language-text">-32700  Parse error        (a line is not valid JSON)
+-32600  Invalid Request    (not a valid request, or sent before initialize)
+-32601  Method not found   (unknown method name)
+-32602  Invalid params     (unknown tool/prompt, or a bad argument)
+-32603  Internal error     (the server failed while handling a valid call)
+-32002  Resource not found (MCP-specific: the URI does not exist)</code></pre>
+<p>And three transport rules, which the spec states plainly and which this server follows exactly. First, a message is one line: JSON objects must not contain embedded newlines. Second, the server may log to stderr, and must never write anything but MCP messages to stdout &mdash; a stray log line is not valid JSON, so the client&rsquo;s parser fails and the session dies. Third, the client must not write anything but MCP messages to the server&rsquo;s stdin. Shutdown is equally simple: the client closes the server&rsquo;s input stream, waits, and then sends SIGTERM and SIGKILL if it has to.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/mcp-server-node-zero-dependencies-tutorial/img2.webp" alt="A client application connected by two pipes to a server with three modules and a database below it"><figcaption>Illustration: AI Frontier Post. The architecture: one client, two pipes (stdin and stdout), one server process, three tools, and a JSON file for storage.</figcaption></figure>
+<h2 id="2-the-skeleton">2. The skeleton: storage, helpers, and the stderr rule<a class="anchor" href="#2-the-skeleton" aria-label="Link to section">#</a></h2>
+<p>Create a folder and the server file. Every code block from here on is a section of the same file, <code>server.mjs</code>, in order &mdash; assemble them top to bottom and you have the complete server that was verified for this tutorial.</p>
+<pre><code class="language-bash">mkdir mcp-server &amp;&amp; cd mcp-server
+touch server.mjs</code></pre>
+<p>The first section is imports, constants, storage, and the small helpers everything else uses. Note the imports: <code>node:readline</code>, <code>node:fs/promises</code>, <code>node:fs</code>, <code>node:path</code>, <code>node:url</code> &mdash; all built-ins, all shipped with Node. There is no <code>package.json</code> in this project because there is nothing to install.</p>
+<pre><code class="language-javascript">// dev-notes: a zero-dependency MCP server in plain Node.js.
+// Implements the MCP 2025-06-18 spec over stdio using only Node built-ins:
+// JSON-RPC 2.0 messages, one per line, on stdin/stdout. Logs go to stderr.
+// Tools: add_note, search_notes, list_notes (backed by notes.json).
+// Resource: notes://all + template notes://note/{id}.
+// Prompt: summarize-notes (argument: count, default 5).
+import { createInterface } from "node:readline";
+import { readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const PROTOCOL_VERSION = "2025-06-18";
+const SUPPORTED_VERSIONS = ["2025-06-18", "2025-03-26"];
+const SERVER_NAME = "dev-notes";
+const SERVER_VERSION = "1.0.0";
+
+const NOTES_FILE =
+  process.env.NOTES_FILE ||
+  join(dirname(fileURLToPath(import.meta.url)), "notes.json");
+
+let initialized = false;
+
+function log(...args) {
+  // stderr only: stdout must carry nothing but MCP messages.
+  console.error(`[${SERVER_NAME}]`, ...args);
+}
+
+async function loadNotes() {
+  if (!existsSync(NOTES_FILE)) return [];
+  const raw = await readFile(NOTES_FILE, "utf8");
+  const parsed = JSON.parse(raw);
+  if (!Array.isArray(parsed)) throw new Error("notes file is not an array");
+  return parsed;
+}
+
+async function saveNotes(notes) {
+  await writeFile(NOTES_FILE, JSON.stringify(notes, null, 2) + "\n", "utf8");
+}
+
+function renderNote(n) {
+  return `# ${n.id} — ${n.title}\n${n.body}\n(created ${n.createdAt})`;
+}
+
+function errorResponse(id, code, message) {
+  return { jsonrpc: "2.0", id, error: { code, message } };
+}
+
+function resultResponse(id, result) {
+  return { jsonrpc: "2.0", id, result };
+}
+
+function textResult(text, structured) {
+  const result = { content: [{ type: "text", text }] };
+  if (structured !== undefined) result.structuredContent = structured;
+  return result;
+}
+
+function errorResult(text) {
+  return { content: [{ type: "text", text }], isError: true };
+}
+
+function isRecord(v) {
+  return typeof v === "object" &amp;&amp; v !== null &amp;&amp; !Array.isArray(v);
+}
+
+function requireString(args, field) {
+  if (!isRecord(args) || typeof args[field] !== "string" || args[field].length === 0) {
+    throw Object.assign(new Error(`"${field}" is required and must be a non-empty string`), { code: -32602 });
+  }
+  return args[field];
+}</code></pre>
+<p>Four decisions in this section deserve a sentence each. First, <code>NOTES_FILE</code> defaults to <code>notes.json</code> next to the server file, but an environment variable overrides it &mdash; that is what lets the test harness in step 7 point the server at a throwaway file. Second, <code>log()</code> writes to <code>console.error</code>, never <code>console.log</code>: stderr is the only safe place for a server&rsquo;s own chatter, because stdout is the protocol. Third, <code>textResult()</code> returns both a human-readable text block and, when given, a <code>structuredContent</code> object &mdash; the spec says a tool that returns structured data should also serialize it as JSON in a text block, so clients that only read text still get the data. Fourth, <code>requireString()</code> throws an error object carrying a numeric <code>code</code>, which the dispatcher later turns into a JSON-RPC error &mdash; validation failures become <code>-32602</code> responses instead of crashes.</p>
+<h2 id="3-tools">3. Tools: three definitions and one dispatcher<a class="anchor" href="#3-tools" aria-label="Link to section">#</a></h2>
+<p>Tools are the reason most MCP servers exist: named functions with a JSON Schema describing their arguments, which the model can call. The server advertises them in <code>tools/list</code> and executes them in <code>tools/call</code>. Three tools are enough to show every pattern: one that writes (<code>add_note</code>), one that filters (<code>search_notes</code>), and one that paginates (<code>list_notes</code>).</p>
+<pre><code class="language-javascript">const TOOLS = [
+  {
+    name: "add_note",
+    title: "Add a note",
+    description: "Save a short note with a title and body. Returns the note id.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Short title for the note" },
+        body: { type: "string", description: "Note body, plain text" },
+      },
+      required: ["title", "body"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "search_notes",
+    title: "Search notes",
+    description: "Case-insensitive substring search over note titles and bodies.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Substring to look for" },
+      },
+      required: ["query"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "list_notes",
+    title: "List notes",
+    description: "List the most recent notes, newest first.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        limit: { type: "number", description: "Maximum notes to return (default 10)" },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+];
+
+async function callTool(name, args) {
+  if (name === "add_note") {
+    const title = requireString(args, "title");
+    const body = requireString(args, "body");
+    const notes = await loadNotes();
+    const id = `n${Date.now().toString(36)}${notes.length + 1}`;
+    const note = { id, title, body, createdAt: new Date().toISOString() };
+    notes.push(note);
+    await saveNotes(notes);
+    return textResult(`Saved note ${id}: ${title}`, { id, title, createdAt: note.createdAt });
+  }
+  if (name === "search_notes") {
+    const query = requireString(args, "query").toLowerCase();
+    const notes = await loadNotes();
+    const hits = notes.filter(
+      (n) =&gt; n.title.toLowerCase().includes(query) || n.body.toLowerCase().includes(query),
+    );
+    if (hits.length === 0) return textResult(`No notes match "${query}".`);
+    return textResult(hits.map(renderNote).join("\n\n"), { count: hits.length });
+  }
+  if (name === "list_notes") {
+    const limit = args &amp;&amp; args.limit !== undefined ? args.limit : 10;
+    if (typeof limit !== "number" || !Number.isInteger(limit) || limit &lt; 1) {
+      throw Object.assign(new Error('"limit" must be a positive integer'), { code: -32602 });
+    }
+    const notes = await loadNotes();
+    const recent = [...notes].reverse().slice(0, limit);
+    if (recent.length === 0) return textResult("No notes yet. Use add_note to save one.");
+    return textResult(recent.map(renderNote).join("\n\n"), { count: recent.length });
+  }
+  throw Object.assign(new Error(`Unknown tool: ${name}`), { code: -32602 });
+}</code></pre>
+<p>A tool definition has four parts that matter. <code>name</code> is the identifier the client calls; keep it lowercase with underscores. <code>description</code> is what the model reads when deciding whether to call it &mdash; write it for the model, not for a human: what the tool does, and what it returns. <code>inputSchema</code> is a JSON Schema object: the properties, their types, which are required, and <code>additionalProperties: false</code> so stray arguments are rejected rather than silently ignored. And <code>annotations</code> are hints for clients: <code>readOnlyHint</code> says whether the tool changes state, <code>destructiveHint</code> whether it destroys things, <code>idempotentHint</code> whether calling it twice has the same effect as once, and <code>openWorldHint</code> whether it touches the outside world. They are hints, not enforcement &mdash; a client may ignore them &mdash; but honest annotations make your server a better citizen: <code>search_notes</code> and <code>list_notes</code> are read-only and idempotent, <code>add_note</code> is neither.</p>
+<p>The results follow the spec&rsquo;s shape. <code>add_note</code> returns a text block (&ldquo;Saved note &hellip;&rdquo;) plus a <code>structuredContent</code> object with the id, title and timestamp, so a client can use the id programmatically. <code>list_notes</code> and <code>search_notes</code> return rendered text plus a <code>count</code>. Note what <code>callTool</code> does not do: it never returns an <code>isError</code> result here. Tool execution errors &mdash; a tool that ran and failed &mdash; are reported as a result with <code>isError: true</code>; protocol errors &mdash; an unknown tool, a missing argument &mdash; are reported as JSON-RPC errors with a code. This server treats a missing argument and an unknown tool as protocol errors (<code>-32602</code>), which is the common choice for a server that validates before executing. Either convention works; mixing them at random does not, so pick one and keep it.</p>
+<h2 id="4-resources-and-prompts">4. Resources and prompts: data the client can read, templates it can reuse<a class="anchor" href="#4-resources-and-prompts" aria-label="Link to section">#</a></h2>
+<p>Tools let the model act. Resources let it read: a URI the client can fetch, like a file the server owns. Prompts are reusable message templates: the client asks for one by name, and the server returns the messages to insert into the conversation. Both are small additions once the tool machinery exists, because they reuse the same storage and the same error plumbing.</p>
+<pre><code class="language-javascript">async function readResource(uri) {
+  if (uri === "notes://all") {
+    const notes = await loadNotes();
+    const text = notes.length === 0 ? "No notes yet." : notes.map(renderNote).join("\n\n");
+    return { contents: [{ uri, mimeType: "text/plain", text }] };
+  }
+  const m = /^notes:\/\/note\/([^/]+)$/.exec(uri);
+  if (m) {
+    const notes = await loadNotes();
+    const note = notes.find((n) =&gt; n.id === m[1]);
+    if (!note) throw Object.assign(new Error(`Resource not found: ${uri}`), { code: -32002 });
+    return { contents: [{ uri, mimeType: "text/plain", text: renderNote(note) }] };
+  }
+  throw Object.assign(new Error(`Resource not found: ${uri}`), { code: -32002 });
+}
+
+async function getPrompt(name, args) {
+  if (name !== "summarize-notes") {
+    throw Object.assign(new Error(`Unknown prompt: ${name}`), { code: -32602 });
+  }
+  const count = args &amp;&amp; args.count !== undefined ? args.count : 5;
+  if (typeof count !== "number" || !Number.isInteger(count) || count &lt; 1) {
+    throw Object.assign(new Error('"count" must be a positive integer'), { code: -32602 });
+  }
+  const notes = await loadNotes();
+  const recent = [...notes].reverse().slice(0, count);
+  const body = recent.length === 0 ? "No notes yet." : recent.map(renderNote).join("\n\n");
+  return {
+    description: "Summarize the most recent notes",
+    messages: [
+      {
+        role: "user",
+        content: {
+          type: "text",
+          text: `Summarize these ${recent.length} most recent notes in 3 bullet points or fewer:\n\n${body}`,
+        },
+      },
+    ],
+  };
+}</code></pre>
+<p>Resources have URIs, and this server invents its own scheme, <code>notes://</code>, which the spec explicitly allows &mdash; custom schemes are valid as long as they follow RFC 3986. <code>notes://all</code> is a fixed resource; <code>notes://note/{id}</code> is a template, listed under <code>resources/templates/list</code>, that the client fills in with a real id. A read of a missing id is the one place the MCP-specific error appears: <code>-32002</code>, resource not found. Note the <code>mimeType</code> on every returned content block: <code>text/plain</code> here, because the notes are plain text. A server returning images would use <code>image/png</code> with base64 data in a <code>blob</code> field instead of <code>text</code>.</p>
+<p>Prompts are the subtlest of the three primitives, because they do not do anything themselves. <code>summarize-notes</code> returns a single user-role message containing the most recent notes and an instruction to summarize them in three bullets or fewer. The server does not summarize anything &mdash; the model does, when the client inserts that message into the conversation. The prompt is a template with an argument (<code>count</code>, default 5) and validation, exactly like a tool. A prompt that returns an assistant-role message is equally valid; the role describes who the message is from in the conversation the client is building.</p>
+<h2 id="5-the-dispatcher">5. The dispatcher: initialize, ping, and the method table<a class="anchor" href="#5-the-dispatcher" aria-label="Link to section">#</a></h2>
+<p><code>handleRequest()</code> is the heart of the server: one function, one <code>switch</code>, every method the server speaks. It runs after the main loop has parsed a line and confirmed it is a request with an id. Read it top to bottom: the two methods that are allowed before initialization, the guard that rejects everything else until <code>initialize</code> has completed, and then the method table.</p>
+<pre><code class="language-javascript">async function handleRequest(msg) {
+  const { id, method, params } = msg;
+
+  if (method === "initialize") {
+    const requested = params &amp;&amp; params.protocolVersion;
+    const version = SUPPORTED_VERSIONS.includes(requested) ? requested : PROTOCOL_VERSION;
+    initialized = true;
+    return resultResponse(id, {
+      protocolVersion: version,
+      capabilities: {
+        tools: { listChanged: false },
+        resources: { subscribe: false, listChanged: false },
+        prompts: { listChanged: false },
+      },
+      serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
+    });
+  }
+
+  if (method === "ping") return resultResponse(id, {});
+
+  // Per the lifecycle spec, only ping is allowed before initialize completes.
+  if (!initialized) {
+    return errorResponse(id, -32600, "Not initialized: send initialize first");
+  }
+
+  switch (method) {
+    case "tools/list":
+      return resultResponse(id, { tools: TOOLS });
+    case "tools/call": {
+      if (!isRecord(params) || typeof params.name !== "string") {
+        return errorResponse(id, -32602, '"name" is required and must be a string');
+      }
+      try {
+        return resultResponse(id, await callTool(params.name, params.arguments || {}));
+      } catch (err) {
+        if (err &amp;&amp; typeof err.code === "number") return errorResponse(id, err.code, err.message);
+        log("tools/call failed:", err);
+        return errorResponse(id, -32603, `Internal error: ${err.message}`);
+      }
+    }
+    case "resources/list":
+      return resultResponse(id, {
+        resources: [
+          {
+            uri: "notes://all",
+            name: "All notes",
+            description: "Every saved note, rendered as plain text",
+            mimeType: "text/plain",
+          },
+        ],
+      });
+    case "resources/templates/list":
+      return resultResponse(id, {
+        resourceTemplates: [
+          {
+            uriTemplate: "notes://note/{id}",
+            name: "Single note",
+            description: "One note by id",
+            mimeType: "text/plain",
+          },
+        ],
+      });
+    case "resources/read": {
+      if (!isRecord(params) || typeof params.uri !== "string") {
+        return errorResponse(id, -32602, '"uri" is required and must be a string');
+      }
+      try {
+        return resultResponse(id, await readResource(params.uri));
+      } catch (err) {
+        if (err &amp;&amp; typeof err.code === "number") return errorResponse(id, err.code, err.message);
+        log("resources/read failed:", err);
+        return errorResponse(id, -32603, `Internal error: ${err.message}`);
+      }
+    }
+    case "prompts/list":
+      return resultResponse(id, {
+        prompts: [
+          {
+            name: "summarize-notes",
+            description: "Summarize the most recent notes in 3 bullets or fewer",
+            arguments: [{ name: "count", description: "How many recent notes to include (default 5)", required: false }],
+          },
+        ],
+      });
+    case "prompts/get": {
+      if (!isRecord(params) || typeof params.name !== "string") {
+        return errorResponse(id, -32602, '"name" is required and must be a string');
+      }
+      try {
+        return resultResponse(id, await getPrompt(params.name, params.arguments || {}));
+      } catch (err) {
+        if (err &amp;&amp; typeof err.code === "number") return errorResponse(id, err.code, err.message);
+        log("prompts/get failed:", err);
+        return errorResponse(id, -32603, `Internal error: ${err.message}`);
+      }
+    }
+    default:
+      return errorResponse(id, -32601, `Method not found: ${method}`);
+  }
+}</code></pre>
+<p>Three things to notice. First, version negotiation in <code>initialize</code>: the server echoes the requested version if it is in <code>SUPPORTED_VERSIONS</code>, and otherwise answers with the latest it knows. A client asking for <code>2025-03-26</code> gets <code>2025-03-26</code> back; a client asking for a version from the future gets <code>2025-06-18</code>. Second, the capabilities object: <code>tools</code>, <code>resources</code> and <code>prompts</code>, each with <code>listChanged: false</code> &mdash; that flag tells the client the server will not send a notification when its lists change, so the client should not wait for one. Third, the error discipline: every handler that can fail is wrapped in try/catch, and a caught error with a numeric code becomes that code, while anything else becomes <code>-32603</code> internal error. Nothing in this function throws to the top level, because an uncaught throw would kill the process and drop the session.</p>
+<h2 id="6-the-main-loop">6. The main loop: reading the wire, one line at a time<a class="anchor" href="#6-the-main-loop" aria-label="Link to section">#</a></h2>
+<p>The last section is the loop itself: read stdin line by line, parse, classify, dispatch, and write the response as one line on stdout. Plus the shutdown handlers, which matter more than they look: Claude Code stops stdio servers with SIGINT, then SIGTERM after 100 ms, then SIGKILL after 400 ms, so a server that ignores signals gets killed mid-write. Ours exits cleanly on either signal.</p>
+<pre><code class="language-javascript">const rl = createInterface({ input: process.stdin, terminal: false });
+
+rl.on("line", (line) =&gt; {
+  if (line.trim() === "") return;
+  let msg;
+  try {
+    msg = JSON.parse(line);
+  } catch {
+    // Parse error: JSON-RPC -32700, id null (no valid id could be read).
+    process.stdout.write(JSON.stringify(errorResponse(null, -32700, "Parse error")) + "\n");
+    return;
+  }
+  if (!isRecord(msg) || typeof msg.method !== "string") {
+    process.stdout.write(JSON.stringify(errorResponse(msg &amp;&amp; msg.id !== undefined ? msg.id : null, -32600, "Invalid Request")) + "\n");
+    return;
+  }
+  if (msg.id === undefined) {
+    // Notification (e.g. notifications/initialized): no response.
+    return;
+  }
+  handleRequest(msg)
+    .then((res) =&gt; process.stdout.write(JSON.stringify(res) + "\n"))
+    .catch((err) =&gt; {
+      log("unhandled error:", err);
+      process.stdout.write(JSON.stringify(errorResponse(msg.id, -32603, "Internal error")) + "\n");
+    });
+});
+
+// Claude Code stops stdio servers with SIGINT then SIGTERM; exit cleanly.
+for (const sig of ["SIGINT", "SIGTERM"]) {
+  process.on(sig, () =&gt; {
+    log(`received ${sig}, shutting down`);
+    process.exit(0);
+  });
+}
+
+log(`${SERVER_NAME} v${SERVER_VERSION} listening on stdio (protocol ${PROTOCOL_VERSION})`);</code></pre>
+<p>Walk through the classification, because it is the protocol in miniature. A blank line is skipped. A line that is not valid JSON gets a parse error, <code>-32700</code>, with <code>id: null</code> &mdash; null because no valid id could be read from a line that did not parse. A parsed value that is not an object, or has no string <code>method</code>, is an invalid request, <code>-32600</code>. A message with no <code>id</code> is a notification &mdash; <code>notifications/initialized</code> is the one you will see &mdash; and it gets no response at all; answering a notification is a protocol violation. Everything else is a request: dispatch it, and write the single-line JSON response to stdout. Responses are written with <code>process.stdout.write</code>, not <code>console.log</code>, for the same reason <code>log()</code> uses <code>console.error</code>: the output stream is the protocol, and nothing but the protocol may touch it.</p>
+<p>One behavior worth knowing before you test: the handlers are async, so responses can arrive in a different order than the requests were sent. That is legal &mdash; JSON-RPC matches responses to requests by <code>id</code>, not by order &mdash; but it means your client must match by <code>id</code> and never assume the next line on stdout answers the last request it sent. You will see this in the test output in the next step.</p>
+<h2 id="7-test-it-on-the-wire">7. Test it on the wire<a class="anchor" href="#7-test-it-on-the-wire" aria-label="Link to section">#</a></h2>
+<p>First, a syntax check. Then the most instructive test there is: talk to the server by hand, with <code>printf</code> feeding it JSON lines. No client, no SDK &mdash; just the wire, exactly as a client would see it.</p>
+<pre><code class="language-bash">node --check server.mjs &amp;&amp; echo OK</code></pre>
+<p>Start with <code>initialize</code> and <code>tools/list</code>. Every session opens this way, so get used to the shape:</p>
+<pre><code class="language-bash">printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"wire-demo","version":"1.0.0"}}}' \
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+  | node server.mjs 2&gt;/dev/null</code></pre>
+<p>Expected output &mdash; the initialize response in full, then the tools list (trimmed here; the real reply carries the three full tool definitions from step 3):</p>
+<pre><code class="language-json">{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false},"resources":{"subscribe":false,"listChanged":false},"prompts":{"listChanged":false}},"serverInfo":{"name":"dev-notes","version":"1.0.0"}}}
+{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"add_note", ...}, {"name":"search_notes", ...}, {"name":"list_notes", ...}]}}</code></pre>
+<p>Now save a note and read it back. Each command below is its own server process &mdash; the server keeps no state in memory between runs, only the <code>notes.json</code> file &mdash; so each one opens with <code>initialize</code> and the <code>notifications/initialized</code> notification first. That is also why the guard in step 5 matters: send a <code>tools/call</code> to a fresh process without initializing, and you get <code>-32600</code> back, as verified below.</p>
+<pre><code class="language-bash">printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"wire-demo","version":"1.0.0"}}}' \
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"add_note","arguments":{"title":"Wire note","body":"Sent by hand, not by an SDK."}}}' \
+  | node server.mjs 2&gt;/dev/null</code></pre>
+<pre><code class="language-json">{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"Saved note nmxciz8se1: Wire note"}],"structuredContent":{"id":"nmxciz8se1","title":"Wire note","createdAt":"2026-12-07T00:21:38.750Z"}}}</code></pre>
+<p>Your note id and timestamp will differ &mdash; the id is derived from the current time &mdash; but the shape is the same: a text block for humans, a <code>structuredContent</code> object for programs. Read it back:</p>
+<pre><code class="language-bash">printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"wire-demo","version":"1.0.0"}}}' \
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+  '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"list_notes","arguments":{"limit":5}}}' \
+  | node server.mjs 2&gt;/dev/null</code></pre>
+<pre><code class="language-json">{"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":"# nmxciz8se1 — Wire note\nSent by hand, not by an SDK.\n(created 2026-12-07T00:21:38.750Z)"}],"structuredContent":{"count":1}}}</code></pre>
+<p>And the error paths, which are as much a part of the protocol as the happy path. Three bad requests in one session &mdash; a missing argument, an unknown method, an unknown prompt:</p>
+<pre><code class="language-bash">printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"wire-demo","version":"1.0.0"}}}' \
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+  '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"add_note","arguments":{"title":"No body"}}}' \
+  '{"jsonrpc":"2.0","id":6,"method":"tools/bogus"}' \
+  '{"jsonrpc":"2.0","id":7,"method":"prompts/get","params":{"name":"nope","arguments":{}}}' \
+  | node server.mjs 2&gt;/dev/null</code></pre>
+<pre><code class="language-json">{"jsonrpc":"2.0","id":6,"error":{"code":-32601,"message":"Method not found: tools/bogus"}}
+{"jsonrpc":"2.0","id":5,"error":{"code":-32602,"message":"\"body\" is required and must be a non-empty string"}}
+{"jsonrpc":"2.0","id":7,"error":{"code":-32602,"message":"Unknown prompt: nope"}}</code></pre>
+<p>Notice the order: the reply for <code>id</code> 6 arrived before the reply for <code>id</code> 5. The handlers are async, so responses leave in completion order, not request order &mdash; exactly the behavior step 6 warned about, and the reason clients match by <code>id</code>. The error codes are the ones from the table in step 1: <code>-32601</code> for the unknown method, <code>-32602</code> for the bad argument and the unknown prompt.</p>
+<p>Beyond these hand-run sessions, the server was verified with a 32-assertion test harness &mdash; a minimal client, also written in plain Node.js, that spawns the server, runs the full lifecycle, and checks every method and every negative case: the pre-initialize guard, the initialize response and capabilities, <code>ping</code>, all three tools, the resource list and reads including the <code>-32002</code> case, the prompt list and get including the unknown-prompt case, the unknown-method and malformed-JSON cases, the <code>notes.json</code> file on disk holding both notes, and a clean exit with code 0 when stdin closes. All 32 checks passed on Node.js 24.22.1, with no packages installed. The harness is a test client, not a production one: it proves the server speaks the specification, not that it interoperates with the official SDKs &mdash; that distinction is in the limits section below.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/mcp-server-node-zero-dependencies-tutorial/img3.webp" alt="Message envelopes circulating between a laptop and a server rack in a request-response cycle"><figcaption>Illustration: AI Frontier Post. The request-response cycle: every request carries an id, every response carries the same id back, and notifications get no reply.</figcaption></figure>
+<h2 id="8-wire-it-into-claude-code">8. Wire it into Claude Code<a class="anchor" href="#8-wire-it-into-claude-code" aria-label="Link to section">#</a></h2>
+<p>A server you can only talk to with <code>printf</code> is a demonstration. The point of MCP is that a real client drives it, so the last step is wiring <code>dev-notes</code> into Claude Code, which speaks the stdio transport natively. Two ways to register it; the project file is the one to use for a server that belongs to one project.</p>
+<p>Create a <code>.mcp.json</code> file in your project root. Use the absolute path to your server &mdash; Claude Code spawns it as a subprocess, so a relative path will resolve against the wrong directory:</p>
+<pre><code class="language-json">{
+  "mcpServers": {
+    "dev-notes": {
+      "command": "node",
+      "args": ["/absolute/path/to/mcp-server/server.mjs"],
+      "env": {}
+    }
+  }
+}</code></pre>
+<p>Or register it from the command line. The <code>--</code> separates Claude Code&rsquo;s own options from the server command:</p>
+<pre><code class="language-bash">claude mcp add dev-notes -- node /absolute/path/to/mcp-server/server.mjs</code></pre>
+<p>Check the registration with <code>claude mcp get dev-notes</code>, or inside Claude Code with <code>/mcp</code>, which shows the connection status of every configured server. Project-scoped servers need an interactive approval the first time &mdash; Claude Code asks before it lets a project file start a process on your machine &mdash; and <code>claude mcp reset-project-choices</code> clears those approvals if you need to re-decide. Once connected, try: &ldquo;save a note titled Groceries with the body buy oat milk&rdquo;, then &ldquo;list my notes&rdquo;, &ldquo;search my notes for oat milk&rdquo;, and &ldquo;summarize my recent notes&rdquo;, which exercises the prompt. You can also ask it to read the <code>notes://all</code> resource directly.</p>
+<p>One honest note about this step: it is documented from Anthropic&rsquo;s Claude Code MCP documentation, not executed in the sandbox where this tutorial was verified &mdash; no Claude Code subscription exists there, so the <code>Added ...</code> confirmation line and the <code>/mcp</code> checkmark are yours to see, not mine to show. The command shapes, the <code>.mcp.json</code> format, the approval behavior and the shutdown sequence (SIGINT, then SIGTERM after 100 ms, then SIGKILL after 400 ms) are all from that documentation, and the server&rsquo;s signal handlers in step 6 are written for exactly that sequence.</p>
+<p>A useful refinement before you use the server daily: give it its own notes file per project, so tutorial notes and real notes do not mix. Add an <code>env</code> block to the <code>.mcp.json</code> entry:</p>
+<pre><code class="language-json">{
+  "mcpServers": {
+    "dev-notes": {
+      "command": "node",
+      "args": ["/absolute/path/to/mcp-server/server.mjs"],
+      "env": {
+        "NOTES_FILE": "/absolute/path/to/mcp-server/real-notes.json"
+      }
+    }
+  }
+}</code></pre>
+<h2 id="when-to-use-vs-alternatives">When to use this vs alternatives<a class="anchor" href="#when-to-use-vs-alternatives" aria-label="Link to section">#</a></h2>
+<p>Hand-rolling the protocol is the right choice in three situations. First, learning: nothing teaches MCP faster than implementing it, and a 300-line server you wrote is a reference you actually understand. Second, debugging: when an SDK-based server misbehaves, the person who has seen the raw messages can read the failing exchange and name the broken half. Third, constrained environments: a machine with Node and no npm registry access, a tiny utility that must not pull in a dependency tree, or an existing Node process that needs to expose a few tools without adopting a framework.</p>
+<p>For anything else, use an SDK. The official TypeScript SDK &mdash; covered in this blog&rsquo;s TypeScript MCP tutorial &mdash; adds argument validation, session management, the Streamable HTTP transport, authentication helpers, and the newer protocol features (elicitation, sampling, background tasks) that this hand-rolled server does not attempt. FastMCP does the same for Python. The SDK is the right default for a server you will maintain; the hand-rolled server is the right way to learn what the SDK is doing.</p>
+<p>And choose the transport by deployment, not by habit. Stdio is for a server that lives on the same machine as its client: one client, one process, no network. Streamable HTTP is for a server that must serve many clients over a network, and it brings sessions, the <code>Mcp-Session-Id</code> and <code>MCP-Protocol-Version</code> headers, and an authentication surface you have to secure. Do not expose a stdio server over HTTP by hand; if you need HTTP, use the SDK&rsquo;s transport, which implements the session rules for you.</p>
+<h2 id="the-honest-limits">The honest limits<a class="anchor" href="#the-honest-limits" aria-label="Link to section">#</a></h2>
+<p>The limits are part of the tutorial, because they decide whether this fits your project. First, this is a personal local server, not a service. Notes live in a JSON file with no locking, no authentication and no access control; two processes writing at once can lose data, and anyone who can run the file can read every note. Keep it on your machine, for your use, behind a client you trust.</p>
+<p>Second, SDK interop is expected, not demonstrated. The test harness is a hand-written client, and the official SDKs were not installed in the sandbox where this tutorial was verified &mdash; package installs are blocked there &mdash; so no SDK has shaken hands with this server in testing. The server implements the specified messages and error codes, and a spec-compliant client should connect, but &ldquo;should&rdquo; is not a test result, and you should run your own client against it before relying on it.</p>
+<p>Third, the Claude Code step in the previous section is documented, not executed, as stated there. The commands and file format come from Anthropic&rsquo;s documentation; the confirmation output is what the documentation says you will see.</p>
+<p>Fourth, the error-handling choice is a choice. This server answers validation failures with JSON-RPC errors (<code>-32602</code>); other servers answer them with a tool result carrying <code>isError: true</code>. Clients handle both, but they handle them differently &mdash; a JSON-RPC error aborts the call at the protocol layer, while an <code>isError</code> result reaches the model as a tool output it can read and recover from. For a missing argument, the protocol error is the honest answer; for a tool that ran and failed halfway, the <code>isError</code> result is. The <code>errorResult()</code> helper in the skeleton is there for that second case, should your tools ever need it.</p>
+<h2 id="the-takeaway">The takeaway<a class="anchor" href="#the-takeaway" aria-label="Link to section">#</a></h2>
+<p>MCP is smaller than its ecosystem makes it look. One JSON object per line, a three-message handshake, a method table, and one rule &mdash; stdout is the protocol, everything else goes to stderr. That is the whole server, and you have now written it: three tools, two resources, one prompt, a JSON file for storage, and a test harness that proves all of it against the 2025-06-18 specification with zero dependencies installed.</p>
+<p>Keep the server. The next time an SDK-based MCP server fails to connect, or a tool call returns something strange, you will know where to look: the initialize exchange, the <code>id</code> on the response, the error code, and the stdout stream. And if you outgrow the hand-rolled version &mdash; when you need HTTP, auth, or elicitation &mdash; you will know exactly what the SDK is buying you, because you have already built the part it replaces.</p>
+
+</div>
+</article>
+<div class="post-engage"><div class="reactions" data-reactions="mcp-server-node-zero-dependencies-tutorial"></div><div class="comments" data-comments="mcp-server-node-zero-dependencies-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/fastmcp-python-mcp-server-tutorial/"><span class="chip">Tutorials</span><h3>Build a real MCP server in Python: the complete FastMCP guide</h3><div class="meta">October 27, 2026 · 16 min read</div></a><a class="rel-card" href="/articles/typescript-mcp-server-tutorial/"><span class="chip">Tutorials</span><h3>Build an MCP server in TypeScript: your own tools, wired into Claude Code</h3><div class="meta">November 7, 2026 · 17 min read</div></a><a class="rel-card" href="/articles/mcp-elicitation-skills-server-tutorial/"><span class="chip">Tutorials</span><h3>Build an MCP server that asks before it acts: elicitation and server-shipped skills, hands-on</h3><div class="meta">November 24, 2026 · 18 min read</div></a><a class="rel-card" href="/articles/mcp-background-tasks-fastmcp-tutorial/"><span class="chip">Tutorials</span><h3>Call now, fetch later: run long MCP tools as background Tasks with FastMCP</h3><div class="meta">November 25, 2026 · 21 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Do I need to install anything to build this server?</h3><p>No. The server uses only Node.js built-ins: readline, fs, path and url. There is no npm install anywhere in this tutorial, no SDK and no framework. You need Node.js 18 or later; everything here was verified on Node.js 24.22.1.</p><h3>Does this server work with MCP clients other than Claude Code?</h3><p>Yes, with any client that speaks the standard stdio transport. The server implements the 2025-06-18 specification: the initialize handshake, version negotiation, tools, resources and prompts, and the standard JSON-RPC error codes. A client that follows the same specification can talk to it without knowing anything about this tutorial.</p><h3>Why stdio instead of HTTP?</h3><p>Stdio is the right transport for a local server: the client spawns the server as a subprocess, the two talk over pipes, and there is no port to open, no URL to protect and no authentication surface. Streamable HTTP is the transport for remote servers with many clients; it adds sessions and headers, and it is the wrong default for a personal tool on your own machine.</p><h3>What happens if my server prints something to stdout?</h3><p>It breaks the protocol. Stdout must carry nothing but JSON-RPC messages, one per line; a stray console.log line is not valid JSON, so the client fails to parse the stream and the session dies. Log to stderr instead, as this tutorial's log() helper does. That rule is the single most common bug in hand-written MCP servers.</p></section>
+<section class="related-coverage" aria-label="Related coverage" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Related coverage</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="/articles/chrome-devtools-mcp-coding-agents-tutorial/">Give your coding agent a browser: hands-on with chrome-devtools-mcp</a></li><li><a href="/articles/google-workspace-mcp-claude-code-setup-tutorial/">Connect Claude Code to Gmail, Drive, and Calendar: the complete Google Workspace MCP setup</a></li><li><a href="/articles/mcp-for-blender-ai-3d-tutorial/">Talk to Blender: build 3D scenes with Claude and MCP for Blender</a></li><li><a href="/articles/captae-local-media-downloader-mcp-tutorial/">Captae, hands-on: a local media downloader your AI assistant can drive</a></li></ul></section>
+
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
