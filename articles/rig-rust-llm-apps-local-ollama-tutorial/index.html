@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Build LLM apps in Rust with Rig: agents, tools, and local Ollama models — hands-on — AI Frontier Post</title>
+<meta name="description" content="Rig 0.47.2 is a Rust library that gives every model provider the same interface — agents, tools, embeddings, and vector search behind one API. This tutorial builds a working agent on a local Ollama model: first completion, a real tool call, local RAG, and a provider switch, all verified on CPU with no API keys.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/rig-rust-llm-apps-local-ollama-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Build LLM apps in Rust with Rig: agents, tools, and local Ollama models — hands-on">
+<meta property="og:description" content="Rig 0.47.2 is a Rust library that gives every model provider the same interface — agents, tools, embeddings, and vector search behind one API. This tutorial builds a working agent on a local Ollama model: first completion, a real tool call, local RAG, and a provider switch, all verified on CPU with no API keys.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/rig-rust-llm-apps-local-ollama-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/rig-rust-llm-apps-local-ollama-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="article:published_time" content="2026-12-08">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Build LLM apps in Rust with Rig: agents, tools, and local Ollama models — hands-on", "description": "Rig 0.47.2 is a Rust library that gives every model provider the same interface — agents, tools, embeddings, and vector search behind one API. This tutorial builds a working agent on a local Ollama model: first completion, a real tool call, local RAG, and a provider switch, all verified on CPU with no API keys.", "datePublished": "2026-12-08", "dateModified": "2026-12-08", "author": {"@type": "Person", "name": "Marcus Doyle", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/rig-rust-llm-apps-local-ollama-tutorial/"}, "image": "https://aifrontierpost.com/articles/rig-rust-llm-apps-local-ollama-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Do I need an API key to follow this tutorial?", "acceptedAnswer": {"@type": "Answer", "text": "No. Every step runs against a local Ollama server on your own machine, so there is no account and no key. Hosted providers such as OpenAI or Anthropic need their own keys, and swapping one in is the one-line model change shown in step 8."}}, {"@type": "Question", "name": "Why does the first build take five and a half minutes?", "acceptedAnswer": {"@type": "Answer", "text": "The first cargo build compiles Rig and its dependency tree from scratch; later builds take about 11 seconds. The lean feature set in step 3 skips the Bevy-based coding-agent binary that ships in Rig's default features, which keeps the build much smaller than the defaults would."}}, {"@type": "Question", "name": "Can I use a bigger local model than qwen3:0.6b?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Pull it with Ollama and change the model id in the two model lines, for example qwen3:8b. The 0.6B model is a plumbing test: it proved the tool call and the retrieval, but it paraphrases answers and once invented a currency name, so a larger model answers more reliably."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Build LLM apps in Rust with Rig: agents, tools, and local Ollama models — hands-on</h1>
+<p class="lede">Rig 0.47.2 is a Rust library that gives every model provider the same interface — agents, tools, embeddings, and vector search behind one API. This tutorial builds a working agent on a local Ollama model: first completion, a real tool call, local RAG, and a provider switch, all verified on CPU with no API keys.</p>
+<div class="byline"><span class="avatar">MD</span><span class="who"><b>Marcus Doyle</b><span>Senior Technology Writer · December 8, 2026 · 15 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Rig 0.47.2 is a Rust library that puts every LLM provider behind one interface. This tutorial builds a working agent on a local Ollama model — first completion, a tool call the model really makes, local embeddings with retrieval, and an end-to-end answer from your own documents — all verified on CPU with no API keys. The 0.6B test model proves the plumbing and fumbles the wording; the retrieval never misses.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What Rig is:</b> a Rust library (MIT, v0.47.2, released December 2, 2026) that puts 20+ model providers behind one interface — agents, typed tools, embeddings, and vector stores — plus a terminal coding agent on the same codebase.</li><li><b>Everything runs locally:</b> Ollama serves qwen3:0.6b and nomic-embed-text on your own machine. No API keys, no account, no GPU; each model call takes 15–25 seconds on CPU.</li><li><b>The tool call is proven, not assumed:</b> the add function logs <code>[tool] add(1234, 4321)</code> before returning 5555 — the model really called it.</li><li><b>Retrieval is deterministic and correct:</b> the fictional-currency question retrieves <code>flurbo</code> at 0.67–0.68 cosine similarity on every run.</li><li><b>The 0.6B model is the weak link:</b> it paraphrases instead of quoting and once invented a currency name (“Rickroll”). A strict preamble keeps it honest, and a bigger model is a one-line change.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/rig-rust-llm-apps-local-ollama-tutorial/cover.webp" alt="A brass gear-crab, the Rust emblem, connected to calculator, database, and magnifier tools above a laptop running a local model"></figure>
+<div class="article-body"><p>Most LLM frameworks make you choose: Python's ecosystem or Rust's type system, a hosted API or a local model, one provider's SDK or another's. Rig refuses the trade. It is a Rust library — 9,407 stars, MIT, maintained by Playgrounds — that puts more than 20 model providers behind one interface, with agents, typed tools, embeddings, and vector stores as ordinary Rust code. Version 0.47.2 shipped on December 2, 2026, and the project surfaced on the December 7 AI open-source trending report, helped by a second act: the same codebase now ships a terminal coding agent you install with <code>cargo install rig</code>.</p>
+<p>This tutorial stays on the library, and it stays local. You will build a small Rust binary that talks to Ollama on your own machine: a first completion, an agent that calls a real Rust function as a tool, local embeddings with retrieval, and an end-to-end question answered from your own documents. No API keys, no account, no GPU. Every command below was run on a CPU-only Linux machine, and every output quoted is real — including the two answers the tiny test model got wrong.</p>
+<h2 id="what-youll-need">What you&#x27;ll need<a class="anchor" href="#what-youll-need" aria-label="Link to section">#</a></h2>
+<ul><li><strong>Rust 1.97.1 or newer.</strong> Rig's toolchain pins 1.97.1; the machine used here runs cargo and rustc 1.99.1.</li><li><strong>Ollama</strong> (0.40.11 here; any recent 0.x works) to serve the local models.</li><li><strong>About 800 MB free</strong> for the two models — qwen3:0.6b (522 MB) and nomic-embed-text (274 MB) — plus roughly 600 MB for the first Rust build's downloaded dependencies.</li><li><strong>No account, no API key, no GPU.</strong> A CPU-only machine works. Each model call takes 15–25 seconds on this machine's shared cores, so budget patience, not hardware.</li><li><strong>About 30 minutes:</strong> five and a half minutes for the first build, the rest for running and reading.</li></ul>
+<h2 id="1-install-rust-and-ollama">1. Install Rust and Ollama<a class="anchor" href="#1-install-rust-and-ollama" aria-label="Link to section">#</a></h2>
+<p>Install Rust with rustup and Ollama with its installer, then confirm the versions. The version checks are the gate for everything after them.</p>
+<pre><code class="language-bash">curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+source "$HOME/.cargo/env"
+curl -fsSL https://ollama.com/install.sh | sh</code></pre>
+<pre><code class="language-text">cargo 1.99.1 (5f94df478 2026-08-27)
+rustc 1.99.1 (58cf8f9c3 2026-10-13)
+ollama version is 0.40.11</code></pre>
+<p>If <code>cargo</code> is not on your PATH after installing rustup, add <code>$HOME/.cargo/bin</code> — that is where this machine keeps it, and every <code>cargo</code> command in this tutorial assumes it is there.</p>
+<h2 id="2-start-ollama-and-pull-the-models">2. Start Ollama and pull the models<a class="anchor" href="#2-start-ollama-and-pull-the-models" aria-label="Link to section">#</a></h2>
+<p>Start the Ollama server in a terminal you keep open, then pull the two models. The 0.6B chat model is deliberately tiny: it is a plumbing test, not a pilot, and the tutorial is honest about where that shows. The embedding model is the standard local choice, nomic-embed-text.</p>
+<pre><code class="language-bash">ollama serve
+ollama pull qwen3:0.6b
+ollama pull nomic-embed-text
+ollama list</code></pre>
+<pre><code class="language-text">NAME                       ID              SIZE      MODIFIED
+nomic-embed-text:latest    0a109f422b47    274 MB    2 months ago
+qwen3:0.6b                 7df6b6e09427    522 MB    2 months ago</code></pre>
+<p>Keep the server running for the rest of the tutorial. Rig's Ollama client talks to it at <code>http://localhost:11434</code> with no authentication, and every example below assumes that default.</p>
+<h2 id="3-scaffold-the-project-and-add-rig">3. Scaffold the project and add Rig<a class="anchor" href="#3-scaffold-the-project-and-add-rig" aria-label="Link to section">#</a></h2>
+<p>Create the project and add the dependencies. Pin Rig to 0.47 — the version this tutorial ran against — and pin tokio, the async runtime every example uses.</p>
+<pre><code class="language-bash">cargo new rig-demo --bin
+cd rig-demo
+cargo add rig@0.47 tokio --features tokio/macros,tokio/rt-multi-thread
+cargo add serde --features serde/derive
+cargo add serde_json</code></pre>
+<p>One decision in the <code>Cargo.toml</code> below deserves an explanation. Rig's default feature set includes <code>cli</code>, which builds the <code>rig</code> coding-agent binary on top of Bevy — a large dependency tree a library application does not need. For this tutorial, disable the defaults and enable only the four features the code uses: <code>derive</code> (the <code>#[rig::rig_tool]</code> and <code>#[derive(Embed)]</code> macros), <code>agent</code> (the agent runtime), <code>reqwest</code> (the HTTP transport), and <code>rustls</code> (TLS). The resulting manifest is exactly this:</p>
+<pre><code class="language-toml">[package]
+name = "rig-demo"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rig = { version = "0.47", default-features = false, features = ["derive", "agent", "reqwest", "rustls"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"</code></pre>
+<p>Build once now so the rest of the tutorial iterates fast. The first build downloads and compiles Rig and its dependency tree; on this machine it took 5 minutes 29 seconds. Later builds take about 11 seconds.</p>
+<pre><code class="language-bash">cargo build</code></pre>
+<pre><code class="language-text">   Compiling rig-core v0.47.2
+   Compiling rig-agent v0.47.2
+   Compiling rig v0.47.2
+   Compiling rig-demo v0.1.0
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5m 29s</code></pre>
+<h2 id="4-first-completion-against-a-local-model">4. First completion against a local model<a class="anchor" href="#4-first-completion-against-a-local-model" aria-label="Link to section">#</a></h2>
+<p>Replace <code>src/main.rs</code> with a small program that takes a subcommand — <code>ask</code>, <code>tool</code>, <code>rag</code>, <code>answer</code>, <code>models</code> — and grows one step at a time. Start with the <code>ask</code> path and the <code>models</code> check. The shape is Rig's own documented pattern: a provider client, a completion model, an <code>AgentBuilder</code>, a preamble, a prompt.</p>
+<pre><code class="language-rust">use rig::prelude::*;
+use rig::providers::ollama::Ollama;
+
+async fn cmd_ask() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let client = Ollama::new();
+    let agent = AgentBuilder::new(client.completion("qwen3:0.6b"))
+        .preamble("You are a concise assistant. Answer in one sentence.")
+        .build();
+    let response = agent.prompt("What is Rust's borrow checker?").await?;
+    println!("ASK: {}", response.output());
+    Ok(())
+}
+
+async fn cmd_models() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let client = Ollama::new();
+    let models = client.list_models().await?;
+    println!("MODELS: {:?}", models);
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let arg = std::env::args().nth(1).unwrap_or_else(|| "ask".to_string());
+    match arg.as_str() {
+        "ask" =&gt; cmd_ask().await,
+        "models" =&gt; cmd_models().await,
+        other =&gt; {
+            eprintln!("unknown command: {other} (ask|models)");
+            std::process::exit(2);
+        }
+    }
+}</code></pre>
+<p>Two details in that listing matter later. <code>Ollama::new()</code> needs no arguments and no key. And <code>client.completion(...)</code> uses Ollama's OpenAI-compatible <code>/v1/chat/completions</code> endpoint; step 5 uses the sibling <code>client.native_completion(...)</code>, which speaks Ollama's native <code>/api/chat</code> and is the only route that forwards model parameters such as <code>num_ctx</code>. Run both subcommands:</p>
+<pre><code class="language-bash">cargo run -- models
+cargo run -- ask</code></pre>
+<pre><code class="language-text">MODELS: ModelList { data: [ModelInfo { id: "nomic-embed-text:latest", ... }, ModelInfo { id: "qwen3:0.6b", ... }] }
+ASK: The borrow checker in Rust ensures that variables or resources are properly managed by checking if they are being borrowed by another variable or function, preventing memory leaks or invalid access.</code></pre>
+<p>The model list confirms the client can see both pulled models. The completion took 15.2 seconds on CPU and is a correct one-sentence answer. Run it a second time and you will see the other side of a 0.6B model: the same prompt returned "The borrow checker in Rust detects memory usage errors, such as unused references, by warning when you use <code>move</code> or <code>take</code> instead of borrowing" — muddled, and a reminder that everything downstream of this step is only as good as the model behind it.</p>
+<h2 id="5-give-the-agent-a-tool">5. Give the agent a tool<a class="anchor" href="#5-give-the-agent-a-tool" aria-label="Link to section">#</a></h2>
+<p>This is the step that separates an agent framework from a chat client. Add a plain Rust function, annotate it with <code>#[rig::rig_tool]</code>, and register it on the agent with <code>.tool(Add)</code>. Rig derives the tool's name, description, and JSON schema from the function itself — the struct <code>Add</code> is generated from the function <code>add</code> — so there is no hand-written schema to drift out of sync. The <code>eprintln!</code> inside the function is deliberate: it is the proof, in the terminal, that the model actually called the tool instead of answering from its own weights.</p>
+<pre><code class="language-rust">use rig::tool::ToolExecutionError;
+
+/// Add two numbers.
+#[rig::rig_tool]
+fn add(x: i64, y: i64) -&gt; Result&lt;i64, ToolExecutionError&gt; {
+    eprintln!("[tool] add({x}, {y})");
+    Ok(x + y)
+}
+
+async fn cmd_tool() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let client = Ollama::new();
+    let agent = AgentBuilder::new(client.native_completion("qwen3:0.6b"))
+        .preamble(
+            "You are a calculator here to help the user perform arithmetic operations. \
+             You must use the provided tools before answering.",
+        )
+        .tool(Add)
+        .default_max_turns(3)
+        .build();
+    let response = agent.prompt("What is 1234 + 4321?").await?;
+    println!("TOOL: {}", response.output());
+    Ok(())
+}</code></pre>
+<p>Add <code>"tool" =&gt; cmd_tool().await,</code> to the <code>match</code> in <code>main</code> and run it. <code>default_max_turns(3)</code> caps the tool loop: the model may call tools, read the results, and answer, for at most three turns.</p>
+<pre><code class="language-bash">cargo run -- tool</code></pre>
+<pre><code class="language-text">[tool] add(1234, 4321)
+TOOL: The sum of 1234 and 4321 is 5555.</code></pre>
+<p>That first line is the whole result. The 0.6B model really did call the tool — with the right arguments — and then reported the tool's answer instead of computing it itself. It took 21.3 seconds, and the arithmetic is right because the tool did it, which is exactly the point: the model does not need to be good at arithmetic when the tool is. This is the same pattern Rig's own <code>agent_with_tools</code> example demonstrates against OpenAI; the only difference here is that the model runs on your machine.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/rig-rust-llm-apps-local-ollama-tutorial/img2.webp" alt="Diagram of the agent flow: a local Ollama server on the left, the Rig agent in the middle, and calculator and database tools on the right"><figcaption>AI-generated diagram: the local model serves the agent, the agent drives the tools — the model never touches your data directly.</figcaption></figure>
+<h2 id="6-local-embeddings-and-retrieval">6. Local embeddings and retrieval<a class="anchor" href="#6-local-embeddings-and-retrieval" aria-label="Link to section">#</a></h2>
+<p>Tools let the agent act; embeddings let it remember. This step embeds three short documents with the local nomic-embed-text model and retrieves the best match for a question — the retrieval half of RAG, with no vector database and no API key. The document type derives <code>Embed</code>, and the <code>#[embed]</code> attribute marks which field gets embedded. The sample documents are Rig's own example data, borrowed verbatim from its <code>vector_search</code> example so the expected winner is unambiguous.</p>
+<pre><code class="language-rust">#[derive(Embed, serde::Deserialize, serde::Serialize, Debug)]
+struct WordDefinition {
+    id: String,
+    word: String,
+    #[embed]
+    definitions: Vec&lt;String&gt;,
+}
+
+fn sample_documents() -&gt; Vec&lt;WordDefinition&gt; {
+    vec![
+        WordDefinition {
+            id: "doc0".to_string(),
+            word: "flurbo".to_string(),
+            definitions: vec![
+                "A green alien that lives on cold planets.".to_string(),
+                "A fictional digital currency that originated in the animated series Rick and Morty.".to_string(),
+            ],
+        },
+        WordDefinition {
+            id: "doc1".to_string(),
+            word: "glarb-glarb".to_string(),
+            definitions: vec![
+                "An ancient tool used by the ancestors of the inhabitants of planet Jiro to farm the land.".to_string(),
+                "A fictional creature found in the distant, swampy marshlands of the planet Glibbo in the Andromeda galaxy.".to_string(),
+            ],
+        },
+        WordDefinition {
+            id: "doc2".to_string(),
+            word: "linglingdong".to_string(),
+            definitions: vec![
+                "A term used by inhabitants of the sombrero galaxy to describe humans.".to_string(),
+                "A rare, mystical instrument crafted by the ancient monks of the Nebulon Mountain Ranges on the planet Quarm.".to_string(),
+            ],
+        },
+    ]
+}
+
+async fn cmd_rag() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let embedding_model = Ollama::new()
+        .embedding("nomic-embed-text", None)
+        .erase();
+    let embeddings = EmbeddingsBuilder::new(embedding_model.clone())
+        .documents(sample_documents())?
+        .build()
+        .await?;
+    let vector_store =
+        InMemoryVectorStore::from_documents_with_id_f(embeddings, |doc| format!("dict:{}", doc.id));
+    let query = "I need to buy something in a fictional universe. What type of money can I use for this?";
+    let req = VectorSearchRequest::builder()
+        .query(query)
+        .samples(1)
+        .build();
+    let index = vector_store.index(embedding_model);
+    let results = index.top_n::&lt;WordDefinition&gt;(req).await?;
+    for result in &amp;results {
+        println!(
+            "RAG: score={:.4} id={} word={}",
+            result.score, result.id, result.document.word
+        );
+    }
+    Ok(())
+}</code></pre>
+<p><code>.erase()</code> turns the typed embedding model into one <code>EmbeddingsBuilder</code> and the vector store can share; <code>None</code> in the second argument means "use the vector width Rig already knows for this model." Add <code>"rag" =&gt; cmd_rag().await,</code> to the <code>match</code> and run it:</p>
+<pre><code class="language-bash">cargo run -- rag</code></pre>
+<pre><code class="language-text">RAG: score=0.6716 id=dict:doc0 word=flurbo</code></pre>
+<p>Correct on the first try, in 2.7 seconds: the question is about fictional money, and the top hit is <code>flurbo</code>, the fictional digital currency. The score is cosine similarity, and the same code accepts any of Rig's dozen vector-store backends — Postgres with pgvector, Qdrant, LanceDB, SQLite — behind the same interface when the in-memory store stops being enough.</p>
+<h2 id="7-end-to-end-answer-from-your-own-docs">7. End-to-end: answer from your own docs<a class="anchor" href="#7-end-to-end-answer-from-your-own-docs" aria-label="Link to section">#</a></h2>
+<p>Now wire the two halves together: retrieve the best document, hand its text to the agent as context, and let the model answer from it. Add <code>cmd_answer</code>, which reuses the retrieval from step 6 and builds a second agent whose preamble carries the retrieved definitions.</p>
+<pre><code class="language-rust">async fn cmd_answer() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let embedding_model = Ollama::new()
+        .embedding("nomic-embed-text", None)
+        .erase();
+    let embeddings = EmbeddingsBuilder::new(embedding_model.clone())
+        .documents(sample_documents())?
+        .build()
+        .await?;
+    let vector_store =
+        InMemoryVectorStore::from_documents_with_id_f(embeddings, |doc| format!("dict:{}", doc.id));
+    let query = "What type of money can I use to buy something in a fictional universe?";
+    let req = VectorSearchRequest::builder()
+        .query(query)
+        .samples(1)
+        .build();
+    let index = vector_store.index(embedding_model);
+    let results = index.top_n::&lt;WordDefinition&gt;(req).await?;
+    let top = &amp;results[0];
+    println!(
+        "ANSWER retrieved: score={:.4} word={}",
+        top.score, top.document.word
+    );
+    let context = top.document.definitions.join(" ");
+    let agent = AgentBuilder::new(Ollama::new().completion("qwen3:0.6b"))
+        .preamble(format!(
+            "Answer in one short sentence, quoting the exact word from the context. Context: {context}"
+        ))
+        .build();
+    let response = agent.prompt(query).await?;
+    println!("ANSWER: {}", response.output());
+    Ok(())
+}</code></pre>
+<p>Add <code>"answer" =&gt; cmd_answer().await,</code> to the <code>match</code> and run it:</p>
+<pre><code class="language-bash">cargo run -- answer</code></pre>
+<pre><code class="language-text">ANSWER retrieved: score=0.6830 word=flurbo
+ANSWER: A digital currency that originated in the Rick and Morty universe, as specified in the context.</code></pre>
+<p>The pipeline works end to end in 22.1 seconds: retrieval picks the right document, and the answer is substantively correct. But read the answer closely — it never says the word <code>flurbo</code>. That is the 0.6B model paraphrasing instead of quoting, and the two runs before this one were worse: with a looser preamble ("Answer using only this context"), the same retrieval produced "a fictional digital currency known as Rick and Morty" and then "Rick and Morty's <strong>Rickroll</strong>, a virtual currency used by characters from the Rick and Morty series" — the model inventing a name while the retrieval stayed correct both times. Two lessons fall out. First, with a tiny model, a strict preamble ("quote the exact word") is load-bearing, not decoration. Second, the failure mode is visible and bounded: retrieval is deterministic and right, generation is where the small model wobbles — and swapping in a larger model is one line, which is the next step.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/rig-rust-llm-apps-local-ollama-tutorial/img3.webp" alt="Diagram of the local RAG pipeline: documents are embedded, stored in an in-memory vector store, queried, and answered from the retrieved text"><figcaption>AI-generated diagram: documents in, vectors out, one retrieved answer back — the whole RAG loop runs on your machine.</figcaption></figure>
+<h2 id="8-switch-providers-by-changing-one-line">8. Switch providers by changing one line<a class="anchor" href="#8-switch-providers-by-changing-one-line" aria-label="Link to section">#</a></h2>
+<p>The payoff of Rig's design is that nothing above mentions a provider except the two lines that construct the model. The same <code>AgentBuilder</code>, the same tool, the same retrieval code run against any provider Rig supports. Within Ollama, the switch between the two routes is already in your file: <code>client.completion("qwen3:0.6b")</code> speaks the OpenAI-compatible endpoint, <code>client.native_completion("qwen3:0.6b")</code> speaks the native one. To point the same agent at a hosted model instead, the documented change is the model line alone — from Rig's own README, using an OpenAI key from the environment:</p>
+<pre><code class="language-rust">use rig::providers::openai::{self, OpenAI};
+
+let model = OpenAI::from_env()?.completion(openai::GPT_6_2_SOL);
+let agent = AgentBuilder::new(model)
+    .preamble("Use your tools to answer.")
+    .tool(Add)
+    .build();</code></pre>
+<p>That snippet is quoted from the project's README, not executed here — it needs an <code>OPENAI_API_KEY</code>, and this tutorial runs keyless by design. The same one-line pattern covers Anthropic, Gemini, Mistral, DeepSeek, Groq, and the rest of the 20-plus providers, plus a <code>llama.cpp</code> provider for a local <code>llama-server</code>. If you outgrow the 0.6B model's paraphrasing, the cheapest upgrade is staying local: <code>ollama pull qwen3:8b</code> and change <code>"qwen3:0.6b"</code> to <code>"qwen3:8b"</code> in the two model lines.</p>
+<h2 id="when-to-use-rig-vs-alternatives">When to use Rig vs alternatives<a class="anchor" href="#when-to-use-rig-vs-alternatives" aria-label="Link to section">#</a></h2>
+<p>Rig is the right call when the application itself is Rust and the model is a component, not the product. It is the wrong call when the team, the ecosystem, or the iteration speed points elsewhere.</p>
+<div class="table-wrap"><table><thead><tr><th>Situation</th><th>Use</th><th>Why</th></tr></thead><tbody><tr><td>LLM features inside a Rust service or CLI</td><td>Rig</td><td>Typed tools, one interface across providers, and a binary you can ship — no Python runtime beside it.</td></tr><tr><td>Local-first agents with no API keys</td><td>Rig + Ollama</td><td>Ollama, llama.cpp, Candle, and fastembed are built in; prompts and documents never leave the machine.</td></tr><tr><td>Rapid agent prototyping in notebooks</td><td>LangChain / LlamaIndex (Python)</td><td>Larger example corpus and faster iteration; Rig's Rust compile cycle is the price of its type safety.</td></tr><tr><td>One provider, one script, one prompt</td><td>Raw HTTP + serde</td><td>A framework earns its keep at two providers or one tool; below that it is overhead.</td></tr><tr><td>Production RAG at scale</td><td>Rig + a real vector store</td><td>The in-memory store in this tutorial is a demo; swap in Qdrant, Postgres, or LanceDB behind the same interface.</td></tr></tbody></table></div>
+<p>Two honest limits, stated plainly. First, Rig is pre-1.0, and it moves fast — 641 releases, with a changelog and migration notes for the breaking ones — so pin the version, as this tutorial does, and read the migration notes before upgrading. Second, the default feature set builds the Bevy-based coding-agent binary alongside the library; if you only need the library, disable the defaults as step 3 does, or the first build is much larger than the five and a half minutes measured here. The coding agent itself (<code>cargo install rig</code>) is a separate product on the same codebase and needs a provider sign-in; it is out of scope for this tutorial.</p>
+<h2 id="the-takeaway">The takeaway<a class="anchor" href="#the-takeaway" aria-label="Link to section">#</a></h2>
+<ol><li><strong>Install pinned:</strong> Rust 1.97.1+, Ollama, then <code>ollama pull qwen3:0.6b</code> and <code>ollama pull nomic-embed-text</code>. Confirm with <code>cargo --version</code> and <code>ollama list</code>.</li><li><strong>Add Rig lean:</strong> <code>rig = { version = "0.47", default-features = false, features = ["derive", "agent", "reqwest", "rustls"] }</code> — the defaults also build the Bevy coding-agent binary, which a library app does not need.</li><li><strong>One interface, every provider:</strong> <code>Ollama::new()</code>, <code>AgentBuilder</code>, <code>.tool()</code> — the model line is the only provider-specific code.</li><li><strong>Tools are plain functions:</strong> <code>#[rig::rig_tool]</code> derives the schema from the signature, and the model calls the real function. Verify with a log line inside the tool.</li><li><strong>RAG is three calls:</strong> <code>EmbeddingsBuilder</code>, <code>InMemoryVectorStore</code>, <code>top_n</code> — retrieval was correct on every run here, at 0.67–0.68 cosine similarity.</li><li><strong>Small models need strict preambles:</strong> a loose prompt let the 0.6B model invent a currency name; "quote the exact word" fixed it. The retrieval was right both times — generation is where tiny models wobble.</li><li><strong>Scale by changing one line:</strong> a bigger Ollama model or a hosted provider is a model-line change, not a rewrite.</li></ol>
+<p>A Rust developer no longer has to choose between the type system and the model ecosystem. Rig 0.47.2 gives you agents, tools, embeddings, and retrieval behind one interface, running against a model on your own machine — and the whole thing, build to answer, fits in one file you can read in a sitting.</p>
+</div>
+</article>
+<div class="post-engage"><div class="reactions" data-reactions="rig-rust-llm-apps-local-ollama-tutorial"></div><div class="comments" data-comments="rig-rust-llm-apps-local-ollama-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/deepseek-harness-plugin-agent-tutorial/"><span class="chip">Tutorials</span><h3>DeepSeek Harness: build your own plugins for DeepSeek&#x27;s open agent runtime, hands-on</h3><div class="meta">September 28, 2026 &middot; 11 min read</div></a><a class="rel-card" href="/articles/haystack-3-local-rag-pipeline-tutorial/"><span class="chip">Tutorials</span><h3>Haystack 3, hands-on: build a fully local RAG pipeline with no API keys</h3><div class="meta">December 7, 2026 &middot; 14 min read</div></a><a class="rel-card" href="/articles/ragas-local-rag-evaluation-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>RAGAS, hands-on: grade your RAG pipeline with faithfulness, context recall, and factual correctness — no API keys, all local</h3><div class="meta">December 7, 2026 &middot; 14 min read</div></a><a class="rel-card" href="/articles/qwen3-vl-2b-local-vision-tutorial/"><span class="chip">Tutorials</span><h3>Qwen3-VL 2B, hands-on: a vision model that reads receipts, charts, and screenshots on your own CPU</h3><div class="meta">December 7, 2026 &middot; 14 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Do I need an API key to follow this tutorial?</h3><p>No. Every step runs against a local Ollama server on your own machine, so there is no account and no key. Hosted providers such as OpenAI or Anthropic need their own keys, and swapping one in is the one-line model change shown in step 8.</p><h3>Why does the first build take five and a half minutes?</h3><p>The first cargo build compiles Rig and its dependency tree from scratch; later builds take about 11 seconds. The lean feature set in step 3 skips the Bevy-based coding-agent binary that ships in Rig&#x27;s default features, which keeps the build much smaller than the defaults would.</p><h3>Can I use a bigger local model than qwen3:0.6b?</h3><p>Yes. Pull it with Ollama and change the model id in the two model lines, for example qwen3:8b. The 0.6B model is a plumbing test: it proved the tool call and the retrieval, but it paraphrases answers and once invented a currency name, so a larger model answers more reliably.</p></section>
+<section class="related-coverage" aria-label="Related coverage" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Related coverage</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="/articles/microsoft-freehand-agent-harness-hands-on-tutorial/">Microsoft FreeHand, hands-on: the agent harness that lets the model decide everything</a></li><li><a href="/articles/claude-code-agent-teams-hands-on-tutorial/">Claude Code agent teams, hands on: run a team of AI coding agents on one codebase</a></li><li><a href="/articles/openai-dots-hands-on-tutorial/">OpenAI Dots, hands-on: set up your first always-on ChatGPT agent</a></li><li><a href="/articles/build-agent-skill-claude-skill-md-tutorial/">Teach Claude your workflow: build an Agent Skill with SKILL.md</a></li><li><a href="/articles/spec-driven-development-spec-kit/">Spec-driven development with GitHub Spec Kit: make your AI agent build what you actually meant</a></li></ul></section></div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
