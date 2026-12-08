@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Steer a running AI agent without restarting it: hands-on with Vercel AI SDK 7.1 steering — AI Frontier Post</title>
+<meta name="description" content="AI SDK 7.1 adds experimental steering: correct a running agent with steer(), queue a follow-up with queue(), or cancel the in-flight model call with interrupt. This tutorial runs all three against a scripted mock model — no API key — and shows the exact outcomes, step numbers, and stream parts.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/vercel-ai-sdk-7-1-agent-steering-hands-on-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Steer a running AI agent without restarting it: hands-on with Vercel AI SDK 7.1 steering">
+<meta property="og:description" content="AI SDK 7.1 adds experimental steering: correct a running agent with steer(), queue a follow-up with queue(), or cancel the in-flight model call with interrupt. This tutorial runs all three against a scripted mock model — no API key — and shows the exact outcomes, step numbers, and stream parts.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/vercel-ai-sdk-7-1-agent-steering-hands-on-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/vercel-ai-sdk-7-1-agent-steering-hands-on-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="article:published_time" content="2026-12-08">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org","@type": "NewsArticle","headline": "Steer a running AI agent without restarting it: hands-on with Vercel AI SDK 7.1 steering","description": "AI SDK 7.1 adds experimental steering: correct a running agent with steer(), queue a follow-up with queue(), or cancel the in-flight model call with interrupt. This tutorial runs all three against a scripted mock model \u2014 no API key \u2014 and shows the exact outcomes, step numbers, and stream parts.","datePublished": "2026-12-08","dateModified": "2026-12-08","author": {"@type": "Person","name": "Sofia Almeida","url": "https://aifrontierpost.com/about/"},"publisher": {"@type": "Organization","name": "AI Frontier Post","url": "https://aifrontierpost.com","logo": {"@type": "ImageObject","url": "https://aifrontierpost.com/assets/og-card.png"}},"mainEntityOfPage": {"@type": "WebPage","@id": "https://aifrontierpost.com/articles/vercel-ai-sdk-7-1-agent-steering-hands-on-tutorial/"},"image": "https://aifrontierpost.com/articles/vercel-ai-sdk-7-1-agent-steering-hands-on-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org","@type": "FAQPage","mainEntity": [{"@type": "Question","name": "Does steering need a specific model or provider?","acceptedAnswer": {"@type": "Answer","text": "No. Steering works with generateText, streamText, and ToolLoopAgent, with any model the SDK supports \u2014 the tutorial runs the whole demo on the SDK's built-in mock model, with no provider at all. AI SDK 7.1 also adds steering to the Codex harness adapter, via agent.experimental_steer({ session, text }) while a turn is running."}},{"@type": "Question","name": "What happens if I steer after the agent has finished?","acceptedAnswer": {"@type": "Answer","text": "steer() resolves with { type: 'not-delivered', reason: 'finished' } and never rejects. Handle the miss in your code \u2014 for example by starting a new turn with the message \u2014 or the correction is silently dropped."}},{"@type": "Question","name": "Does interrupt work with every provider?","acceptedAnswer": {"@type": "Answer","text": "Only if the provider honors the AbortSignal the SDK passes to the model call. If it does not, the interrupt degrades to a normal steer delivered at the next step boundary. A cancelled call can still be billed by the provider and is not included in usage or totalUsage."}},{"@type": "Question","name": "Do I have to set stopWhen to use steering?","acceptedAnswer": {"@type": "Answer","text": "Yes for generateText and streamText: they stop after one step by default, so a loop with no explicit stop condition ends before the next step boundary and the steer comes back not-delivered with reason 'stop-condition'. ToolLoopAgent runs up to 20 steps by default, but set the limit explicitly anyway."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Steer a running AI agent without restarting it: hands-on with Vercel AI SDK 7.1 steering</h1>
+<p class="lede">AI SDK 7.1 adds experimental steering: correct a running agent with steer(), queue a follow-up with queue(), or cancel the in-flight model call with interrupt. This tutorial runs all three against a scripted mock model — no API key — and shows the exact outcomes, step numbers, and stream parts.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 8, 2026 · 15 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Vercel AI SDK 7.1 (December 3, 2026) adds experimental steering: <code>steer()</code> corrects a running agent at the next step boundary, <code>queue()</code> lines up the next task, and <code>interrupt: true</code> cancels the in-flight model call and redoes the same step. This tutorial runs all three against the SDK&#x27;s scripted mock model — no API key, no account — and quotes the real outcomes, step numbers, and stream parts from each run.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>The problem:</b> once an agent starts a long task, you could only watch it do the wrong thing or kill the run and start over. There was no way to correct it mid-turn.</li><li><b>The fix:</b> AI SDK 7.1 adds <code>experimental_createSteering()</code>. <code>steer()</code> adds a user message at the next step boundary without interrupting running tools; <code>queue()</code> holds a follow-up until the current task finishes; <code>interrupt: true</code> cancels a model call that has produced no output yet and redoes the same step.</li><li><b>Verified live, no key:</b> every run in this tutorial executed on December 8, 2026 against the SDK&#x27;s <code>MockLanguageModelV3</code> — <code>ai</code> 7.1.2, <code>zod</code> 4.6.7, Node v24.22.1. The steer landed at step 1, the queued follow-up at step 3, and the interrupt aborted the first model call 6 ms after it was sent and redid step 0.</li><li><b>The gotcha:</b> <code>generateText</code> and <code>streamText</code> stop after one step by default. Without an explicit <code>stopWhen</code>, a steer comes back <code>not-delivered</code> with reason <code>stop-condition</code> — verified in step 8.</li><li><b>Cost:</b> $0. The mock model makes no provider calls; swapping in a real model is a one-line change shown in step 9.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/vercel-ai-sdk-7-1-agent-steering-hands-on-tutorial/cover.webp" alt="A circuit-patterned robot agent working at a terminal while a human hand holds out a glowing message bubble that bends the agent's dotted path toward a new target"><figcaption>AI-generated illustration for this tutorial.</figcaption></figure>
+<div class="article-body"><p>You start a coding agent on a refactor, watch it open the wrong file, and face the same choice every agent user knows: wait for it to finish the wrong thing, or kill the run and start over. There was no middle option. The agent owned the turn until it decided to give it back.</p>
+<p>Vercel AI SDK 7.1, released December 3, 2026, adds that middle option. Experimental steering lets you send a message into a running agent loop: <code>steer()</code> corrects what the agent is doing right now, <code>queue()</code> lines up the next task, and <code>interrupt: true</code> cancels the model call currently in flight and redoes it with your correction. The running tools are never interrupted — the correction lands at the next step boundary, and <code>steer()</code> tells you whether it actually got in, and at which step.</p>
+<p>This tutorial runs all three, end to end, against a scripted mock model — no API key, no account, no network calls to a provider. The mock stands in for a real model: it reacts to what it sees in the prompt the way a model would, and it exercises the exact same steering code path. Every output quoted below is the real output of a run on December 8, 2026, with <code>ai</code> 7.1.2, <code>zod</code> 4.6.7, and Node v24.22.1.</p>
+<h2 id="what-youll-need">What you&#x27;ll need<a class="anchor" href="#what-youll-need" aria-label="Link to section">#</a></h2>
+<ul><li><strong>Node.js 20 or newer.</strong> Check with <code>node --version</code>. (This tutorial was verified on Node v24.22.1.)</li><li><strong>Two packages:</strong> <code>ai@7.1</code> and <code>zod</code> for the tool schema. Nothing else.</li><li><strong>No API key, no account.</strong> The demo agent runs on the SDK&#x27;s built-in mock model, so every step below works offline. Step 9 shows the one-line swap to a real provider when you have a key.</li><li><strong>Cost: $0.</strong> The mock model makes no provider calls at all.</li></ul>
+<h2 id="1-install-ai-sdk-71">1. Install AI SDK 7.1 and prove the API exists<a class="anchor" href="#1-install-ai-sdk-71" aria-label="Link to section">#</a></h2>
+<p>Steering is new in 7.1 — <code>ai@7.0</code> does not have it, and neither does any 6.x release. Pin the minor so a later install does not silently change the API under you:</p>
+<pre><code class="language-bash">mkdir ai-steering-demo &amp;&amp; cd ai-steering-demo
+npm init -y
+npm install ai@7.1 zod@4</code></pre>
+<p>Confirm the version and that the steering exports exist before you write anything else:</p>
+<pre><code class="language-bash">node -e "const ai=require('ai'); console.log(require('ai/package.json').version, typeof ai.experimental_createSteering, typeof ai.streamText, typeof ai.ToolLoopAgent)"</code></pre>
+<p>Expected output:</p>
+<pre><code class="language-text">7.1.2 function function function</code></pre>
+<p>If the version prints <code>7.0.x</code> or <code>experimental_createSteering</code> prints <code>undefined</code>, your lockfile or cache pinned an older release — delete <code>node_modules</code> and <code>package-lock.json</code> and install again. The steering API is experimental, which in AI SDK terms means the names carry the <code>experimental_</code> prefix and may change in a later minor; the behavior below is what 7.1.2 does.</p>
+<h2 id="2-build-the-demo-agent">2. Build the demo agent<a class="anchor" href="#2-build-the-demo-agent" aria-label="Link to section">#</a></h2>
+<p>The demo is a weather agent with one tool, built on <code>ToolLoopAgent</code>. The scenario is the classic one from the SDK&#x27;s own docs: you ask for the weather in Paris, then realize you meant Paris, Texas. The mock model is scripted to behave like a model would — it reads the messages it is given and either calls the tool or answers. The only unrealistic part is that its answers are canned; everything about the loop, the tools, and the steering is real SDK behavior.</p>
+<p>Two details matter. First, the weather tool sleeps for 1.2 seconds, which leaves a window to steer while the agent is still working — with a real model, the model call itself provides that window. Second, the agent gets <code>stopWhen: isStepCount(10)</code>. That turns out to be load-bearing; step 8 shows what happens without it.</p>
+<p>Save this as <code>steer-demo.mjs</code>:</p>
+<pre><code class="language-typescript">import { ToolLoopAgent, experimental_createSteering, isStepCount, tool } from 'ai';
+import { MockLanguageModelV3 } from 'ai/test';
+import { z } from 'zod';
+
+const sleep = ms =&gt; new Promise(r =&gt; setTimeout(r, ms));
+
+function decide(prompt) {
+  const p = JSON.stringify(prompt);
+  if (p.includes('Austin: warm')) return { text: 'Austin is warm, 27°C, and 9°C warmer than Paris, Texas.' };
+  if (p.includes('Austin')) return { call: 'Austin' };
+  if (p.includes('Paris, Texas: hot')) return { text: 'The weather in Paris, Texas is hot, 34°C.' };
+  if (p.includes('Paris, Texas')) return { call: 'Paris, Texas' };
+  if (p.includes('Paris, France: sunny')) return { text: 'The weather in Paris, France is sunny, 18°C.' };
+  return { call: 'Paris' };
+}
+
+const model = new MockLanguageModelV3({
+  doGenerate: async ({ prompt }) =&gt; {
+    const d = decide(prompt);
+    const usage = { inputTokens: { total: 10 }, outputTokens: { total: 10 } };
+    if (d.text) {
+      return { content: [{ type: 'text', text: d.text }], finishReason: { unified: 'stop', raw: 'stop' }, usage, warnings: [] };
+    }
+    return {
+      content: [{ type: 'tool-call', toolCallId: `call-${d.call}`, toolName: 'weather', input: JSON.stringify({ location: d.call }) }],
+      finishReason: { unified: 'tool-calls', raw: 'tool-calls' }, usage, warnings: [],
+    };
+  },
+});
+
+const weather = tool({
+  description: 'Get the current weather for a city',
+  inputSchema: z.object({ location: z.string() }),
+  execute: async ({ location }) =&gt; {
+    await sleep(1200); // slow tool: leaves a window to steer mid-run
+    const table = {
+      Paris: 'Paris, France: sunny, 18°C',
+      'Paris, Texas': 'Paris, Texas: hot, 34°C',
+      Austin: 'Austin: warm, 27°C',
+    };
+    return table[location] ?? `${location}: unknown`;
+  },
+});
+
+const steering = experimental_createSteering();
+const agent = new ToolLoopAgent({
+  model,
+  tools: { weather },
+  stopWhen: isStepCount(10),
+});
+
+const run = agent.generate({
+  prompt: 'What is the weather in Paris?',
+  experimental_steering: steering,
+});
+
+// Steer while the first tool call is still executing.
+await sleep(400);
+const outcome = await steering.steer('I meant Paris, Texas.', { id: 'msg-texas' });
+console.log('steer outcome:', JSON.stringify(outcome));
+
+// Same id again: the retry returns the first outcome, no duplicate message.
+const retry = await steering.steer('I meant Paris, Texas.', { id: 'msg-texas' });
+console.log('retry outcome:', JSON.stringify(retry));
+
+// Queue a follow-up: it waits until the current task finishes.
+const queued = steering.queue('Then compare it with the weather in Austin.', { id: 'msg-austin' });
+
+const result = await run;
+console.log('final text:', JSON.stringify(result.text));
+console.log('stoppedBy:', result.stoppedBy);
+console.log('steps:', result.steps.length);
+for (const [i, step] of result.steps.entries()) {
+  console.log(`step ${i} steering messages:`, JSON.stringify(step.experimental_steeringMessages ?? []));
+}
+console.log('queue outcome:', JSON.stringify(await queued));
+
+// After the loop ends, a steer is not delivered.
+const late = await steering.steer('Too late?', { id: 'msg-late' });
+console.log('late steer outcome:', JSON.stringify(late));</code></pre>
+<p>Three things to notice before you run it. The steering object is created <em>before</em> the call starts and passed in as <code>experimental_steering</code> — that is the only way the running loop knows about it. The <code>agent.generate()</code> call is not awaited immediately: the promise is held in <code>run</code> so the script can steer while the loop is in flight. And every <code>steer()</code> and <code>queue()</code> call carries an <code>id</code>, which makes retries safe — the same id returns the first outcome instead of sending the message twice.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/vercel-ai-sdk-7-1-agent-steering-hands-on-tutorial/img2.webp" alt="Flow diagram showing how a steering message waits for the step boundary: step 0 calls the weather tool, the tool runs, the steer lands, step 1 uses the correction, step 2 gives the final answer"><figcaption>How a steering message lands: steer() waits for the step boundary and never interrupts a running tool. Diagram: AI Frontier Post.</figcaption></figure>
+<h2 id="3-steer-the-agent-mid-run">3. Steer the agent mid-run<a class="anchor" href="#3-steer-the-agent-mid-run" aria-label="Link to section">#</a></h2>
+<p>Run it:</p>
+<pre><code class="language-bash">node steer-demo.mjs</code></pre>
+<p>Expected output:</p>
+<pre><code class="language-text">steer outcome: {"type":"delivered","id":"msg-texas","message":{"role":"user","content":"I meant Paris, Texas."},"stepNumber":1}
+retry outcome: {"type":"delivered","id":"msg-texas","message":{"role":"user","content":"I meant Paris, Texas."},"stepNumber":1}
+final text: "Austin is warm, 27°C, and 9°C warmer than Paris, Texas."
+stoppedBy: model
+steps: 5
+step 0 steering messages: []
+step 1 steering messages: [{"role":"user","content":"I meant Paris, Texas."}]
+step 2 steering messages: []
+step 3 steering messages: [{"role":"user","content":"Then compare it with the weather in Austin."}]
+step 4 steering messages: []
+queue outcome: {"type":"delivered","id":"msg-austin","message":{"role":"user","content":"Then compare it with the weather in Austin."},"stepNumber":3}
+late steer outcome: {"type":"not-delivered","id":"msg-late","message":{"role":"user","content":"Too late?"},"reason":"finished"}</code></pre>
+<p>Read the run step by step. Step 0: the model calls <code>weather</code> for Paris and the tool starts its 1.2-second execution. At 400 ms, while the tool is still running, <code>steer('I meant Paris, Texas.')</code> resolves with <code>{ type: 'delivered', stepNumber: 1 }</code> — the correction is in, and it will be seen by step 1. The tool is not interrupted: it finishes, returns sunny Paris, France, and only then does the loop move on. In step 1 the model sees the steering message alongside the tool result and calls <code>weather</code> for Paris, Texas instead of answering about the wrong city. Step 2 answers about Texas.</p>
+<p>The retry line is the quiet feature that matters in production. Sending the same message again with the same <code>id</code> returns the identical outcome object — no duplicate user message lands in the conversation. If your UI retries a send after a network blip, or a user double-clicks the send button, the agent sees the correction once. Pass a fresh <code>id</code> per message (a client-generated UUID is the usual choice) and reuse the id only for retries of that same message.</p>
+<p>The last line shows the other side of the contract: <code>steer()</code> never rejects, and after the loop has ended it resolves with <code>{ type: 'not-delivered', reason: 'finished' }</code>. Your code has to check the outcome — a correction sent a second too late is silently dropped unless you handle it, for example by starting a new turn with the message instead.</p>
+<h2 id="4-queue-a-follow-up">4. Queue a follow-up instead of interrupting<a class="anchor" href="#4-queue-a-follow-up" aria-label="Link to section">#</a></h2>
+<p><code>steer()</code> changes what the agent is doing right now. <code>queue()</code> is for the follow-up that should wait: in the demo, <code>'Then compare it with the weather in Austin.'</code> is queued while the agent is still working on Paris. Look at the step log: the queued message does not appear until step 3, after the agent has given its final answer about Paris, Texas in step 2. The loop then continues with the queued message as a new task — step 3 calls <code>weather</code> for Austin, step 4 compares. Queued messages are added one per task, in the order they were queued, and waiting steering messages are always added before queued ones.</p>
+<p>Two failure modes to know. If the model&#x27;s answer is cut off — finish reason <code>length</code> or <code>content-filter</code> — the task does not count as finished, the loop ends, and the queued message is reported as not delivered. And stop conditions still apply: a queued message the loop never reaches comes back not delivered, so your code can resend it as a new message. <code>queue()</code> returns a promise that resolves with the same outcome shape as <code>steer()</code>, so handle both the same way.</p>
+<p>The practical distinction: steer when the user is correcting the current task (wrong city, wrong file, wrong approach), queue when the user is adding the next task while the current one runs (&#x27;then add tests&#x27;, &#x27;then update the readme&#x27;). Mixing them up is the most common steering bug — a follow-up sent with <code>steer()</code> yanks the agent off a task it was about to finish.</p>
+<h2 id="5-interrupt-the-model-call">5. Interrupt the model call in flight<a class="anchor" href="#5-interrupt-the-model-call" aria-label="Link to section">#</a></h2>
+<p>Sometimes waiting for the step boundary is too slow: the model is still generating, has produced nothing yet, and you already know the correction. Pass <code>interrupt: true</code> and the SDK cancels the in-flight model call and makes it again in the same step, with your message included. The step keeps its number and does not count toward stop conditions.</p>
+<p>There is a catch that decides whether this works at all: cancellation travels through the <code>AbortSignal</code> the SDK passes to the model call, so the provider has to honor it. The mock below does — it listens for the abort event and rejects with an <code>AbortError</code>, the way a real provider&#x27;s HTTP client would. Save this as <code>interrupt-demo.mjs</code>. It replays the same Paris scenario with <code>generateText</code> instead of the agent — <code>generateText</code> receives the model&#x27;s output all at once, so the call can be cancelled until it returns — and the mock honors the abort signal the way a real provider&#x27;s HTTP client would:</p>
+<pre><code class="language-typescript">// Does the SDK abort the in-flight model call on interrupt? Mock honors AbortSignal.
+import { experimental_createSteering, generateText, isStepCount, tool } from &#x27;ai&#x27;;
+import { MockLanguageModelV3 } from &#x27;ai/test&#x27;;
+import { z } from &#x27;zod&#x27;;
+const sleep = ms =&gt; new Promise(r =&gt; setTimeout(r, ms));
+let calls = 0;
+const model = new MockLanguageModelV3({
+  doGenerate: async (options) =&gt; {
+    calls++;
+    const callNo = calls;
+    console.log(`  call #${callNo}: abortSignal present=${!!options.abortSignal} alreadyAborted=${options.abortSignal?.aborted}`);
+    const p = JSON.stringify(options.prompt);
+    const usage = { inputTokens: { total: 10 }, outputTokens: { total: 10 } };
+    const warnings = [];
+    // Honor the abort signal like a real provider would.
+    await new Promise((resolve, reject) =&gt; {
+      const t = setTimeout(resolve, 1500);
+      options.abortSignal?.addEventListener(&#x27;abort&#x27;, () =&gt; {
+        clearTimeout(t);
+        console.log(`  call #${callNo}: ABORTED at ${Date.now() - start}ms`);
+        const e = new Error(&#x27;Aborted&#x27;); e.name = &#x27;AbortError&#x27;; reject(e);
+      }, { once: true });
+    });
+    console.log(`  call #${callNo} resolving; Texas in prompt: ${p.includes(&#x27;Paris, Texas&#x27;)}`);
+    if (p.includes(&#x27;Paris, Texas: hot&#x27;)) return { content: [{ type: &#x27;text&#x27;, text: &#x27;Paris, Texas is hot, 34°C.&#x27; }], finishReason: { unified: &#x27;stop&#x27;, raw: &#x27;stop&#x27; }, usage, warnings };
+    if (p.includes(&#x27;Paris, Texas&#x27;)) return { content: [{ type: &#x27;tool-call&#x27;, toolCallId: &#x27;c2&#x27;, toolName: &#x27;weather&#x27;, input: JSON.stringify({ location: &#x27;Paris, Texas&#x27; }) }], finishReason: { unified: &#x27;tool-calls&#x27;, raw: &#x27;tool-calls&#x27; }, usage, warnings };
+    if (p.includes(&#x27;Paris, France: sunny&#x27;)) return { content: [{ type: &#x27;text&#x27;, text: &#x27;Paris, France is sunny, 18°C.&#x27; }], finishReason: { unified: &#x27;stop&#x27;, raw: &#x27;stop&#x27; }, usage, warnings };
+    return { content: [{ type: &#x27;tool-call&#x27;, toolCallId: &#x27;c1&#x27;, toolName: &#x27;weather&#x27;, input: JSON.stringify({ location: &#x27;Paris&#x27; }) }], finishReason: { unified: &#x27;tool-calls&#x27;, raw: &#x27;tool-calls&#x27; }, usage, warnings };
+  },
+});
+const weather = tool({
+  description: &#x27;Get the current weather for a city&#x27;,
+  inputSchema: z.object({ location: z.string() }),
+  execute: async ({ location }) =&gt; { await sleep(300); return location === &#x27;Paris, Texas&#x27; ? &#x27;Paris, Texas: hot, 34°C&#x27; : &#x27;Paris, France: sunny, 18°C&#x27;; },
+});
+const start = Date.now();
+async function main() {
+  const steering = experimental_createSteering();
+  const run = generateText({ model, tools: { weather }, stopWhen: isStepCount(10), prompt: &#x27;What is the weather in Paris?&#x27;, experimental_steering: steering });
+  await sleep(400);
+  const outcome = await steering.steer(&#x27;Stop, I meant Paris, Texas.&#x27;, { interrupt: true });
+  console.log(&#x27;interrupt outcome:&#x27;, JSON.stringify(outcome));
+  const result = await run;
+  console.log(&#x27;final text:&#x27;, JSON.stringify(result.text));
+  console.log(&#x27;steps:&#x27;, result.steps.length);
+  result.steps.forEach((s, i) =&gt; console.log(`step ${i}: toolCalls=${(s.toolCalls ?? []).map(t =&gt; t.toolName)} steering=${JSON.stringify(s.experimental_steeringMessages ?? [])}`));
+  console.log(&#x27;total mock calls:&#x27;, calls);
+}
+main().catch(e =&gt; { console.error(&#x27;FAILED:&#x27;, e); process.exit(1); });</code></pre>
+<p>Expected output:</p>
+<pre><code class="language-text">  call #1: abortSignal present=true alreadyAborted=false
+  call #1: ABORTED at 406ms
+interrupt outcome: {"type":"delivered","id":"steer-AWQdNzJqwkvXBnVQXPHRbF5T","message":{"role":"user","content":"Stop, I meant Paris, Texas."},"stepNumber":0}
+  call #2: abortSignal present=true alreadyAborted=false
+  call #2 resolving; Texas in prompt: true
+  call #3: abortSignal present=true alreadyAborted=false
+  call #3 resolving; Texas in prompt: true
+final text: "Paris, Texas is hot, 34°C."
+steps: 2
+step 0: toolCalls=weather steering=[{"role":"user","content":"Stop, I meant Paris, Texas."}]
+step 1: toolCalls= steering=[]
+total mock calls: 3</code></pre>
+<p>Call #1 is aborted 6 ms after the interrupt is sent, the outcome reports <code>stepNumber: 0</code> — the same step, redone — and the whole run finishes in 2 steps instead of the 3 a plain steer would have taken. The cancelled call never reaches a tool, so no wrong-city weather lookup happens at all.</p>
+<p>Three limits, all from the SDK docs and worth designing around. First, the interrupt only cancels a call that has not produced any output yet — once text, reasoning, or a tool call has started streaming, the message falls back to the next step boundary like a normal steer. Second, a cancelled call can still be billed by the provider, and it is not included in <code>usage</code> or <code>totalUsage</code>, so your cost accounting will undercount interrupted runs. Third, interrupts are not limited by stop conditions or usage caps — each one makes another model call in the same step — so if your users can send interrupting messages freely, cap how many you accept per call and set a timeout. And if the model ignores the abort signal, the interrupt degrades gracefully to a boundary steer: I verified this by running the same demo with a mock that never listens to the signal, and the correction still landed, at step 1 instead of step 0.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/vercel-ai-sdk-7-1-agent-steering-hands-on-tutorial/img3.webp" alt="Timeline diagram comparing steer, queue, and interrupt: steer corrects the current task at the next step boundary, queue waits for the next task, interrupt cancels the in-flight model call and redoes the same step"><figcaption>steer() vs queue() vs interrupt: three moments to speak up in a running agent. Diagram: AI Frontier Post.</figcaption></figure>
+<h2 id="6-read-the-outcome">6. Read the outcome — and handle the miss<a class="anchor" href="#6-read-the-outcome" aria-label="Link to section">#</a></h2>
+<p><code>steer()</code> and <code>queue()</code> resolve with an outcome and never reject, so the outcome object is your delivery receipt. A delivered message looks like this:</p>
+<pre><code class="language-typescript">const outcome = await steering.steer('I meant Paris, Texas.', { id: messageId });
+
+if (outcome.type === 'delivered') {
+  console.log(`added to step ${outcome.stepNumber}`);
+} else {
+  // the message was not added — send it as a new message instead:
+  console.log(outcome.reason, outcome.message);
+}</code></pre>
+<p>The <code>reason</code> on a missed message is one of six values: <code>finished</code> (the loop ended first), <code>removed-by-prepare-step</code> (your <code>prepareStep</code> returned a message list without it — build overrides from <code>messages</code>, never rebuild from <code>initialMessages</code> and <code>responseMessages</code> alone), <code>stop-condition</code> (a step limit ended the loop — see step 8), <code>waiting-for-tool-results</code> (the loop paused for a tool approval), <code>aborted</code>, or <code>error</code>. A message sent after the loop ended carries the reason the loop ended with.</p>
+<p>Steering messages are not part of <code>responseMessages</code>, so if you save the conversation you have to rebuild it yourself. Each step lists the steering messages it received in <code>experimental_steeringMessages</code>:</p>
+<pre><code class="language-typescript">const messages = [
+  ...initialMessages,
+  ...result.steps.flatMap(step =&gt; [
+    ...(step.experimental_steeringMessages ?? []),
+    ...step.response.messages,
+  ]),
+];</code></pre>
+<p>Skip that step and your saved transcript will show the agent suddenly answering about Paris, Texas with no visible reason — the correction vanishes from history. The same list is what <code>prepareStep</code> and <code>onStepStart</code> receive as part of <code>messages</code>, so a step that inspects the conversation always sees the steering messages in the right place.</p>
+<h2 id="7-show-it-in-the-ui">7. Show the correction in the UI<a class="anchor" href="#7-show-it-in-the-ui" aria-label="Link to section">#</a></h2>
+<p>In a chat UI the user needs to see their correction land where the model saw it, not appended at the end of the transcript. With <code>streamText</code>, the SDK streams a <code>steering-message</code> part the moment a steering or queued message is added, just before the <code>start-step</code> part of the step that received it:</p>
+<pre><code class="language-typescript">for await (const part of result.fullStream) {
+  if (part.type === 'steering-message') {
+    console.log(part.id, part.message, part.stepNumber);
+  }
+}</code></pre>
+<p>To reproduce this with the mock, the model needs a <code>doStream</code> alongside <code>doGenerate</code> — <code>streamText</code> calls <code>doStream</code>, and the mock throws <code>Not implemented</code> without one. Add this to the model in <code>steer-demo.mjs</code> (the <code>decide()</code> function is unchanged):</p>
+<pre><code class="language-typescript">import { MockLanguageModelV3, simulateReadableStream } from 'ai/test';
+
+// add this property to the model object in steer-demo.mjs, next to doGenerate:
+doStream: async ({ prompt }) =&gt; {
+      const d = decide(prompt);
+    const chunks = [{ type: 'stream-start', warnings: [] }];
+    let finishReason;
+    if (d.text) {
+      chunks.push(
+        { type: 'text-start', id: 'text-1' },
+        { type: 'text-delta', id: 'text-1', delta: d.text },
+        { type: 'text-end', id: 'text-1' },
+      );
+      finishReason = { unified: 'stop', raw: 'stop' };
+    } else {
+      chunks.push(
+        { type: 'tool-call', toolCallId: `call-${d.call}`, toolName: 'weather', input: JSON.stringify({ location: d.call }) },
+      );
+      finishReason = { unified: 'tool-calls', raw: 'tool-calls' };
+    }
+    chunks.push({ type: 'finish', finishReason, usage: { inputTokens: { total: 10 }, outputTokens: { total: 10 } } });
+    return { stream: simulateReadableStream({ chunks, chunkDelayInMs: 30 }) };
+  },
+});</code></pre>
+<p>Then swap the agent call for <code>streamText</code> with the same tools, <code>stopWhen</code>, prompt, and <code>experimental_steering</code>. The stream parts arrive in this order — this is the real output:</p>
+<pre><code class="language-text">start, start-step, tool-call, tool-result, finish-step,
+steering-message (step 1, "I meant Paris, Texas."),
+start-step, tool-call, tool-result, finish-step,
+start-step, text-start, text-delta, text-end, finish-step, finish</code></pre>
+<p>The <code>steering-message</code> part sits exactly where the correction entered the run: after step 0 finished, before step 1 started. <code>toUIMessageStream()</code> forwards it to the client, and <code>useChat</code> adds it to the assistant message as a <code>steering-message</code> part at that position — render it like a user message, so the transcript reads in the order the model saw it. Pass the id of your UI message to <code>steer()</code> or <code>queue()</code> so the part matches the message the user sent.</p>
+<h2 id="8-the-stopwhen-gotcha">8. The gotcha: stopWhen is not optional<a class="anchor" href="#8-the-stopwhen-gotcha" aria-label="Link to section">#</a></h2>
+<p>The easiest way to break steering is to forget <code>stopWhen</code>. <code>generateText</code> and <code>streamText</code> stop after one step by default, so a loop with no explicit stop condition ends before the next step boundary — and your steering message has nowhere to land. I verified this by running the step-7 demo with the <code>stopWhen</code> line removed:</p>
+<pre><code class="language-text">steer outcome without stopWhen: {"type":"not-delivered","id":"steer-...","message":{"role":"user","content":"I meant Paris, Texas."},"reason":"stop-condition"}
+final text: ""</code></pre>
+<p><code>ToolLoopAgent</code> is more forgiving — it runs up to 20 steps by default — but set the limit explicitly anyway: the default logs a warning when it stops a loop that could otherwise continue, and an explicit <code>isStepCount(10)</code> documents the budget you actually intend. The same one-step default is why the docs tell you to set <code>stopWhen</code> before you steer <code>generateText</code> or <code>streamText</code> at all.</p>
+<p>Two more rules from the docs that will bite if you miss them. A steering object can only be used for one call — create a new one with <code>experimental_createSteering()</code> for each run, or the second call throws. And messages sent before the loop starts are added to the first step, which is handy for seeding a correction you already know about, but means a stale steering object reused across calls would inject old messages.</p>
+<h2 id="9-swap-the-mock">9. Swap the mock for a real model<a class="anchor" href="#9-swap-the-mock" aria-label="Link to section">#</a></h2>
+<p>Everything above runs offline because the model is a mock. To point the same code at a real provider, replace the model and keep the rest — the steering object, the tools, and the <code>steer()</code> / <code>queue()</code> calls are unchanged. This is the form from Vercel&#x27;s own release post; it needs a key and was not run for this tutorial:</p>
+<pre><code class="language-typescript">import { experimental_createSteering, isStepCount, streamText } from 'ai';
+
+const steering = experimental_createSteering();
+
+const result = streamText({
+  model: 'openai/gpt-6.2-astra',
+  tools: { weather },
+  stopWhen: isStepCount(10),
+  prompt: 'What is the weather in Paris?',
+  experimental_steering: steering,
+});
+
+// when the user sends a correction while the agent is running:
+await steering.steer('I meant Paris, Texas.');
+
+// a follow-up that waits until the current task is finished:
+steering.queue('Then compare it with the weather in Austin.');</code></pre>
+<p>The string model id resolves through the AI Gateway provider. For a named provider package instead, use <code>openai('gpt-6.2-astra')</code> from <code>@ai-sdk/openai</code> or the equivalent for your provider — the steering code does not change. The same API works with <code>generateText</code> and <code>ToolLoopAgent</code>, and 7.1 adds steering to the Codex harness adapter too, via <code>agent.experimental_steer({ session, text })</code> while a turn is running.</p>
+<h2 id="which-approach-should-you-use">Which approach should you use?<a class="anchor" href="#which-approach-should-you-use" aria-label="Link to section">#</a></h2>
+<table><thead><tr><th>Approach</th><th>When to use it</th><th>What happens</th></tr></thead><tbody><tr><td><code>steer()</code></td><td>The user is correcting the current task</td><td>Message lands at the next step boundary; running tools finish first</td></tr><tr><td><code>queue()</code></td><td>The user is adding the next task</td><td>Message waits until the current task finishes, then starts a new task</td></tr><tr><td><code>steer({ interrupt: true })</code></td><td>The model is still generating and the correction can&#x27;t wait</td><td>In-flight call cancelled and redone in the same step — only if no output yet and the provider honors the abort</td></tr><tr><td>Abort and restart</td><td>The run is deeply wrong, or the provider can&#x27;t be steered</td><td>Throw away all progress; simplest, but the user pays for the wasted work</td></tr></tbody></table>
+<p>Default to <code>steer()</code>. It is the only option that never wastes a model call and never interrupts a tool, and its outcome receipt tells you exactly where the message landed. Reach for <code>queue()</code> when the user is thinking ahead rather than correcting — chaining tasks through the queue is how a chat UI turns one long run into a to-do list the agent works through on its own. Reserve <code>interrupt: true</code> for the case where the model is visibly heading somewhere wrong and has not produced anything yet; the billing and usage caveats in step 5 are the price of the speed. Abort-and-restart stays the fallback for runs that are wrong in a way no message can fix — a poisoned tool result, a wrong branch taken three steps ago — or for providers that do not support steering at all.</p>
+<h2 id="the-takeaway">The takeaway<a class="anchor" href="#the-takeaway" aria-label="Link to section">#</a></h2>
+<p>Steering changes the user&#x27;s role during an agent run from spectator to supervisor. The API is small — one factory function, two methods, one option — and the semantics are the whole lesson: corrections land at step boundaries, never inside a running tool; every send returns a receipt you must check; retries are safe when you pass an id; and the loop needs an explicit step budget or there is no next step for the message to land on. Build the demo above once, with the mock, and you have a harness you can reuse for every agent you ship: swap the model, keep the steering, and your users stop choosing between waiting for the wrong answer and throwing the run away.</p>
+<div class="reactions" data-reactions="vercel-ai-sdk-7-1-agent-steering-hands-on-tutorial"></div><div class="comments" data-comments="vercel-ai-sdk-7-1-agent-steering-hands-on-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/context7-mcp-live-docs-coding-agents-tutorial/"><span class="chip">Tutorials</span><h3>Context7 MCP, hands-on: stop your coding agent from hallucinating library APIs</h3><div class="meta">December 8, 2026 · 14 min read</div></a><a class="rel-card" href="/articles/rig-rust-llm-apps-local-ollama-tutorial/"><span class="chip">Tutorials</span><h3>Build LLM apps in Rust with Rig: agents, tools, and local Ollama models — hands-on</h3><div class="meta">December 8, 2026 · 15 min read</div></a><a class="rel-card" href="/articles/be4fter-coding-agent-handoffs-tutorial/"><span class="chip">Tutorials</span><h3>Be4fter, hands-on: stop your coding agent from forgetting what “done” means</h3><div class="meta">December 8, 2026 · 16 min read</div></a><a class="rel-card" href="/articles/pollinations-free-ai-api-no-key-tutorial/"><span class="chip">Tutorials</span><h3>Free AI with no API key: Pollinations text and image APIs, hands-on</h3><div class="meta">December 8, 2026 · 15 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Does steering need a specific model or provider?</h3><p>No. Steering works with generateText, streamText, and ToolLoopAgent, with any model the SDK supports — the tutorial runs the whole demo on the SDK's built-in mock model, with no provider at all. AI SDK 7.1 also adds steering to the Codex harness adapter, via agent.experimental_steer({ session, text }) while a turn is running.</p><h3>What happens if I steer after the agent has finished?</h3><p>steer() resolves with { type: 'not-delivered', reason: 'finished' } and never rejects. Handle the miss in your code — for example by starting a new turn with the message — or the correction is silently dropped.</p><h3>Does interrupt work with every provider?</h3><p>Only if the provider honors the AbortSignal the SDK passes to the model call. If it does not, the interrupt degrades to a normal steer delivered at the next step boundary. A cancelled call can still be billed by the provider and is not included in usage or totalUsage.</p><h3>Do I have to set stopWhen to use steering?</h3><p>Yes for generateText and streamText: they stop after one step by default, so a loop with no explicit stop condition ends before the next step boundary and the steer comes back not-delivered with reason 'stop-condition'. ToolLoopAgent runs up to 20 steps by default, but set the limit explicitly anyway.</p></section>
+<section class="related-coverage" aria-label="Related coverage" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Related coverage</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="/articles/vercel-ai-sdk-local-ollama-chat-tutorial/">Build a streaming AI chat app with the Vercel AI SDK and a local Ollama model — no API key needed</a></li><li><a href="/articles/claude-code-agent-teams-hands-on-tutorial/">Claude Code agent teams, hands on: run a team of AI coding agents on one codebase</a></li><li><a href="/articles/opencli-browser-automation-cli-hands-on-tutorial/">OpenCLI, hands-on: turn any website into a CLI your coding agent can drive through your logged-in Chrome</a></li><li><a href="/articles/agent-evals-tutorial/">Testing agents: task-based evals for tool-using models</a></li><li><a href="/articles/be4fter-coding-agent-handoffs-tutorial/">Be4fter, hands-on: stop your coding agent from forgetting what “done” means</a></li></ul></section></div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
