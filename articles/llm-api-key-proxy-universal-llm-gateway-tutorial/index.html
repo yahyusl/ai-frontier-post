@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>LLM API Key Proxy: one endpoint for every LLM provider — hands-on — AI Frontier Post</title>
+<meta name="description" content="LLM API Key Proxy is a self-hosted FastAPI gateway that puts Gemini, OpenAI, Anthropic, OpenRouter and a dozen more providers behind one OpenAI- and Anthropic-compatible endpoint, with key rotation, failover and per-key usage tracking. This tutorial installs it, wires it to a local model with no API key at all, and proves every step with live calls.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/llm-api-key-proxy-universal-llm-gateway-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="LLM API Key Proxy: one endpoint for every LLM provider — hands-on">
+<meta property="og:description" content="LLM API Key Proxy is a self-hosted FastAPI gateway that puts Gemini, OpenAI, Anthropic, OpenRouter and a dozen more providers behind one OpenAI- and Anthropic-compatible endpoint, with key rotation, failover and per-key usage tracking. This tutorial installs it, wires it to a local model with no API key at all, and proves every step with live calls.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/llm-api-key-proxy-universal-llm-gateway-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/llm-api-key-proxy-universal-llm-gateway-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="article:published_time" content="2026-12-08">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "LLM API Key Proxy: one endpoint for every LLM provider — hands-on", "description": "LLM API Key Proxy is a self-hosted FastAPI gateway that puts Gemini, OpenAI, Anthropic, OpenRouter and a dozen more providers behind one OpenAI- and Anthropic-compatible endpoint, with key rotation, failover and per-key usage tracking. This tutorial installs it, wires it to a local model with no API key at all, and proves every step with live calls.", "datePublished": "2026-12-08", "dateModified": "2026-12-08", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/llm-api-key-proxy-universal-llm-gateway-tutorial/"}, "image": "https://aifrontierpost.com/articles/llm-api-key-proxy-universal-llm-gateway-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Do I need a paid API key to follow this tutorial?", "acceptedAnswer": {"@type": "Answer", "text": "No. Every live call in this tutorial runs against a local Qwen3 0.6B model served on your own machine, so there is no account and no key. Hosted providers need their own keys, and the .env format for them is the same pattern shown in step 3."}}, {"@type": "Question", "name": "Why does the model answer with a long thinking trace before the number?", "acceptedAnswer": {"@type": "Answer", "text": "Qwen3 0.6B is a reasoning model: it emits its thinking before the answer, and the proxy passes the trace through. Give small local models a generous max_tokens budget so the thinking does not consume it, and read the text block of the response."}}, {"@type": "Question", "name": "Can I use this with Ollama instead of llama-server?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Ollama exposes the same OpenAI-compatible API at http://localhost:11434/v1 with the key ignored, so the same OPENAI_API_BASE override applies. The proxy side of that contract is what this tutorial verified against llama-server, which implements the identical /v1 interface."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>LLM API Key Proxy: one endpoint for every LLM provider — hands-on</h1>
+<p class="lede">LLM API Key Proxy is a self-hosted FastAPI gateway that puts Gemini, OpenAI, Anthropic, OpenRouter and a dozen more providers behind one OpenAI- and Anthropic-compatible endpoint, with key rotation, failover and per-key usage tracking. This tutorial installs it, wires it to a local model with no API key at all, and proves every step with live calls.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials & Reviews Lead · December 8, 2026 · 15 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> LLM API Key Proxy (567 stars, commit 3bc1ec1, December 2, 2026) is a self-hosted FastAPI gateway that puts every LLM provider behind one OpenAI- and Anthropic-compatible endpoint, with key rotation, failover and usage tracking. This tutorial installs it from source, points it at a local Qwen3 0.6B model with no API key, and verifies every step live: first completion, the Anthropic endpoint, and balanced rotation across two keys — all on CPU.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What it is:</b> a self-hosted FastAPI gateway plus the standalone <code>rotator_library</code> — 567 stars, 886 commits, 59 releases since June 2025; the library is LGPL-3.0, the proxy app MIT.</li><li><b>Everything runs locally:</b> llama-server plus Qwen3 0.6B on CPU. No API keys, no account, no GPU; each call takes about 10 seconds.</li><li><b>The completion is proven, not assumed:</b> <code>openai/qwen3:0.6b</code> answers “4” with 21/140/161 tokens, via curl and the OpenAI SDK; the Anthropic endpoint returns a thinking block plus text “4” with <code>end_turn</code>.</li><li><b>Rotation is real:</b> balanced mode selected both configured keys across six calls, per the server log — key-one four times, key-two twice.</li><li><b>Two quirks, stated plainly:</b> httpx crashes at startup on bracketed IPv6 <code>NO_PROXY</code> entries (launch with proxy variables unset), and <code>/v1/models</code> is empty for a provider whose discovery fetch is blocked — completions still work.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/llm-api-key-proxy-universal-llm-gateway-tutorial/cover.webp" alt="A glowing central gateway hub in a dark server room, with light trails connecting it to server racks and a desktop computer"></figure>
+<div class="article-body"><p>If you use more than one LLM provider, you know the tax: a different API key for each, a different SDK for each, a different rate limit to trip over, and a different bill at the end of the month. LLM API Key Proxy removes the per-provider plumbing. It is a self-hosted FastAPI server that exposes one OpenAI-compatible endpoint and one Anthropic-compatible endpoint, and routes every request to whichever provider you configured — Gemini, OpenAI, Anthropic, OpenRouter, Groq, Mistral, NVIDIA, Cohere, Chutes, and more — with key rotation, failover, and per-key usage tracking built in.</p>
+
+<p>The project landed on GitHub's trending board on December 7. The numbers are modest next to the giant frameworks — 567 stars, 106 forks, 886 commits, 59 releases since June 2025 — but the trajectory is what matters: the latest commit landed December 2, 2026, and the README documents a genuinely complete tool rather than a demo. It ships two components: the proxy app itself, and <code>rotator_library</code>, a standalone async Python library for key rotation and failover that you can use in your own applications. The library is LGPL-3.0; the proxy app is MIT.</p>
+
+<p>This tutorial installs it from source, points it at a local model so the whole thing runs with no API key and no account, and proves each step with a live call. Every command below was run on this machine — a 2-core CPU-only VM — against the repository at commit <code>3bc1ec1</code> (December 2, 2026).</p>
+
+<h2 id="what-you-need">What you'll need</h2>
+
+<ul>
+<li><b>Python 3.12</b> (the version verified here) and <code>git</code>.</li>
+<li><b>A local model server, or a provider API key.</b> The no-key path uses a local Qwen3 0.6B model served over an OpenAI-compatible API. No GPU is needed: each call below took about 10 seconds on CPU.</li>
+<li><b>About 700 MB of disk</b> for the model file, plus roughly 15 minutes. The proxy install itself is small; the model is the bulk.</li>
+<li><b>Cost: $0 for the local path.</b> Hosted providers bill at their own rates; the proxy adds nothing.</li>
+</ul>
+
+<h2 id="step-1-install">Step 1 — Install the proxy</h2>
+
+<p>Clone the repository and install its dependencies into a virtual environment. Run the install from the repository root: <code>requirements.txt</code> references the library as a relative path (<code>-e src/rotator_library</code>), so installing from anywhere else fails with a "not a valid editable requirement" error.</p>
+
+<pre><code class="language-bash">git clone https://github.com/Mirrowel/LLM-API-Key-Proxy.git
+cd LLM-API-Key-Proxy
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt</code></pre>
+
+<p>On this machine the install resolved to FastAPI 0.165.2, LiteLLM 1.113.0, Uvicorn 0.56.0, and <code>rotator_library</code> 1.7. It pulls in the usual suspects — <code>httpx</code>, <code>openai</code>, <code>boto3</code> — and takes a few minutes. Nothing in the install downloads model weights.</p>
+
+<h2 id="step-2-local-model">Step 2 — Start a local model to point it at</h2>
+
+<p>The proxy needs something to route to. The simplest no-key backend is a local model served over an OpenAI-compatible API. This tutorial uses llama.cpp's server with Qwen3 0.6B; Ollama exposes the identical interface at the same default address (<code>http://localhost:11434/v1</code>, key ignored) if you prefer it.</p>
+
+<p>Download the model file — the Q8_0 quant, 639 MB, from the official Qwen repository:</p>
+
+<pre><code class="language-bash">curl -L -o Qwen3-0.6B-Q8_0.gguf \
+  https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf</code></pre>
+
+<p>Then serve it. The build used here is llama.cpp b11237; any recent release works the same way:</p>
+
+<pre><code class="language-bash">llama-server -m Qwen3-0.6B-Q8_0.gguf \
+  --host 127.0.0.1 --port 11434 --ctx-size 4096</code></pre>
+
+<p>Confirm the server answers before going further:</p>
+
+<pre><code class="language-bash">curl -s http://127.0.0.1:11434/v1/models | head -c 300
+curl -s http://127.0.0.1:11434/health</code></pre>
+
+<p>Expected output: a JSON model list and <code>{"status":"ok"}</code>. A direct completion against the server answers <code>4</code> to "What is 2+2?" in about 10 seconds on CPU — that is the baseline the proxy has to match.</p>
+
+<h2 id="step-3-configure">Step 3 — Configure the proxy</h2>
+
+<p>The proxy reads a <code>.env</code> file from the directory you launch it in. Create it in the repository root. Three things matter here: the key that protects <em>your</em> proxy, the override that points the <code>openai</code> provider at your local server, and two credentials so rotation has something to rotate between.</p>
+
+<pre><code class="language-bash">cat &gt; .env &lt;&lt;'EOF'
+PROXY_API_KEY=test-proxy-key-123
+SKIP_OAUTH_INIT_CHECK=true
+OPENAI_API_BASE=http://127.0.0.1:11434/v1
+OPENAI_API_KEY_1=local-key-one
+OPENAI_API_KEY_2=local-key-two
+ROTATION_MODE_OPENAI=balanced
+EOF</code></pre>
+
+<p>Three details worth understanding:</p>
+
+<ul>
+<li><b><code>PROXY_API_KEY</code> is your key, not a provider's.</b> Clients send it as <code>Authorization: Bearer &lt;key&gt;</code>. If it is unset, the proxy serves open access — set it even for local use.</li>
+<li><b><code>OPENAI_API_BASE</code> overrides a known provider's endpoint.</b> The proxy's documented rule is that setting <code>&lt;PROVIDER&gt;_API_BASE</code> for a known LiteLLM provider reroutes that provider without creating a new one. Here it sends every <code>openai/…</code> request to the local server instead of api.openai.com. The dummy keys are required by the SDK but ignored by the local server.</li>
+<li><b><code>SKIP_OAUTH_INIT_CHECK=true</code> matters for non-interactive runs.</b> Without a <code>.env</code> file at all, the proxy stops at an interactive onboarding prompt. With the file present and this flag set, it starts unattended.</li>
+</ul>
+
+<p>Hosted providers use the same pattern with real keys — <code>GEMINI_API_KEY_1</code>, <code>ANTHROPIC_API_KEY_1</code>, <code>OPENROUTER_API_KEY_1</code>, and so on, numbered <code>_1</code>, <code>_2</code> for multiple credentials per provider. The <code>.env.example</code> in the repo documents every supported provider and the full set of rotation, quota-group, and concurrency settings. The local backend is what this tutorial verifies live; the hosted configuration uses the identical key-discovery mechanism.</p>
+
+<h2 id="step-4-start">Step 4 — Start the proxy and check it answers</h2>
+
+<pre><code class="language-bash">.venv/bin/python src/proxy_app/main.py --host 127.0.0.1 --port 8000</code></pre>
+
+<p>Passing <code>--host</code> and <code>--port</code> skips the interactive TUI launcher. Startup prints <code>Server ready in 6.65s (14 providers discovered)</code> and Uvicorn binds to <code>http://127.0.0.1:8000</code>. Verify the status endpoint and the auth gate:</p>
+
+<pre><code class="language-bash">curl -s http://127.0.0.1:8000/
+# {"Status":"API Key Proxy is running"}
+
+curl -s http://127.0.0.1:8000/v1/models
+# {"detail":"Invalid or missing API Key"}</code></pre>
+
+<p>The second call proves the key is enforced: no key, no listing. With the key, the provider list shows all fourteen discovered providers:</p>
+
+<pre><code class="language-bash">curl -s -H "Authorization: Bearer test-proxy-key-123" \
+  http://127.0.0.1:8000/v1/providers</code></pre>
+
+<pre><code class="language-json">["chutes", "cohere", "deepseek", "example", "firmware", "gemini_cli",
+ "gemini", "groq", "mistral", "nanogpt", "nvidia_nim",
+ "openai_compatible", "openai", "openrouter"]</code></pre>
+
+<p>One honest caveat, observed in this sandbox: <code>GET /v1/models</code> returned an empty list for the <code>openai</code> provider here, because the proxy's model discovery fetches from api.openai.com and that outbound call is blocked in this environment. Completions are unaffected — routing uses the model name you pass, not the discovered list. On a normal machine with internet access the list populates from the provider.</p>
+
+<h2 id="step-5-first-completion">Step 5 — First completion through the proxy</h2>
+
+<p>Models are addressed as <code>provider/model</code>. Send a chat completion with curl:</p>
+
+<pre><code class="language-bash">curl -s http://127.0.0.1:8000/v1/chat/completions \
+  -H "Authorization: Bearer test-proxy-key-123" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "openai/qwen3:0.6b",
+       "messages": [{"role": "user",
+                     "content": "What is 2+2? Answer with just the number."}],
+       "temperature": 0, "max_tokens": 256}'</code></pre>
+
+<p>The response is a standard OpenAI-shaped completion. The answer is <code>"4"</code>, with usage of 21 prompt tokens, 140 completion tokens, 161 total. The <code>model</code> field carries the local file path — llama-server reports the file it loaded — which is how you confirm the request actually reached your machine and not a cloud API.</p>
+
+<p>The same call through the OpenAI Python SDK, which is the way most applications will use it:</p>
+
+<pre><code class="language-python">from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://127.0.0.1:8000/v1",
+    api_key="test-proxy-key-123",  # your PROXY_API_KEY
+)
+response = client.chat.completions.create(
+    model="openai/qwen3:0.6b",
+    messages=[{"role": "user",
+               "content": "What is 2+2? Answer with just the number."}],
+    temperature=0,
+    max_tokens=256,
+)
+print(response.choices[0].message.content)  # 4
+print(response.usage)  # prompt 21, completion 140, total 161</code></pre>
+
+<p>This ran verbatim and returned <code>'4'</code> with the same 21/140/161 usage. Change only <code>base_url</code> and <code>api_key</code> in any existing OpenAI code and it talks to the proxy instead of OpenAI directly.</p>
+
+<figure class="inline-art"><img class="story-image" src="/articles/llm-api-key-proxy-universal-llm-gateway-tutorial/img2.webp" alt="Diagram of one client sending requests to a central proxy that fans out to several LLM providers and a local model"><figcaption>One endpoint in, every provider out: the proxy routes by the provider prefix in the model name. Diagram generated for this article.</figcaption></figure>
+
+<h2 id="step-6-anthropic">Step 6 — Use the Anthropic endpoint: Claude Code with a local model</h2>
+
+<p>The proxy also serves <code>POST /v1/messages</code>, the Anthropic format. It accepts either an <code>x-api-key</code> header or a Bearer token, and translates the request to the provider named in the model:</p>
+
+<pre><code class="language-bash">curl -s http://127.0.0.1:8000/v1/messages \
+  -H "x-api-key: test-proxy-key-123" \
+  -H "anthropic-version: 2023-06-01" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "openai/qwen3:0.6b", "max_tokens": 256,
+       "messages": [{"role": "user",
+                     "content": "What is 2+2? Answer with just the number."}]}'</code></pre>
+
+<p>The response is Anthropic-shaped — <code>id</code> starting <code>msg_</code>, a <code>content</code> array with a <code>thinking</code> block and a <code>text</code> block containing <code>"4"</code>, <code>stop_reason</code> <code>end_turn</code>, 107 output tokens. This is the endpoint Claude Code speaks, so the same translation lets you point Claude Code at any provider the proxy knows. In Claude Code's <code>settings.json</code> (the mapping is documented in the proxy's README):</p>
+
+<pre><code class="language-json">{
+  "env": {
+    "ANTHROPIC_AUTH_TOKEN": "test-proxy-key-123",
+    "ANTHROPIC_BASE_URL": "http://127.0.0.1:8000",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "openai/qwen3:0.6b",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "openai/qwen3:0.6b",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "openai/qwen3:0.6b"
+  }
+}</code></pre>
+
+<p>Two practical notes from running this. First, the 0.6B model thinks out loud: its reasoning trace consumes most of the token budget before the answer appears, so give small local models a generous <code>max_tokens</code> — a limit of 8 returned an empty text block because the thinking ate the whole budget. Second, this settings mapping is documented, not executed here; the <code>/v1/messages</code> endpoint it depends on is the call verified above.</p>
+
+<h2 id="step-7-rotation">Step 7 — Watch rotation actually happen</h2>
+
+<p>Rotation is the feature that justifies the proxy over a plain base-URL swap. With two credentials and <code>ROTATION_MODE_OPENAI=balanced</code>, the proxy spreads requests across keys instead of hammering one. The server log shows each acquisition:</p>
+
+<pre><code class="language-text">Acquired key ...ey-two for model openai/qwen3:0.6b (selection: balanced, usage: 1)
+Acquired key ...ey-one for model openai/qwen3:0.6b (selection: balanced, usage: 0)
+Acquired key ...ey-one for model openai/qwen3:0.6b (selection: balanced, usage: 1)
+Acquired key ...ey-two for model openai/qwen3:0.6b (selection: balanced, usage: 2)</code></pre>
+
+<p>Across six calls both keys were selected — key-one four times, key-two twice. Balanced mode is weighted-random rather than strict alternation, so don't expect perfect round-robin; expect both keys to accumulate usage, which the log's <code>usage</code> counter confirms per key. The default mode is <code>sequential</code>: one key is used until it errors or exhausts quota, then the next takes over — the right choice for free-tier keys with daily quotas. Failures escalate through per-model cooldowns (10s, then 30s, 60s, 120s), and a key that fails across three or more models is locked out for five minutes. All of this is in the proxy's documentation and the log lines above are the live evidence that the selection path runs.</p>
+
+<p>The same mechanism supports a second, quieter feature: custom OpenAI-compatible providers. Setting <code>LOCAL_API_BASE=http://127.0.0.1:11434/v1</code> with <code>LOCAL_API_KEY_1</code> registers a <code>local</code> provider at startup, and <code>local/qwen3:0.6b</code> completes identically — verified here, returning <code>'4'</code>. The trade-off is that the model list then shows the server's raw model id, which for llama-server is the full file path. The <code>openai/</code> override in step 3 keeps model names clean; the custom provider is the escape hatch for servers that aren't a known LiteLLM provider.</p>
+
+<h2 id="step-8-filtering">Step 8 — Filter models and check usage</h2>
+
+<p>Two configuration knobs cover the everyday admin work. Model filtering hides what you don't want exposed:</p>
+
+<pre><code class="language-bash">IGNORE_MODELS_OPENAI="*-preview*"
+WHITELIST_MODELS_GEMINI="gemini-2.5-pro,gemini-2.5-flash"</code></pre>
+
+<p>The whitelist always wins over the blacklist, so <code>IGNORE_MODELS_GEMINI="*"</code> plus a whitelist is the pure-allowlist mode. Per-provider concurrency caps (<code>MAX_CONCURRENT_REQUESTS_PER_KEY_&lt;PROVIDER&gt;</code>) and quota groups (<code>QUOTA_GROUPS_&lt;PROVIDER&gt;_&lt;GROUP&gt;</code>) share the same <code>.env</code> pattern. Usage is tracked per key and persisted under <code>usage/</code> in the launch directory, so a restart doesn't lose the counters — the log's <code>Recorded usage from response object</code> lines are that tracking in action. The proxy also exposes <code>GET /v1/cost-estimate</code> and <code>POST /v1/token-count</code>; cost data comes from LiteLLM's price map, which this sandbox couldn't fetch, so treat cost output as best-effort until the proxy has internet access.</p>
+
+<h2 id="vs-alternatives">When to use this vs alternatives</h2>
+
+<ul>
+<li><b>LiteLLM's own gateway</b> is the heavier, more established option: it does the same provider translation with a config-file model list, load balancing, and spend tracking, and it is what this proxy builds on. Choose LLM API Key Proxy when you want the rotation, cooldown, and quota-group logic without running LiteLLM's full gateway, or when you want the standalone <code>rotator_library</code> inside your own Python code.</li>
+<li><b>OpenRouter</b> is hosted and zero-maintenance — one key, hundreds of models — but your traffic and keys live on someone else's server, and you pay their markup. Choose the proxy when the keys and the traffic should stay on your hardware.</li>
+<li><b>Cost-tracking proxies such as llmtee</b> optimize for budgets and token logging. This proxy's center of gravity is resilience: rotation, failover, and cooldowns. If your problem is "my free-tier key keeps hitting rate limits mid-task," this is the tool; if it is "which model spent what," llmtee fits better.</li>
+<li><b>Magpie</b> targets the coding-agent workflow specifically, with failover tuned for long agent sessions. LLM API Key Proxy is provider-general: the same endpoint serves a script, an SDK, and Claude Code.</li>
+<li><b>Don't use it</b> as a public gateway. It has one shared proxy key, no per-user accounts, and CORS wide open by default. Bind it to <code>127.0.0.1</code> as in this tutorial, or put real authentication in front of it before exposing it.</li>
+</ul>
+
+<h2 id="troubleshooting">Troubleshooting</h2>
+
+<ul>
+<li><b>Startup crashes with <code>httpx.InvalidURL: Invalid port</code>.</b> Observed in this sandbox: <code>httpx</code> parses the <code>NO_PROXY</code> environment variable at client construction, and bracketed IPv6 entries such as <code>[::1]</code> break its parser. Launch with the proxy variables unset — <code>env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u ALL_PROXY -u all_proxy -u NO_PROXY -u no_proxy</code> before the Python command. The proxy only talks to localhost upstreams in this setup, so it needs no egress proxy.</li>
+<li><b>The proxy shows an interactive setup prompt instead of starting.</b> No <code>.env</code> file exists in the launch directory. Create one first; <code>SKIP_OAUTH_INIT_CHECK=true</code> keeps it non-interactive.</li>
+<li><b><code>pip install -r requirements.txt</code> fails on <code>src/rotator_library</code>.</b> Run it from the repository root. The editable path in the requirements file is relative to that file.</li>
+<li><b><code>GET /v1/models</code> is empty but completions work.</b> Model discovery fetches from the provider's API; if that fetch fails, the list is empty and routing still works from the model name in your request.</li>
+<li><b>A small local model returns empty text.</b> The reasoning trace consumed the token budget. Raise <code>max_tokens</code> (256 worked here) and read the <code>text</code> block, not just the first content block.</li>
+</ul>
+
+<h2 id="takeaway">The takeaway</h2>
+
+<p>LLM API Key Proxy does one job with unusual completeness: it turns N provider accounts into one endpoint, and it treats key exhaustion as a normal event to route around rather than an error to surface. The install is a plain pip install, the configuration is a single <code>.env</code> file, and the local-model path in this tutorial runs with no account and no key at all — the proxy, the model, and the client all on one machine, with a real completion at the end of it. If you juggle two or more providers, or you burn through free-tier quotas, that is the whole pitch: one base URL to configure everywhere, and rotation handling the rest.</p>
+
+<h2 id="sources">Sources<a class="anchor" href="#sources" aria-label="Link to section">#</a></h2>
+<ul><li><a href="https://github.com/Mirrowel/LLM-API-Key-Proxy" rel="nofollow">LLM API Key Proxy on GitHub (Mirrowel/LLM-API-Key-Proxy)</a> — README, install paths, provider list, Claude Code mapping; 567 stars, 886 commits, latest commit 3bc1ec1 (December 2, 2026)</li><li><a href="https://raw.githubusercontent.com/Mirrowel/LLM-API-Key-Proxy/main/DOCUMENTATION.md" rel="nofollow">Technical documentation (DOCUMENTATION.md)</a> — architecture, rotation and cooldown rules, provider plugin system, custom OpenAI-compatible providers</li><li><a href="https://ollama.com/blog/openai-compatibility" rel="nofollow">Ollama: OpenAI compatibility</a> — Ollama's OpenAI-compatible API at http://localhost:11434/v1, key ignored</li><li><a href="https://huggingface.co/Qwen/Qwen3-0.6B-GGUF" rel="nofollow">Qwen3-0.6B-GGUF on Hugging Face</a> — Qwen3-0.6B-Q8_0.gguf (639 MB)</li></ul>
+</div>
+</article>
+<div class="post-engage"><div class="reactions" data-reactions="llm-api-key-proxy-universal-llm-gateway-tutorial"></div><div class="comments" data-comments="llm-api-key-proxy-universal-llm-gateway-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/litellm-gateway-tutorial/"><span class="chip">Tutorials</span><h3>One API for every LLM: run LiteLLM as your AI gateway</h3><div class="meta">September 28, 2026 &middot; 9 min read</div></a><a class="rel-card" href="/articles/freellmapi-free-llm-router-tutorial/"><span class="chip">Tutorials</span><h3>One endpoint for every free model: hands-on with FreeLLMAPI, the self-hosted LLM router</h3><div class="meta">October 29, 2026 &middot; 14 min read</div></a><a class="rel-card" href="/articles/magpie-vs-litellm-coding-agent-gateway/"><span class="chip">Tutorials</span><h3>Magpie vs LiteLLM: pick the right gateway for your coding agents</h3><div class="meta">November 10, 2026 &middot; 9 min read</div></a><a class="rel-card" href="/articles/llmtee-self-hosted-llm-cost-proxy-tutorial/"><span class="chip">Tutorials</span><h3>Log every LLM call: run llmtee, the self-hosted proxy that shows what your AI really costs</h3><div class="meta">November 13, 2026 &middot; 14 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Do I need a paid API key to follow this tutorial?</h3><p>No. Every live call in this tutorial runs against a local Qwen3 0.6B model served on your own machine, so there is no account and no key. Hosted providers need their own keys, and the .env format for them is the same pattern shown in step 3.</p><h3>Why does the model answer with a long thinking trace before the number?</h3><p>Qwen3 0.6B is a reasoning model: it emits its thinking before the answer, and the proxy passes the trace through. Give small local models a generous max_tokens budget so the thinking does not consume it, and read the text block of the response.</p><h3>Can I use this with Ollama instead of llama-server?</h3><p>Yes. Ollama exposes the same OpenAI-compatible API at http://localhost:11434/v1 with the key ignored, so the same OPENAI_API_BASE override applies. The proxy side of that contract is what this tutorial verified against llama-server, which implements the identical /v1 interface.</p></section>
+<section class="related-coverage" aria-label="Related coverage" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Related coverage</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="/articles/omniroute-ai-gateway-free-models-tutorial/">One endpoint, 359 providers, zero API keys: hands-on with OmniRoute, the free AI gateway</a></li><li><a href="/articles/claude-code-agent-teams-hands-on-tutorial/">Claude Code agent teams, hands on: run a team of AI coding agents on one codebase</a></li><li><a href="/articles/vercel-ai-gateway-audited-zdr-tutorial/">Stop trusting the contract: ship an AI feature on Vercel AI Gateway with Audited ZDR</a></li><li><a href="/articles/qwen4-35b-a3b-run-locally-tutorial/">Qwen4-35B-A3B, hands-on: run Alibaba’s 1M-context model on your own hardware</a></li><li><a href="/articles/magnitude-local-inference-engine-hands-on-tutorial/">Magnitude, hands-on: run big open models on the hardware you already own</a></li></ul></section></div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
