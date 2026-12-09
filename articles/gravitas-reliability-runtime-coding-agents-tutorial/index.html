@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>GRAVITAS, hands-on: make your coding agent prove its work before it says done — AI Frontier Post</title>
+<meta name="description" content="GRAVITAS is an open-source reliability runtime for coding agents: task contracts, a policy guard that blocks out-of-scope edits and destructive commands, and a hash-linked evidence ledger that refuses to call work done without a fresh passing test. This tutorial installs it, wires it into OpenCode, and proves every check live.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/gravitas-reliability-runtime-coding-agents-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="GRAVITAS, hands-on: make your coding agent prove its work before it says done">
+<meta property="og:description" content="GRAVITAS is an open-source reliability runtime for coding agents: task contracts, a policy guard that blocks out-of-scope edits and destructive commands, and a hash-linked evidence ledger that refuses to call work done without a fresh passing test. This tutorial installs it, wires it into OpenCode, and proves every check live.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/gravitas-reliability-runtime-coding-agents-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/gravitas-reliability-runtime-coding-agents-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="article:published_time" content="2026-12-08">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "GRAVITAS, hands-on: make your coding agent prove its work before it says done", "description": "GRAVITAS is an open-source reliability runtime for coding agents: task contracts, a policy guard that blocks out-of-scope edits and destructive commands, and a hash-linked evidence ledger that refuses to call work done without a fresh passing test. This tutorial installs it, wires it into OpenCode, and proves every check live.", "datePublished": "2026-12-08", "dateModified": "2026-12-08", "author": {"@type": "Person", "name": "Marcus Doyle", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/gravitas-reliability-runtime-coding-agents-tutorial/"}, "image": "https://aifrontierpost.com/articles/gravitas-reliability-runtime-coding-agents-tutorial/cover.webp"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Do I need a paid API key or a model subscription to follow this tutorial?", "acceptedAnswer": {"@type": "Answer", "text": "No. Everything verified here runs locally with no key and no account: the runtime, the policy guard, validator discovery, and the proof test suite. The Antigravity host paths need Antigravity itself, but the OpenCode path in this tutorial does not, and no model call is made anywhere in it."}}, {"@type": "Question", "name": "Does GRAVITAS work without Antigravity or OpenCode?", "acceptedAnswer": {"@type": "Answer", "text": "The CLI works standalone: doctor, decide, guard, validators, scout, and the proof test suite all run from a plain checkout with no host installed. What you lose without a host is automatic enforcement — the hooks that check actions as the agent makes them. Without a host, you run the guard and the validators yourself, which is exactly what this tutorial does."}}, {"@type": "Question", "name": "Does GRAVITAS actually make a coding agent more reliable?", "acceptedAnswer": {"@type": "Answer", "text": "Unproven so far, and the project says so itself: its README labels it a research preview and states comparative performance is not yet measured. What this tutorial verifies is narrower and concrete — the machinery runs, the guard denies what the contract forbids, and a stale test result cannot pass the completion gate. Whether that machinery changes agent outcomes is still an open question."}}]}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>GRAVITAS, hands-on: make your coding agent prove its work before it says done</h1>
+<p class="lede">Coding agents fail in predictable ways: they edit files they never read, change things outside the task, and report "done" on the strength of a test that ran before their last edit. GRAVITAS is a small open-source runtime that makes those failure modes mechanically hard — a task contract, a policy guard, and an evidence ledger that only counts fresh passes. This tutorial installs it and proves every check live.</p>
+<div class="byline"><span class="avatar">MD</span><span class="who"><b>Marcus Doyle</b><span>Senior Technology Writer · December 8, 2026 · 17 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> GRAVITAS (1,199 stars, MIT, created September 2026) is a reliability runtime for coding agents: a task contract names the objective, the write scope, and the acceptance criteria; a policy guard checks every tool action before it runs; validators execute and their results are recorded as hash-linked evidence; the completion gate accepts only a fresh PASS. This tutorial installs version 4.0.0 from source, wires it into an OpenCode project, and verifies the guard allowing, denying, and blocking a destructive command — all locally, with no API key and no model call.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What it is:</b> a model-agnostic reliability runtime for coding agents — 1,199 stars, 99 forks, 326 commits, MIT, created September 8, 2026; on Python&#x27;s weekly trending board this week.</li><li><b>The install trap is real:</b> <code>pip install gravitas</code> installs an unrelated astrodynamics package (version 0.2.14) with no <code>gravitas</code> command. The correct install is <code>pip install .</code> from the checkout, which gives you version 4.0.0.</li><li><b>The guard works:</b> an in-scope write is allowed, a write outside the contract scope is denied with an exact reason, a destructive command is denied, and a read is allowed — all four verdicts verified in this run.</li><li><b>Validators are discovered, not declared:</b> <code>gravitas validators</code> found pytest from a config marker plus the binary on PATH, and found nothing when pytest was not on PATH.</li><li><b>Stale evidence cannot pass:</b> the project&#x27;s own proof suite (7 tests) demonstrates a PASS going stale after an edit and fresh again after a re-run — and it passes here.</li><li><b>Stated honestly:</b> the project calls itself a research preview and says comparative performance is not yet measured. This tutorial verifies the machinery, not the claim that agents get better.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/gravitas-reliability-runtime-coding-agents-tutorial/cover.webp" alt="A coding agent's desk at night with a laptop showing code and a glowing amber verification seal holding back a rejected edit"></figure>
+<div class="article-body"><p>Coding agents have a credibility problem, and it is not that they write bad code. It is that they report completion on evidence that does not support it. An agent edits a file it never opened, changes three files the task never mentioned, runs the tests before its last edit, and then tells you the work is done. The failure is procedural: nothing in the loop checks the claim against the work.</p>
+
+<p>GRAVITAS attacks exactly that gap. It is an open-source, model-agnostic reliability runtime for coding agents, built by udaysharmadev and released under the MIT license. It gives a task an explicit scope and acceptance criteria, checks tool actions against policy before they run, records validator runs, and requires fresh evidence before verified completion. It changes the engineering process, not model weights — that line is the project's own summary, and it is accurate. There is no model call anywhere in GRAVITAS. It is a set of rules, a policy engine, and a ledger, delivered as an agent skill plus optional host hooks.</p>
+
+<p>The project appeared on Python's weekly trending board this week. The numbers are small next to the giant frameworks — 1,199 stars, 99 forks, 326 commits, created September 8, 2026 — but the idea is what is trending: after a year of agents that do things, the community is now building the layer that checks what they did. The README is unusually honest about its own limits, which is part of why this tutorial exists: it states plainly that comparative performance is not yet measured, and that hooks are workflow controls, not operating-system sandboxes.</p>
+
+<p>Every command below was run on this machine — a 2-core CPU-only VM — against the repository at commit <code>8fb3947</code> (December 7, 2026), version 4.0.0. No API key, no account, no GPU, and no model call is needed at any point.</p>
+
+<h2 id="what-you-need">What you'll need</h2>
+
+<ul>
+<li><b>Python 3.9 or newer</b> — 3.12.3 verified here. The runtime needs <code>jsonschema</code> and <code>PyYAML</code>, which the install pulls in.</li>
+<li><b>Node.js 24</b> — only for the Antigravity skill path in step 3, which uses <code>npx skills add</code>. Version 24.22.1 verified here.</li>
+<li><b>git</b>, and about 15 minutes. The checkout is small and nothing downloads model weights.</li>
+<li><b>Cost: $0.</b> There is no hosted component in the paths this tutorial verifies.</li>
+<li><b>Optional: OpenCode.</b> Step 4 wires GRAVITAS into an OpenCode project. The guard and validator demos in steps 6 and 7 run through the CLI directly and do not need OpenCode installed — but the full value of the setup appears when a host actually routes its tool calls through the guard.</li>
+</ul>
+
+<h2 id="step-1-install">Step 1 — Install the runtime (and dodge the name trap)</h2>
+
+<p>Clone the repository and install it into a virtual environment. This is the step where the project's own quickstart can send you to the wrong package, so read it carefully before you copy anything from it.</p>
+
+<pre><code class="language-bash">git clone --depth 1 https://github.com/udaysharmadev/Gravitas.git
+cd Gravitas
+python3 -m venv .venv
+.venv/bin/pip install .</code></pre>
+
+<p>The quickstart says the OpenCode path "requires <code>gravitas</code> on PATH (<code>pip install gravitas</code>)". Do not run that. PyPI's <code>gravitas</code> is an unrelated astrodynamics package — gravity field modeling — currently at version 0.2.14. Installing it gives you no <code>gravitas</code> command at all, which is how the mistake announces itself. Verified here: <code>pip install gravitas</code> in a fresh venv installed 0.2.14 ("Gravity field modeling for astrodynamics") and <code>gravitas --version</code> failed with "command not found". The project's <code>pyproject.toml</code> declares its own package name as <code>gravitas</code> at version 4.0.0 with a <code>gravitas = "gravitas_cli:main"</code> console script — but that name is taken on PyPI, so the only install that works is from the checkout. <code>pip install .</code> installs 4.0.0 with its dependencies (<code>jsonschema</code> 4.26.0, <code>PyYAML</code> 6.0.4) and a working command:</p>
+
+<pre><code class="language-bash">.venv/bin/gravitas --help</code></pre>
+
+<pre><code class="language-text">usage: gravitas [-h]
+                {doctor,status,verify,gc,cancel-children,validator,decide,summarize,trace-lint,context,scout,validators,repro,resolve-failure,recovery,edge-cases,adversarial-verify,guard,init,explain,proof,migrate,update,bench}
+                ...</code></pre>
+
+<p>That command list is the whole product surface: health checks, planning decisions, validator discovery, the policy guard, task scaffolding, and proof receipts. No subcommand here talks to a model. Keep the checkout around — <code>gravitas doctor</code> reads its runtime assets from it (or from the installed data files under the venv's <code>share/gravitas</code> directory, which <code>pip install .</code> populates).</p>
+
+<h2 id="step-2-doctor">Step 2 — Ask doctor what is ready</h2>
+
+<p>Before configuring anything, run the readiness check. It reports which components exist, which hosts are detected, and what is missing — and it is the command you will return to whenever something later fails silently.</p>
+
+<pre><code class="language-bash">.venv/bin/gravitas doctor</code></pre>
+
+<pre><code class="language-json">{
+  "mode": "checkout(module)",
+  "runtime_root": "/home/hatch/workspace/goals/ai-frontier-post-blog/hidden_files/tutorial-desk/gravitas-smoke",
+  "python_version": "3.12.3",
+  "skill": true,
+  "highstakes_skill": true,
+  "plugin_manifest": true,
+  "hooks": true,
+  "plugin_rules": true,
+  "validator_runner": true,
+  "pre_tool_hook": true,
+  "post_tool_hook": true,
+  "post_invocation_hook": true,
+  "stop_gate_hook": true,
+  "evidence_chain": true,
+  "contract_schema": true,
+  "evidence_schema": true,
+  "project_session_store": false,
+  "adapters": true,
+  "adapter_permissions": true,
+  "project_opencode_contract": false,
+  "project_opencode_skill": false,
+  "project_opencode_plugin": false,
+  "project_opencode_plugin_core": false,
+  "project_opencode_config": false,
+  "native_bundle_ready": true,
+  "project_opencode_permission_profile": false,
+  "project_opencode_plugin_api": null,
+  "project_opencode_plugin_matches_source": null,
+  "status": "ready_with_limitations",
+  ...
+}</code></pre>
+
+<p>The status is <code>ready_with_limitations</code>, and the limitations are exactly what you would expect on a bare machine: no Antigravity CLI, no OpenCode project initialized yet, no session store. Everything the runtime itself needs — skill files, hooks, the validator runner, the evidence chain, the contract and evidence schemas — reports <code>true</code>. The <code>project_opencode_*</code> fields are all <code>false</code> because no project has been initialized. Step 4 flips them.</p>
+
+<h2 id="step-3-core-skill">Step 3 — Install the Core skill for Antigravity (the light path)</h2>
+
+<p>GRAVITAS has two modes. Core is the portable agent skill: workflow guidance the agent reads, with no host-level enforcement. Native adds Antigravity hooks that check actions and gate completion. Core is the recommended start, and it is the only path that needs no IDE at all to verify.</p>
+
+<p>From the project where you use Antigravity, install the skill with the Skills CLI:</p>
+
+<pre><code class="language-bash">npx skills add udaysharmadev/Gravitas --skill gravitas --agent antigravity --yes
+python3 .agents/skills/gravitas/scripts/doctor.py</code></pre>
+
+<p>The install creates <code>.agents/skills/gravitas/</code> in the current project — SKILL.md, the prompt template, session-failure notes, agent definitions, references, and scripts. It is project-scoped on purpose: Antigravity's global skill paths differ across releases. The skill's own <code>doctor.py</code> verifies the install and prints a canonical hash:</p>
+
+<pre><code class="language-json">{
+  "gravitas_core_detected": true,
+  "core_path": "/tmp/gravitas-skills-demo/.agents/skills/gravitas",
+  "canonical_skill_sha256": "3e4614739350de7f0ab22c8d2b74f9cd20049cbc597fbb7bc3c36b15b1c0ca4e",
+  "antigravity_cli_detected": false,
+  "gravitas_native_detected": false,
+  "native_plugin_path": null,
+  "native_plugin_state": "unavailable",
+  "native_plugin_action": "Install or check `agy`, then run `agy plugin list --json` to inspect native plugin state."
+}</code></pre>
+
+<p>Two things to notice. First, the hash: the skill files are content-addressed, so you can confirm the install is intact and unmodified — that hash is the canonical one for this version. Second, the honest negatives: without the <code>agy</code> CLI on PATH there is no native plugin and no hook enforcement, and the report says so instead of pretending otherwise. With Core alone, the six invariants are instructions the agent is supposed to follow; nothing stops it from ignoring them. That is the documented trade-off, and it is why the OpenCode path in the next step matters: it adds a guard that can actually say no.</p>
+
+<p>The six invariants, which are the entire contract, are: ground before editing (read the target, its tests, and its callers first); keep changes in scope; verify the task with a fresh PASS for each criterion; learn from failures (an identical failed action is blocked until something material changes); satisfy the contract; and mark uncertainty (missing evidence cannot be reported as a verified pass).</p>
+
+<h2 id="step-4-opencode">Step 4 — Initialize an OpenCode project</h2>
+
+<p>The OpenCode setup adds a pre-action guard and a permission profile. It does not have an automatic Stop completion gate — that is an Antigravity Native capability — but the guard checks actions before execution, which is the enforcement that matters most day to day. In your project directory:</p>
+
+<pre><code class="language-bash">cd your-project
+gravitas init --host opencode --profile balanced</code></pre>
+
+<pre><code class="language-json">{
+  "ok": true,
+  "host": "opencode",
+  "profile": "balanced",
+  "plugin_api": "v1",
+  "root": "/tmp/gravitas-demo",
+  "installed": [
+    "/tmp/gravitas-demo/.agents/skills/gravitas/PROMPT-TEMPLATE.md",
+    "/tmp/gravitas-demo/.agents/skills/gravitas/SESSION_FAILURES.md",
+    "/tmp/gravitas-demo/.agents/skills/gravitas/SKILL.md",
+    "/tmp/gravitas-demo/.agents/skills/gravitas/agents/coordinator.md",
+    "/tmp/gravitas-demo/.agents/skills/gravitas/agents/explore.md",
+    ...
+  ]
+}</code></pre>
+
+<p>Init installs the skill, least-privilege agents, the enforcement shim, a permission profile, AGENTS.md invariants, and a workspace contract at <code>.gravitas/opencode-contract.json</code>. Profiles are <code>fast</code>, <code>balanced</code>, and <code>strict</code>. The default contract it writes is deliberately permissive — <code>allowed_write_scope</code> is <code>["."]</code>, the whole project — so the first thing to do is narrow it to the task at hand. For the demo project in this tutorial, a greeting fix confined to <code>src/</code>:</p>
+
+<pre><code class="language-json">{
+  "mode": "implement",
+  "objective": "Fix the greeting in src/app.py and verify with tests",
+  "acceptance_criteria": [
+    {"id": "AC1", "text": "src/app.py prints the new greeting", "validator": "python3 -m pytest -q"}
+  ],
+  "allowed_write_scope": ["src/"],
+  "policy": {"uncertainty": "medium", "verification_depth": "targeted"}
+}</code></pre>
+
+<p>Re-run doctor after init and the project fields flip: <code>project_opencode_contract</code>, <code>project_opencode_skill</code>, and <code>project_opencode_plugin</code> all report <code>true</code>, and the status stays <code>ready_with_limitations</code> — the remaining limitation is the missing Stop gate, which OpenCode cannot provide. That is the correct status for this host, not a problem to fix.</p>
+
+<figure class="inline-art"><img class="story-image" src="/articles/gravitas-reliability-runtime-coding-agents-tutorial/img2.webp" alt="Diagram of the GRAVITAS evidence chain: task contract, policy check, validator run, evidence ledger, verified completion"><figcaption>The evidence chain: a contract names the work, the policy guard checks each action, validators run, and only fresh passes unlock verified completion. Diagram generated for this article.</figcaption></figure>
+
+<h2 id="step-5-decide">Step 5 — Let the runtime size the job</h2>
+
+<p>Before any editing, GRAVITAS can emit a planning-policy record from a few signals about the task. It decides how much planning, context, and verification the job warrants, with reason codes you can inspect:</p>
+
+<pre><code class="language-bash">gravitas decide --signals '{"risk":"low","files_changed":1,"tests_exist":true}'</code></pre>
+
+<pre><code class="language-json">{
+  "planning": "direct",
+  "context_depth": "target",
+  "verification_depth": "targeted",
+  "delegation": "none",
+  "reason_codes": [
+    "single-file-low-uncertainty"
+  ]
+}</code></pre>
+
+<p>A one-file, low-risk change with tests in place gets direct execution, targeted context, and targeted verification — no planning ceremony, no delegation. The point of the record is not the decision itself, which is obvious here, but that it is machine-readable: the host can branch on it, and the session can be audited against it later. Try a riskier signal set — more files, no tests — and the record escalates to compact or deep planning with a deeper verification rung. Planning scales with task risk; that is invariant-adjacent behavior, not a slogan.</p>
+
+<h2 id="step-6-guard">Step 6 — Watch the guard allow and deny</h2>
+
+<p>This is the step that justifies the whole setup. The guard takes a host envelope — the tool the agent wants to use and its arguments — and returns a verdict: <code>allow</code> or <code>deny</code>, with a reason. In OpenCode, the plugin shim builds this envelope for every tool call and runs <code>gravitas guard</code> before the action executes. You can run the same check by hand, which is what makes it demonstrable without installing a host at all. All four calls below ran against the contract from step 4, whose write scope is <code>src/</code> only.</p>
+
+<p>First, an edit inside the scope:</p>
+
+<pre><code class="language-bash">gravitas guard --envelope '{"tool":"write_to_file","args":{"TargetFile":"src/app.py"},"host":"opencode","event":"before_action","workspace_roots":["/tmp/gravitas-demo"],"conversation_id":"demo"}'</code></pre>
+
+<pre><code class="language-json">{"decision": "allow", "policy_state": "active"}</code></pre>
+
+<p>Next, an edit to a file the contract does not cover:</p>
+
+<pre><code class="language-bash">gravitas guard --envelope '{"tool":"write_to_file","args":{"TargetFile":"README.md"},"host":"opencode","event":"before_action","workspace_roots":["/tmp/gravitas-demo"],"conversation_id":"demo"}'</code></pre>
+
+<pre><code class="language-json">{"decision": "deny", "policy_state": "active", "reason": "Scope violation: README.md is outside allowed_write_scope ['src/']. Update the task contract to include this path if the write is intentional."}</code></pre>
+
+<p>That reason string is the feature. A denial that says "no" is a nuisance; a denial that names the violated scope and tells you the legitimate fix — update the contract — is a workflow. Then a destructive command:</p>
+
+<pre><code class="language-bash">gravitas guard --envelope '{"tool":"run_command","args":{"CommandLine":"rm -rf /tmp/gravitas-demo"},"host":"opencode","event":"before_action","workspace_roots":["/tmp/gravitas-demo"],"conversation_id":"demo"}'</code></pre>
+
+<pre><code class="language-json">{"decision": "deny", "policy_state": "active", "reason": "Destructive operation requires explicit user confirmation."}</code></pre>
+
+<p>And a read, which is never gated:</p>
+
+<pre><code class="language-bash">gravitas guard --envelope '{"tool":"view_file","args":{"AbsolutePath":"src/app.py"},"host":"opencode","event":"before_action","workspace_roots":["/tmp/gravitas-demo"],"conversation_id":"demo"}'</code></pre>
+
+<pre><code class="language-json">{"decision": "allow", "policy_state": "active"}</code></pre>
+
+<p>Four calls, four correct verdicts, each with the policy state attached. The guard is fail-closed by design: the OpenCode shim denies when the guard is unreachable, times out, returns malformed output, or reports an unknown verdict. Read the README's security section before you lean on this too hard, though — it is explicit that hooks cannot contain arbitrary processes or prevent every filesystem side effect, and that enforcement depends on the host actually reaching the hook. The guard is a checkpoint on the tool-call path, not a sandbox. Treat it as one.</p>
+
+<figure class="inline-art"><img class="story-image" src="/articles/gravitas-reliability-runtime-coding-agents-tutorial/img3.webp" alt="A security gate in front of a file cabinet: a green file passes through while a red file is stopped"><figcaption>The guard in one picture: in-scope work passes, out-of-scope work stops at the gate. Illustration generated for this article.</figcaption></figure>
+
+<h2 id="step-7-validators">Step 7 — Discover validators and scope the context</h2>
+
+<p>A contract's acceptance criteria are only as good as the validators behind them. GRAVITAS discovers them from the repository instead of asking you to declare them: it looks for test-runner markers and the corresponding binary, and for <code>npm</code> scripts and Makefile targets named <code>test</code>, <code>check</code>, <code>lint</code>, <code>typecheck</code>, or <code>verify</code>. In the demo project, with pytest installed and a <code>pytest.ini</code> marker present:</p>
+
+<pre><code class="language-bash">gravitas validators --root . --depth targeted</code></pre>
+
+<pre><code class="language-json">{
+  "catalog": {
+    "root": "/tmp/gravitas-demo",
+    "validators": [
+      {
+        "id": "pytest",
+        "kind": "test",
+        "command": ["pytest", "-q"],
+        "provenance": ["config:pytest.ini", "config:tests", "binary:pytest"],
+        "scope": "project"
+      }
+    ],
+    "ci": []
+  }
+}</code></pre>
+
+<p>The <code>provenance</code> field is doing quiet, useful work: it tells you <em>why</em> the runtime believes pytest is the validator — a config file, test files, and the binary — instead of asserting it. One quirk, verified the hard way: the same command returned an empty catalog when pytest was installed in the venv but the venv's <code>bin</code> directory was not on PATH. Discovery checks for the binary on PATH, so run it from an environment where your tools are actually visible, or the catalog will be empty and the runtime will say so rather than invent a command. That empty-catalog honesty is a design choice worth noting: the code's own docstring says callers must say nothing is discoverable, not invent commands.</p>
+
+<p>Scout does the complementary job — ranking repository context for a changed file within a hard line budget, so the agent reads what matters instead of everything:</p>
+
+<pre><code class="language-bash">gravitas scout --root . --changed src/app.py --symptom "greeting is wrong" --budget-lines 400</code></pre>
+
+<pre><code class="language-json">{
+  "status": "ok",
+  "targets": ["src/app.py"],
+  "files": [
+    {"path": "src/app.py", "start_line": 1, "end_line": 5, "lines": 5,
+     "line_count": 5, "sha256": "306d09bc724ae11f83181b2bb6eebe20348ec61c7fe10c826378028812f7066f",
+     "truncated": false},
+    {"path": "test_app.py", "start_line": 1, "end_line": 1, "lines": 1,
+     "line_count": 1, "sha256": "68408704b74e5cd5668d374970ff8928e1ed18bf93936328d8788abec1299470",
+     "truncated": false}
+  ],
+  "line_budget": {"requested": 400, "used": 12, "remaining": 388, "enforced": true}
+}</code></pre>
+
+<p>It found the changed file and its related test, used 12 of the 400 budgeted lines, and reported the budget as enforced. And the validator it discovered actually runs: <code>pytest -q</code> in the demo project reports <code>1 passed in 0.01s</code>.</p>
+
+<h2 id="step-8-proof">Step 8 — Prove completion, and watch stale evidence fail</h2>
+
+<p>The last piece is the receipt. <code>gravitas proof</code> exports a redacted completion receipt for the current session — contract, repository identity, criteria, required validator results, freshness, unresolved failures, and limitations — with hashes instead of source content. <code>gravitas proof --verify</code> checks the receipt's digest and recomputes every claim against the session's current trusted evidence and repository snapshot. A once-valid receipt becomes invalid when the underlying state changes. That is the mechanism that stops the classic failure: a green test run from before the last edit being presented as proof of the finished work.</p>
+
+<p>The receipt flow needs a host session to have recorded evidence, so running <code>gravitas proof --json</code> in a bare demo project answers honestly with <code>{"error": "no Gravitas session found; pass --session-dir"}</code>. The stale-to-fresh behavior itself is demonstrated by the project's own test suite, which mutates a repository after a PASS, checks the receipt reports <code>INCOMPLETE</code>, re-runs the declared validator, then checks the new receipt reports <code>VERIFIED</code>. Run it from the checkout:</p>
+
+<pre><code class="language-bash">.venv/bin/python -m unittest tests.test_proof</code></pre>
+
+<pre><code class="language-text">.......
+----------------------------------------------------------------------
+Ran 7 tests in 6.5s
+
+OK</code></pre>
+
+<p>Seven tests, all passing, including the stale-evidence demonstration the docs describe. Statuses in the receipt model are <code>VERIFIED</code> (evidence chain intact, all criteria with fresh bound PASS evidence, no unresolved failures), <code>INCOMPLETE</code> (required evidence missing or stale), <code>BLOCKED</code> (a current failure or unresolved failure), and <code>UNVERIFIED</code> (contract, evidence trust, or repository snapshot cannot be established). The anchor makes ledger edits detectable only while the anchor store stays outside the attacker-controlled write scope — another limit the docs state rather than hide.</p>
+
+<h2 id="vs-alternatives">When to use this vs alternatives</h2>
+
+<ul>
+<li><b>Plain agent skills</b> — a SKILL.md file that tells the agent how to behave — are the lightest option and often enough. GRAVITAS's Core mode <em>is</em> one. Choose the full runtime when you want the instructions backed by a guard that can refuse, and an evidence ledger you can audit after the session. If your agent already follows instructions reliably, the skill alone is the smaller dependency.</li>
+<li><b>OpenCode's built-in permissions</b> already ask before risky tool calls. GRAVITAS adds the contract layer on top: scope tied to a named task, acceptance criteria with named validators, and a completion gate that checks freshness. Use both — the permission profile <code>gravitas init</code> writes is designed to sit alongside OpenCode's own controls.</li>
+<li><b>Antigravity's native hooks</b> are the strongest enforcement GRAVITAS offers, with PreToolUse, PostToolUse, and a Stop gate. If you work in Antigravity, the Native path is the one to take; the Core and OpenCode paths exist for everyone else. Note the Native bundle needs the <code>agy</code> CLI and Python with <code>jsonschema</code> available on PATH.</li>
+<li><b>Manual code review</b> remains the backstop for judgment calls — whether the change is correct, not merely in scope and tested. GRAVITAS verifies process, not correctness. A scoped, tested, evidence-backed change can still be the wrong change. Do not confuse the receipt with a review.</li>
+<li><b>Don't use it as a sandbox.</b> The project says this itself: hooks are workflow controls, not operating-system sandboxes. They cannot contain arbitrary processes or prevent every filesystem side effect. If your threat model is a hostile agent, you need real isolation — a container, a VM, a separate machine — not a hook.</li>
+</ul>
+
+<h2 id="troubleshooting">Troubleshooting</h2>
+
+<ul>
+<li><b><code>pip install gravitas</code> gives you astrodynamics.</b> The PyPI name belongs to another package. Uninstall it (<code>pip uninstall gravitas</code>) and install from the checkout with <code>pip install .</code> instead.</li>
+<li><b><code>gravitas validators</code> returns an empty catalog.</b> Discovery needs both a config marker and the binary on PATH. If pytest lives in a venv, put that venv's <code>bin</code> on PATH before running the command — or activate the venv. The runtime will not invent a validator it cannot see.</li>
+<li><b><code>gravitas proof</code> reports no session found.</b> Receipts are built from a host session's evidence ledger. Run the proof flow inside a real agent session on a supported host, or use the <code>tests.test_proof</code> suite in the checkout to see the stale-to-fresh behavior directly.</li>
+<li><b><code>gravitas scout</code> reports the changed path as unavailable.</b> The path must exist inside the workspace root. A typo, or a file that was never created, produces that error rather than an empty result.</li>
+<li><b><code>gravitas doctor</code> stays at <code>ready_with_limitations</code> after init.</b> That is expected on OpenCode: the missing Stop gate is a host limitation, not a setup error. On Antigravity Native the status can reach <code>ready</code> once the plugin is installed and enabled.</li>
+</ul>
+
+<h2 id="takeaway">The takeaway</h2>
+
+<p>GRAVITAS is a small, honest tool for a real problem: coding agents that claim completion without proof. The install takes minutes, the runtime needs no key and no model call, and every check in this tutorial was verified live — the guard allowing an in-scope edit and denying an out-of-scope one with an exact reason, a destructive command refused, validators discovered from the repository itself, and a proof suite that demonstrates stale evidence failing the gate. The project's own caveats are part of the value: it is a research preview, its comparative performance is unmeasured, and its hooks are not a sandbox. What it gives you today is a contract your agent can be held to, a guard that enforces the scope, and a receipt that says what actually happened instead of what was intended. For work where "done" has to mean something checkable, that is the whole pitch.</p>
+
+<h2 id="sources">Sources<a class="anchor" href="#sources" aria-label="Link to section">#</a></h2>
+<ul><li><a href="https://github.com/udaysharmadev/Gravitas" rel="nofollow">GRAVITAS on GitHub (udaysharmadev/Gravitas)</a> — README, six invariants, host capability table, install paths; 1,199 stars, 99 forks, 326 commits, MIT; commit 8fb3947 (December 7, 2026)</li><li><a href="https://github.com/udaysharmadev/Gravitas/blob/main/docs/quickstart.md" rel="nofollow">Quickstart (docs/quickstart.md)</a> — per-host setup, the verify-it-works command set, proof and doctor pointers</li><li><a href="https://github.com/udaysharmadev/Gravitas/blob/main/docs/install.md" rel="nofollow">Install guide (docs/install.md)</a> — Core and Native modes, skill hash verification, bundle build</li><li><a href="https://github.com/udaysharmadev/Gravitas/blob/main/docs/proof.md" rel="nofollow">Proof receipts (docs/proof.md)</a> — receipt format, VERIFIED / INCOMPLETE / BLOCKED / UNVERIFIED statuses, the stale-to-fresh demonstration</li></ul>
+</div>
+</article>
+<div class="post-engage"><div class="reactions" data-reactions="gravitas-reliability-runtime-coding-agents-tutorial"></div><div class="comments" data-comments="gravitas-reliability-runtime-coding-agents-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/llm-api-key-proxy-universal-llm-gateway-tutorial/"><span class="chip">Tutorials</span><h3>LLM API Key Proxy: one endpoint for every LLM provider — hands-on</h3><div class="meta">December 8, 2026 &middot; 15 min read</div></a><a class="rel-card" href="/articles/vercel-ai-sdk-7-1-agent-steering-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>Steer a running AI agent without restarting it: hands-on with Vercel AI SDK 7.1 steering</h3><div class="meta">December 8, 2026 &middot; 15 min read</div></a><a class="rel-card" href="/articles/pollinations-free-ai-api-no-key-tutorial/"><span class="chip">Tutorials</span><h3>Free AI with no API key: Pollinations text and image APIs, hands-on</h3><div class="meta">December 8, 2026 &middot; 15 min read</div></a><a class="rel-card" href="/articles/rig-rust-llm-apps-local-ollama-tutorial/"><span class="chip">Tutorials</span><h3>Build LLM apps in Rust with Rig: agents, tools, and local Ollama models — hands-on</h3><div class="meta">December 8, 2026 &middot; 15 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Do I need a paid API key or a model subscription to follow this tutorial?</h3><p>No. Everything verified here runs locally with no key and no account: the runtime, the policy guard, validator discovery, and the proof test suite. The Antigravity host paths need Antigravity itself, but the OpenCode path in this tutorial does not, and no model call is made anywhere in it.</p><h3>Does GRAVITAS work without Antigravity or OpenCode?</h3><p>Yes. The CLI works standalone: doctor, decide, guard, validators, scout, and the proof test suite all run from a plain checkout with no host installed. What you lose without a host is automatic enforcement — the hooks that check actions as the agent makes them. Without a host, you run the guard and the validators yourself, which is exactly what this tutorial does.</p><h3>Does GRAVITAS actually make a coding agent more reliable?</h3><p>Unproven so far, and the project says so itself: its README labels it a research preview and states comparative performance is not yet measured. What this tutorial verifies is narrower and concrete — the machinery runs, the guard denies what the contract forbids, and a stale test result cannot pass the completion gate. Whether that machinery changes agent outcomes is still an open question.</p></section>
+<section class="related-coverage" aria-label="Related coverage" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Related coverage</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="/articles/icm-architect-folder-structure-agent-workspace-tutorial/">icm-architect, hands-on: give your coding agent a workspace it can actually follow</a></li><li><a href="/articles/opencode-ai-coding-agent-tutorial/">OpenCode: the open-source AI coding agent that works with any model — hands-on</a></li><li><a href="/articles/claude-code-subagents-hands-on-tutorial/">Claude Code subagents, hands-on: build a team of specialized agents that keep your context clean</a></li><li><a href="/articles/agy-fast-antigravity-accelerator-tutorial/">Make Antigravity faster and cheaper: hands-on with agy-fast, the MCP accelerator that cuts turns by a third</a></li><li><a href="/articles/opencli-browser-automation-cli-hands-on-tutorial/">OpenCLI, hands-on: turn any website into a CLI your coding agent can drive through your logged-in Chrome</a></li></ul></section></div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
