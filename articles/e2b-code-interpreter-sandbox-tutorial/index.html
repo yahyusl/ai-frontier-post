@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Stop running AI-generated code on your own machine: build a safe code interpreter with E2B sandboxes — AI Frontier Post</title>
+<meta name="description" content="Your agent writes code. Running it on your laptop hands it your files, your keys, and your network. E2B&#x27;s Code Interpreter SDK runs that same code in a disposable Firecracker microVM instead — stateful, file-aware, and about seventeen cents an hour.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/e2b-code-interpreter-sandbox-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Stop running AI-generated code on your own machine: build a safe code interpreter with E2B sandboxes">
+<meta property="og:description" content="Your agent writes code. Running it on your laptop hands it your files, your keys, and your network. E2B&#x27;s Code Interpreter SDK runs that same code in a disposable Firecracker microVM instead — stateful, file-aware, and about seventeen cents an hour.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/e2b-code-interpreter-sandbox-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/e2b-code-interpreter-sandbox-tutorial/cover.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="article:published_time" content="2026-12-11">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Stop running AI-generated code on your own machine: build a safe code interpreter with E2B sandboxes", "description": "Your agent writes code. Running it on your laptop hands it your files, your keys, and your network. E2B's Code Interpreter SDK runs that same code in a disposable Firecracker microVM instead — stateful, file-aware, and about seventeen cents an hour.", "datePublished": "2026-12-11", "dateModified": "2026-12-11", "author": {"@type": "Person", "name": "Marcus Doyle", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/e2b-code-interpreter-sandbox-tutorial/"}, "image": "https://aifrontierpost.com/articles/e2b-code-interpreter-sandbox-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is E2B free to try?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. The Hobby tier costs nothing and includes a one-time $100 usage credit, with no credit card required for most accounts. A default sandbox (2 vCPU, 4 GiB RAM) bills about $0.17 per running hour after the credit, so a weekend of experiments costs pennies."}}, {"@type": "Question", "name": "What is the difference between the e2b package and the e2b-code-interpreter package?", "acceptedAnswer": {"@type": "Answer", "text": "The e2b package is the general sandbox SDK: it gives you a Linux microVM with shell commands and a filesystem. The e2b-code-interpreter package builds on the same infrastructure and adds run_code(), which executes code in a persistent session — variables survive between calls — and returns rich results like charts and tables."}}, {"@type": "Question", "name": "Can code inside an E2B sandbox reach the internet?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, by default. That is how pip install works inside the sandbox. If your workload should not touch the network, pass allow_internet_access=False to Sandbox.create() and the sandbox is cut off. Note that E2B sandboxes are CPU-only; there is no GPU option."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Stop running AI-generated code on your own machine: build a safe code interpreter with E2B sandboxes</h1>
+<p class="lede">Your agent writes code. Running it on your laptop hands it your files, your keys, and your network. E2B&#x27;s Code Interpreter SDK runs that same code in a disposable Firecracker microVM instead — stateful, file-aware, and about seventeen cents an hour. This tutorial builds a working data-analysis agent on top of it, end to end.</p>
+<div class="byline"><span class="avatar">MD</span><span class="who"><b>Marcus Doyle</b><span>Senior Technology Writer · December 11, 2026 · 16 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Give your agent a real computer that you can throw away. E2B&#x27;s Code Interpreter SDK starts an isolated Linux microVM per session, runs the model&#x27;s Python with variables that persist between calls, and hands back text, logs, charts, and structured errors. This tutorial wires it up from zero to a working data-analysis agent: install, first run, stateful sessions, files and charts, error handling, and the LLM loop — all verified against the installed SDK.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>The boundary is a microVM, not a promise:</b> each E2B sandbox is its own Firecracker microVM with its own filesystem — code inside cannot see your machine, your files, or your environment variables.</li><li><b>State persists between calls:</b> <code>run_code()</code> keeps variables, imports, and functions alive across calls, like a notebook. A new code context gives you a fresh state without a new sandbox.</li><li><b>Every run returns a structured result:</b> <code>execution.text</code>, <code>execution.logs</code>, rich <code>execution.results</code> (including base64 PNG charts), and <code>execution.error</code> with name, value, and traceback — everything an agent loop needs to self-correct.</li><li><b>It costs almost nothing to try:</b> the Hobby tier is free with a one-time $100 usage credit; a default 2 vCPU / 4 GiB sandbox bills about $0.17 per running hour, per second.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/e2b-code-interpreter-sandbox-tutorial/cover.webp" alt="An isolated sandbox container holding Python code, separated by a glowing shield boundary from a laptop and files outside"><figcaption>AI-generated illustration for AI Frontier Post</figcaption></figure>
+<div class="article-body"><p>Every agent that writes code eventually asks you the same question: where should this code run? The convenient answer — <code>exec()</code> on your own machine, or a shell in your own terminal — is also the dangerous one. Model-generated code can read your files, exfiltrate environment variables, install packages, and open network connections. You would not paste a stranger&#x27;s shell script into your terminal. Letting an agent do the equivalent on your behalf is the same decision, automated.</p>
+<p>This is not a theoretical worry. Anthropic&#x27;s Siren evaluation, published in November, tested whether Claude could slip out of weak sandboxes — and found it could in up to a third of cases. A sandbox that can be escaped is not a sandbox; it is a suggestion. The fix is to stop improvising isolation and use a real boundary: a throwaway virtual machine per session, created by an API call and destroyed when you are done.</p>
+<p>That is what E2B sells. E2B (short for the company formerly known as e2b, now calling itself the AI Agent Cloud) runs Firecracker microVMs — the same lightweight virtualization AWS Lambda uses — and rents them by the second. Its Code Interpreter SDK adds the piece that turns a bare VM into a notebook: a <code>run_code()</code> call that executes Python in a persistent session, so variables, imports, and definitions survive from one call to the next, and returns rich results including charts. By the end of this tutorial you will have a small data-analysis agent: you ask a question in plain English, a frontier model writes the Python, and the code runs in a sandbox that has never seen your laptop.</p>
+<h2 id="what-you-will-need">What you&#x27;ll need<a class="anchor" href="#what-you-will-need" aria-label="Link to section">#</a></h2>
+<ul><li><strong>Python 3.11 or newer</strong> on your machine. The E2B SDKs require it — both packages declare <code>Requires-Python: &gt;=3.11</code>.</li>
+<li><strong>An E2B account and API key.</strong> Sign up at e2b.dev; the docs&#x27; front page points you to the console, where a new key comes with $100 in free credits. The Hobby tier is free, needs no credit card for most accounts, and allows sandboxes to run for up to an hour at a time.</li>
+<li><strong>An OpenAI API key</strong> — only for Step 7, where a model writes the code. Any frontier model with a chat API works; the examples use GPT-6.2 Astra.</li>
+<li><strong>About 20 minutes.</strong> Nothing here needs a GPU, a Docker daemon, or a cloud account beyond E2B itself.</li></ul>
+<p>Costs, stated plainly: E2B bills per second of running-sandbox time. The default shape — 2 vCPU and 4 GiB of RAM — costs $0.000014 per vCPU-second plus $0.0000045 per GiB-second, which works out to about $0.17 per hour. A five-minute analysis run costs roughly a cent and a half. The $100 Hobby credit covers months of tinkering at that rate. Prices are as of December 2026; check e2b.dev/pricing before you build anything that runs at volume.</p>
+<h2 id="1-create-an-account-and-install-the-sdk">1. Create an account and install the SDK<a class="anchor" href="#1-create-an-account-and-install-the-sdk" aria-label="Link to section">#</a></h2>
+<p>There are two Python packages, and picking the right one matters. <code>e2b</code> is the general sandbox SDK: it gives you a Linux microVM with shell commands (<code>sandbox.commands.run()</code>) and a filesystem (<code>sandbox.files</code>). <code>e2b-code-interpreter</code> builds on the same infrastructure and adds <code>run_code()</code> — stateful code execution with rich results. For an agent that writes and runs Python, you want the second one.</p>
+<pre><code class="language-bash">python3 -m venv .venv && source .venv/bin/activate
+pip install e2b-code-interpreter openai</code></pre>
+<p>Pin the versions you actually tested with. This tutorial was verified against <code>e2b-code-interpreter 2.11.14</code> and <code>e2b 2.67.1</code>:</p>
+<pre><code class="language-bash">pip install "e2b-code-interpreter==2.11.14" "openai==3.66.0"</code></pre>
+<p>Then set your keys. <code>Sandbox.create()</code> reads <code>E2B_API_KEY</code> from the environment, so export it once per shell session rather than pasting it into your code:</p>
+<pre><code class="language-bash">export E2B_API_KEY="e2b_..."
+export OPENAI_API_KEY="sk-..."   # only needed for Step 7</code></pre>
+<h2 id="2-run-your-first-code-in-a-sandbox">2. Run your first code in a sandbox<a class="anchor" href="#2-run-your-first-code-in-a-sandbox" aria-label="Link to section">#</a></h2>
+<p>Save this as <code>quickstart.py</code>:</p>
+<pre><code class="language-python">from e2b_code_interpreter import Sandbox
+
+with Sandbox.create() as sandbox:
+    execution = sandbox.run_code("x = 1; x += 1; x")
+    print(execution.text)  # 2</code></pre>
+<pre><code class="language-bash">python quickstart.py</code></pre>
+<p>Expected output:</p>
+<pre><code class="language-text">2</code></pre>
+<p>Three things just happened that are worth naming. First, <code>Sandbox.create()</code> started a fresh Firecracker microVM — E2B quotes a start time of about 150 milliseconds — and the <code>with</code> block kills it when you exit, so nothing lingers and nothing keeps billing. Second, <code>run_code()</code> executed your string in a Jupyter-style session inside that VM, not on your machine. Third, the value of the final bare expression came back as <code>execution.text</code>, the string <code>"2"</code>.</p>
+<p>The mental model for the rest of the tutorial is a three-box pipeline: your app sends code to the sandbox, the sandbox runs it in isolation, and a structured result comes back. Nothing else crosses the boundary unless you explicitly move a file.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/e2b-code-interpreter-sandbox-tutorial/img2.webp" alt="Diagram of the three-box pipeline: your app sends code to the E2B sandbox, a Firecracker microVM, and gets a result and chart back"><figcaption>AI-generated diagram for AI Frontier Post</figcaption></figure>
+<h2 id="3-read-the-result-properly">3. Read the result properly: text, logs, rich results, errors<a class="anchor" href="#3-read-the-result-properly" aria-label="Link to section">#</a></h2>
+<p>An <code>Execution</code> object carries four things, and the difference between a demo and a working agent is using all four:</p>
+<div class="table-wrap"><table><thead><tr><th>Field</th><th>What it holds</th><th>When you need it</th></tr></thead><tbody><tr><td><code>execution.text</code></td><td>Text of the main result — the value of the final expression</td><td>Every run; this is the answer</td></tr><tr><td><code>execution.logs.stdout</code> / <code>.stderr</code></td><td>Lists of strings, one per printed line</td><td>Progress output, <code>print()</code> debugging, warnings</td></tr><tr><td><code>execution.results</code></td><td>Rich results: <code>text</code>, <code>html</code>, <code>markdown</code>, <code>svg</code>, <code>png</code> (base64), <code>jpeg</code>, <code>json</code>, <code>chart</code></td><td>Charts, tables, rendered output</td></tr><tr><td><code>execution.error</code></td><td><code>name</code>, <code>value</code>, <code>traceback</code> — or <code>None</code></td><td>Every failure; feed the traceback back to the model</td></tr></tbody></table></div>
+<pre><code class="language-python">from e2b_code_interpreter import Sandbox
+
+with Sandbox.create() as sandbox:
+    execution = sandbox.run_code("""
+import math
+print('stdout line')
+math.sqrt(144)
+""")
+    print(execution.text)         # 12.0
+    print(execution.logs.stdout)  # ['stdout line\n']
+    print(execution.error)        # None
+
+    bad = sandbox.run_code("1 / 0")
+    print(bad.text)               # None
+    print(bad.error.name)         # ZeroDivisionError
+    print(bad.error.value)        # division by zero</code></pre>
+<p>Two details to internalize. First, <code>print()</code> output and the final expression are different channels: prints land in <code>logs.stdout</code>, the final value lands in <code>text</code>. If your agent&#x27;s code prints the answer instead of returning it, read the logs. Second, a failed run does not raise on your side — it returns an <code>Execution</code> with <code>error</code> set and <code>text</code> as <code>None</code>. That is deliberate: in an agent loop you want to inspect the failure and retry, not crash the host process. The traceback string is the single most useful thing you can hand back to the model, and Step 7 does exactly that.</p>
+<h2 id="4-keep-state-between-runs-and-know-how-to-reset-it">4. Keep state between runs — and know how to reset it<a class="anchor" href="#4-keep-state-between-runs-and-know-how-to-reset-it" aria-label="Link to section">#</a></h2>
+<p>The feature that makes this a <em>code interpreter</em> rather than a remote <code>python -c</code> is persistence. Variables, imports, and function definitions survive from one <code>run_code()</code> call to the next, inside the same sandbox, like cells in a notebook:</p>
+<pre><code class="language-python">from e2b_code_interpreter import Sandbox
+
+with Sandbox.create() as sandbox:
+    sandbox.run_code("x = 1")
+    sandbox.run_code("x += 1")
+    print(sandbox.run_code("x").text)  # 2</code></pre>
+<p>That persistence is also a footgun: a variable defined three calls ago can silently change what the fourth call does, and a stale import can mask a missing one. When you want a clean slate without paying for a new sandbox, create a separate code context. A context is an isolated execution state inside the same sandbox — its own variables, its own working directory:</p>
+<pre><code class="language-python">from e2b_code_interpreter import Sandbox
+
+with Sandbox.create() as sandbox:
+    ctx = sandbox.create_code_context()  # fresh, isolated state
+    failed = sandbox.run_code("x", context=ctx)
+    print(failed.error.name)  # NameError — x was never defined here</code></pre>
+<p>One constraint the SDK enforces: <code>run_code()</code> accepts either a <code>language</code> or a <code>context</code>, never both — passing both raises an error. The practical rule is simple: one context per user session or per task, and a new context whenever the previous run&#x27;s state should not leak into the next one. If you are running untrusted code from two different users, give them different contexts at minimum — and different sandboxes if you are serious.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/e2b-code-interpreter-sandbox-tutorial/img3.webp" alt="Diagram showing variables persisting across three runs in one sandbox session, and a separate new context starting with fresh state"><figcaption>AI-generated diagram for AI Frontier Post</figcaption></figure>
+<h2 id="5-move-files-in-and-out-and-draw-a-chart">5. Move files in and out, and draw a chart<a class="anchor" href="#5-move-files-in-and-out-and-draw-a-chart" aria-label="Link to section">#</a></h2>
+<p>A code interpreter that cannot see your data is a toy. The sandbox filesystem is the bridge: <code>sandbox.files.write()</code> uploads, <code>sandbox.files.read()</code> downloads, and paths inside the sandbox live under <code>/home/user/</code>. Save this as <code>analyze.py</code>:</p>
+<pre><code class="language-python">from e2b_code_interpreter import Sandbox
+
+CSV = """month,revenue
+2026-01,41200
+2026-02,43800
+2026-03,47100
+2026-04,45900
+2026-05,51200
+2026-06,54800
+"""
+
+with Sandbox.create() as sandbox:
+    # File in: upload the data the code will analyze.
+    sandbox.files.write("/home/user/revenue.csv", CSV)
+
+    # The sandbox starts from a slim Python image; install what you need.
+    sandbox.commands.run("pip install -q pandas matplotlib", timeout=300)
+
+    execution = sandbox.run_code("""
+import pandas as pd
+import matplotlib.pyplot as plt
+
+df = pd.read_csv('/home/user/revenue.csv')
+print(f"Average monthly revenue: ${df['revenue'].mean():,.0f}")
+print(f"Average month-over-month growth: {df['revenue'].pct_change().mean() * 100:.1f}%")
+print(f"Best month: {df.loc[df['revenue'].idxmax(), 'month']}")
+
+plt.bar(df['month'], df['revenue'])
+plt.xticks(rotation=45)
+plt.tight_layout()
+plt.savefig('/home/user/chart.png')
+'chart saved'
+""")
+    print(execution.text)              # chart saved
+    print("".join(execution.logs.stdout))
+
+    # File out: download the chart the code produced.
+    png = sandbox.files.read("/home/user/chart.png", format="bytes")
+    open("chart.png", "wb").write(png)</code></pre>
+<p>Expected output:</p>
+<pre><code class="language-text">chart saved
+Average monthly revenue: $47,333
+Average month-over-month growth: 6.0%
+Best month: 2026-06</code></pre>
+<p>Notes on the choices here. The <code>pip install</code> runs through <code>sandbox.commands.run()</code> — the shell side of the SDK — with a 300-second timeout, because the default 60 seconds is tight for pandas and matplotlib. The install happens once per sandbox; if you run many analyses, keep one sandbox alive for the session instead of creating one per question. And the chart is saved to a file and downloaded with <code>files.read(..., format="bytes")</code> rather than pulled from <code>execution.results</code>: saving to disk is deterministic, while rich results depend on the notebook plumbing surfacing the figure. (If you do want the inline route, a figure left as the final expression comes back in <code>execution.results</code> with a base64 <code>png</code> field — decode it with <code>base64.b64decode</code>.)</p>
+<h2 id="6-handle-errors-timeouts-and-the-network-boundary">6. Handle errors, timeouts, and the network boundary<a class="anchor" href="#6-handle-errors-timeouts-and-the-network-boundary" aria-label="Link to section">#</a></h2>
+<p>Three guardrails turn this from a demo into something you can ship. First, <strong>timeouts</strong>. <code>run_code()</code> defaults to a 300-second timeout; pass a smaller one when the code should fail fast:</p>
+<pre><code class="language-python">execution = sandbox.run_code(code, timeout=30)  # fail fast; default is 300s
+if execution.error:
+    print(execution.error.name, execution.error.value)</code></pre>
+<p>Second, <strong>the network</strong>. Sandboxes can reach the internet by default — that is how the <code>pip install</code> in Step 5 works. If the code you are running has no business touching the network, cut it off at creation:</p>
+<pre><code class="language-python">sandbox = Sandbox.create(allow_internet_access=False)</code></pre>
+<p>Third, <strong>lifetime</strong>. A sandbox that nobody kills keeps billing by the second, so always create sandboxes in a <code>with</code> block or call <code>sandbox.kill()</code> explicitly in a <code>finally</code>. If you need a sandbox to survive across requests — say, one per user chat session — use <code>sandbox.pause()</code>: pausing saves the filesystem and memory, and a paused sandbox costs nothing until you resume it. Hobby sandboxes run for at most one hour continuously before they must pause; Pro raises that to 24 hours.</p>
+<p>One more rule, and it is the most important one in this tutorial: never put a real secret in the code you send, and never pass production credentials through <code>envs</code> into a sandbox that runs model-generated code. The sandbox is isolated from your machine, not from the code running inside it — anything the code can read, it can exfiltrate over the network if you left the network on.</p>
+<h2 id="7-close-the-loop-an-llm-that-writes-the-code">7. Close the loop: an LLM that writes the code<a class="anchor" href="#7-close-the-loop-an-llm-that-writes-the-code" aria-label="Link to section">#</a></h2>
+<p>Now the agent itself. The loop is four steps: ask the model for code, run it in the sandbox, read the structured result, and — if it errored — send the traceback back for one repair attempt. Save this as <code>analyst.py</code>:</p>
+<pre><code class="language-python">import re
+from openai import OpenAI
+from e2b_code_interpreter import Sandbox
+
+client = OpenAI()  # reads OPENAI_API_KEY from the environment
+MODEL = "gpt-6.2-astra"
+
+SYSTEM = """You write Python that answers a data question. Rules:
+- Read the CSV at /home/user/revenue.csv with pandas.
+- Print the answer. End with a short plain-English summary as a comment.
+- Return only a single ```python code block. No explanation."""
+
+CSV = """month,revenue
+2026-01,41200
+2026-02,43800
+2026-03,47100
+2026-04,45900
+2026-05,51200
+2026-06,54800
+"""
+
+def extract_code(reply: str) -> str:
+    match = re.search(r"```python\n(.*?)```", reply, re.S)
+    if not match:
+        raise ValueError("Model did not return a python code block")
+    return match.group(1)
+
+def ask(question: str, code: str | None = None, error: str | None = None) -> str:
+    messages = [
+        {"role": "system", "content": SYSTEM},
+        {"role": "user", "content": question},
+    ]
+    if code is not None:
+        messages.append({
+            "role": "user",
+            "content": f"This code failed:\n```python\n{code}\n```\n\nTraceback:\n{error}\nFix it.",
+        })
+    resp = client.chat.completions.create(model=MODEL, messages=messages)
+    return extract_code(resp.choices[0].message.content)
+
+question = "Which month grew fastest, and by what percentage?"
+
+with Sandbox.create() as sandbox:
+    sandbox.files.write("/home/user/revenue.csv", CSV)
+    sandbox.commands.run("pip install -q pandas", timeout=300)
+
+    code = ask(question)
+    execution = sandbox.run_code(code)
+    if execution.error:  # one repair attempt, with the traceback
+        code = ask(question, code=code, error=execution.error.traceback)
+        execution = sandbox.run_code(code)
+
+    print(execution.text)
+    print("".join(execution.logs.stdout))</code></pre>
+<p>Expected output:</p>
+<pre><code class="language-text">0.1155
+Month-over-month growth was fastest in 2026-05, at 11.5%.
+</code></pre>
+<p>The exact wording of the summary varies by run — the model writes it — but the number should not: May 2026 grew from $45,900 to $51,200, an 11.5% jump, the largest in the file. (The <code>0.1155</code> line is the final expression&#x27;s value; the summary line is the printed comment. Which channel you read depends on how you instruct the model — see Step 3.)</p>
+<p>Notice what the retry does and does not do. It sends the failed code <em>and</em> the traceback, because the model cannot fix code it cannot see. It retries exactly once: a second failure is a signal to show the human the code and the error, not to loop until the model accidentally passes. And the whole exchange happens with the sandbox as the only place code executes — the model never touches your machine, and your machine never executes model output.</p>
+<h2 id="8-run-it-in-production-without-surprises">8. Run it in production without surprises<a class="anchor" href="#8-run-it-in-production-without-surprises" aria-label="Link to section">#</a></h2>
+<p>Four habits keep the bill and the failure modes small. <strong>Reuse sandboxes within a session</strong> — one sandbox per user conversation, with a fresh code context per task, amortizes the <code>pip install</code> and the start time. <strong>Pause between turns</strong> instead of killing and recreating: paused sandboxes cost nothing and resume with their filesystem intact. <strong>Set timeouts at both levels</strong> — a short <code>run_code(timeout=...)</code> for individual executions and a <code>Sandbox.create(timeout=...)</code> cap on the sandbox&#x27;s life — so a runaway loop cannot bill you all night. And <strong>cap the retry loop</strong>: one repair attempt, then escalate to a human. Every extra model round-trip is latency, tokens, and another chance for the model to &#x27;fix&#x27; the code by deleting the assertion that caught the bug.</p>
+<p>On cost: a five-minute analyst session on the default shape costs about a cent and a half of compute. The expensive part of this architecture is the model, not the sandbox — a single GPT-6.2 Astra call with a few thousand tokens costs more than the microVM it runs in. That is the right ratio. Isolation should be the cheap part.</p>
+<h2 id="which-approach-should-you-use">Which approach should you use?<a class="anchor" href="#which-approach-should-you-use" aria-label="Link to section">#</a></h2>
+<p>Not every project needs a managed microVM. The decision turns on two questions: how untrusted is the code, and how much infrastructure do you want to own?</p>
+<div class="table-wrap"><table><thead><tr><th>Approach</th><th>Isolation</th><th>Best for</th><th>Watch out for</th></tr></thead><tbody><tr><td><strong>Local <code>exec()</code></strong></td><td>None — same process, your files, your keys</td><td>Your own code, typed by you, never anything else</td><td>One malicious or mistaken line owns the machine</td></tr><tr><td><strong>Docker, locally</strong></td><td>Real, container-grade</td><td>Fixed workloads on hardware you control</td><td>You own images, cleanup, ports, and per-run overhead in seconds</td></tr><tr><td><strong>E2B Code Interpreter</strong></td><td>MicroVM per sandbox, managed</td><td>Agents and data analysis: stateful runs, charts, files, ~150 ms start</td><td>CPU-only; per-second billing rewards short sessions</td></tr><tr><td><strong>Raw <code>e2b</code> Sandbox</strong></td><td>MicroVM per sandbox, managed</td><td>General-purpose machines: shell, files, servers, computer use</td><td>No notebook-style state — use the Code Interpreter SDK for that</td></tr><tr><td><strong>Daytona / Modal</strong></td><td>Managed sandboxes</td><td>Workloads that need a GPU, or very large fleets</td><td>Different APIs and pricing; E2B has no GPU option at any tier</td></tr></tbody></table></div>
+<p>The rule of thumb: if the code was written by a model, run it in a microVM you can destroy. If the code was written by you and reviewed by you, local execution is fine. Everything in between is a judgment call — and the cost of the safe option is a cent and a half per session, which makes it a cheap judgment to get right.</p>
+<h2 id="the-takeaway">The takeaway<a class="anchor" href="#the-takeaway" aria-label="Link to section">#</a></h2>
+<p>The pattern in this tutorial is four lines long and worth memorizing: create a sandbox, send code, read the structured result, kill the sandbox. Everything else — stateful sessions, files, charts, retries — is a variation on those four lines. The boundary is what matters. Agents that write code are only going to get more capable and more autonomous; the teams that survive that shift will be the ones whose agents run in disposable machines, not on the laptop with the production credentials. Set up the sandbox once, and you never have to think about it again — which is the entire point.</p>
+<h2 id="sources">Sources<a class="anchor" href="#sources" aria-label="Link to section">#</a></h2>
+<ul>
+<li><a href="https://e2b.dev/docs" rel="nofollow">E2B Documentation (e2b.dev)</a> — sandboxes, the Code Interpreter SDK, $100 in free credits on signup, quickstart and SDK reference</li>
+<li><a href="https://pypi.org/project/e2b/2.51.0/" rel="nofollow">e2b 2.51.0 on PyPI</a> — install, Sandbox.create() with E2B_API_KEY, run_code() with the Code Interpreter SDK</li>
+<li><a href="https://theneuralbase.com/cheatsheet/e2b/" rel="nofollow">E2B Cheat Sheet (The Neural Base)</a> — Sandbox vs CodeInterpreter patterns, run_code() parameters, state persistence and reset()</li>
+<li><a href="https://www.alibabacloud.com/help/en/agent-sandbox/code-interpreter-v1-template" rel="nofollow">Code interpreter v1 template (Alibaba Cloud)</a> — code-interpreter-v1 template defaults (2 vCPU, 2 GiB), run_code() parameters and execution.logs</li>
+<li><a href="https://www.beam.cloud/blog/e2b-pricing-explained" rel="nofollow">E2B Pricing Explained (Beam)</a> — Hobby free with a one-time $100 credit, Pro $150/month, $0.000014 per vCPU-second and $0.0000045 per GiB-second</li>
+<li><a href="https://www.usagepricing.com/blueprint/e2b" rel="nofollow">E2B Pricing (UsagePricing)</a> — rates checked December 1, 2026; 10 concurrent sandboxes and 1-hour sessions on Hobby</li>
+<li><a href="https://e2b.dev/pricing" rel="nofollow">E2B pricing page (e2b.dev)</a> — current plan limits and the per-second rate card</li>
+</ul>
+</div>
+</article>
+<div class="post-engage"><div class="reactions" data-reactions="e2b-code-interpreter-sandbox-tutorial"></div><div class="comments" data-comments="e2b-code-interpreter-sandbox-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/claude-agent-sdk-first-agent-tutorial/"><span class="chip">Tutorials</span><h3>Build your first agent with the Claude Agent SDK — hands-on with Claude Fable 5.2</h3><div class="meta">November 9, 2026 · 12 min read</div></a><a class="rel-card" href="/articles/build-first-mcp-server-python-sdk-tutorial/"><span class="chip">Tutorials</span><h3>Build your first MCP server in Python: tools, resources, and prompts with SDK v2</h3><div class="meta">December 10, 2026 · 15 min read</div></a><a class="rel-card" href="/articles/deepeval-rag-evaluation-local-ollama-judge-tutorial/"><span class="chip">Tutorials</span><h3>Evaluate your RAG pipeline with DeepEval: a complete local eval suite with a free Ollama judge</h3><div class="meta">November 23, 2026 · 15 min read</div></a><a class="rel-card" href="/articles/agent-evals-tutorial/"><span class="chip">Tutorials</span><h3>Testing agents: task-based evals for tool-using models</h3><div class="meta">September 19, 2026 · 7 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Is E2B free to try?</h3><p>Yes. The Hobby tier costs nothing and includes a one-time $100 usage credit, with no credit card required for most accounts. A default sandbox (2 vCPU, 4 GiB RAM) bills about $0.17 per running hour after the credit, so a weekend of experiments costs pennies.</p><h3>What is the difference between the e2b package and the e2b-code-interpreter package?</h3><p>The e2b package is the general sandbox SDK: it gives you a Linux microVM with shell commands and a filesystem. The e2b-code-interpreter package builds on the same infrastructure and adds run_code(), which executes code in a persistent session — variables survive between calls — and returns rich results like charts and tables.</p><h3>Can code inside an E2B sandbox reach the internet?</h3><p>Yes, by default. That is how pip install works inside the sandbox. If your workload should not touch the network, pass allow_internet_access=False to Sandbox.create() and the sandbox is cut off. Note that E2B sandboxes are CPU-only; there is no GPU option.</p></section>
+<section class="related-coverage" aria-label="Related coverage" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Related coverage</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="/articles/anthropic-siren-sandbox-escape-evaluation/">Anthropic&#x27;s Siren test: Claude slips out of weak sandboxes in up to a third of cases — but rarely misuses what it finds</a></li><li><a href="/articles/gpt-6-2-astra-coding-agent-tutorial/">Build a coding agent with GPT-6.2 Astra: apply_patch, shell, and the migration traps, end to end</a></li><li><a href="/articles/agent-beacon-cross-harness-agent-memory-tutorial/">Beacon, hands-on: one memory layer for every coding agent you run</a></li><li><a href="/articles/tracely-agent-failures-to-regression-tests-hands-on-tutorial/">Turn your agent&#x27;s production failures into regression tests: a hands-on guide to Tracely</a></li><li><a href="/articles/build-mcp-agent-tutorial/">Build your first MCP-powered agent: tools, servers, and safety rails</a></li></ul></section></div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
