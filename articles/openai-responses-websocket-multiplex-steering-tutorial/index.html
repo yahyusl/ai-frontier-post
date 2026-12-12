@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>One socket, many agents: multiplex, fork, and steer GPT-6.3 Astra over the Responses WebSocket — AI Frontier Post</title>
+<meta name="description" content="The Responses API's WebSocket mode runs parallel agent lanes on one connection, forks a conversation into a critic, and lets you steer a GPT-6.3 Astra run mid-response. Build all three in Python, with the limits and recovery patterns.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/openai-responses-websocket-multiplex-steering-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="One socket, many agents: multiplex, fork, and steer GPT-6.3 Astra over the Responses WebSocket">
+<meta property="og:description" content="The Responses API's WebSocket mode runs parallel agent lanes on one connection, forks a conversation into a critic, and lets you steer a GPT-6.3 Astra run mid-response. Build all three in Python, with the limits and recovery patterns.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/openai-responses-websocket-multiplex-steering-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/openai-responses-websocket-multiplex-steering-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-12">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "One socket, many agents: multiplex, fork, and steer GPT-6.3 Astra over the Responses WebSocket", "description": "The Responses API's WebSocket mode runs parallel agent lanes on one connection, forks a conversation into a critic, and lets you steer a GPT-6.3 Astra run mid-response. Build all three in Python, with the limits and recovery patterns.", "datePublished": "2026-12-12", "dateModified": "2026-12-12", "author": {"@type": "Person", "name": "Priya Nair", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/openai-responses-websocket-multiplex-steering-tutorial/"}, "image": "https://aifrontierpost.com/articles/openai-responses-websocket-multiplex-steering-tutorial/cover.webp"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Do I need GPT-6.3 Astra specifically?", "acceptedAnswer": {"@type": "Answer", "text": "Multiplexing and forking are transport features of WebSocket mode, but mid-turn steering requires a GPT-6-family model; GPT-5.6 and earlier do not support it. This tutorial uses gpt-6.3-astra throughout so every step works on one model ID."}}, {"@type": "Question", "name": "What happens to my lanes when the connection drops?", "acceptedAnswer": {"@type": "Answer", "text": "The connection-local cache and any queued steering disappear with the socket. With store=true you can continue a lane from its last response ID; with store=false or Zero Data Retention, start a new response and replay the lane's full input context, or send a compacted window from /responses/compact as the base input."}}, {"@type": "Question", "name": "How many agents can share one connection?", "acceptedAnswer": {"@type": "Answer", "text": "Up to 16 responses can be actively in flight at once across all lanes, further creates queue, and one connection accepts up to 32 distinct named stream_id lanes. Connections last up to 60 minutes before you must reconnect."}}]}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>One socket, many agents: multiplex, fork, and steer GPT-6.3 Astra over the Responses WebSocket</h1>
+<p class="lede">Agent loops over HTTP pay a tax on every tool call: a new request, resent history, rebuilt state. The Responses API's WebSocket mode removes it — one persistent connection carrying parallel named lanes, conversations you can fork into a critic, and, with GPT-6.3 Astra, runs you can steer while they are still going. This tutorial builds all three in Python.</p>
+<div class="byline"><span class="avatar">PN</span><span class="who"><b>Priya Nair</b><span>Research Editor · December 12, 2026 · 16 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR: Open one WebSocket to the Responses API, name your lanes with stream_id, and route interleaved events with a single reader loop. Fork any finished response into a new lane by passing its ID as previous_response_id, and steer a running GPT-6-family response with response.steer instead of cancelling it. Limits: 16 in-flight responses, 32 named lanes, 60-minute connections. Code verified against openai SDK 3.68.0 and mock-tested here; live calls not run (no key on this machine). About 40 minutes.</b></div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>Why now:</b> GPT-6.3 Astra launched December 11, 2026, and mid-turn steering is GPT-6-family only — WebSocket mode is how you use it.</li><li><b>What you build:</b> a single-lane tool loop, a multiplexed planner/research pair, a forked critic lane, and a mid-turn steer, in Python.</li><li><b>The speedup:</b> OpenAI reports up to ~40% faster end-to-end execution on rollouts with 20+ tool calls, from incremental input on an open connection.</li><li><b>The mental model:</b> stream_id controls routing and ordering; previous_response_id controls lineage. Same lane runs FIFO, different lanes run concurrently.</li><li><b>The limits:</b> 16 in-flight responses, 32 named lanes, 60-minute connections; state is connection-local memory, compatible with store=false and ZDR.</li><li><b>The honest limit:</b> no API key here, so live calls were not executed — SDK signatures verified on 3.68.0, lane router mock-tested against documented event shapes.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/openai-responses-websocket-multiplex-steering-tutorial/cover.webp" alt="Illustration of one glowing cable splitting into three parallel lanes of light feeding three small agent robots working at once"><figcaption>AI-generated illustration.</figcaption></figure>
+<div class="article-body">
+<p>Every agent loop you have written over HTTP pays the same tax. The model calls a tool, your code runs it, and then you open a new request, resend the conversation's tail, and wait for the server to rebuild state it already had a second ago. With five tool calls you never notice. With fifty — a coding agent reading files, running tests, fixing, re-running — the round trips become the latency, and the usual fix, firing off parallel HTTP requests, gives you parallel conversations with no shared lineage and no way to change your mind mid-run.</p>
+<p>The Responses API's WebSocket mode removes that tax and adds two capabilities HTTP cannot express. One persistent connection to <code>/v1/responses</code> carries many named lanes (<code>stream_id</code>) that run concurrently, each lane continuing by sending only new input items plus <code>previous_response_id</code>. A lane can fork: branch a finished response into a critic lane while the original keeps going. And with the GPT-6 family — including GPT-6.3 Astra, launched December 11, 2026 — you can steer a response that is still running, adding a requirement without cancelling the work already done. OpenAI reports up to roughly 40% faster end-to-end execution on rollouts with 20 or more tool calls, from the connection staying open and each turn sending only incremental input.</p>
+<p>This tutorial builds all three patterns in Python: a single lane with a tool round trip, a multiplexed planner/research pair with a forked critic, and a mid-turn steer. It ends with the limits that will bite you in production — 16 in-flight responses, 32 named lanes, a 60-minute connection ceiling — and the recovery pattern for each. Every request shape is taken from OpenAI's WebSocket-mode and mid-turn-steering guides and checked against the installed SDK.</p>
+<h2 id="what-you-need">What you'll need<a class="anchor" href="#what-you-need" aria-label="Link to section">#</a></h2>
+<ul>
+<li><b>An OpenAI API key</b> with billing enabled. The examples use <code>gpt-6.3-astra</code> at $8 per million input tokens and $40 per million output tokens; each script below costs a few cents. Steering requires a GPT-6-family model — GPT-5.6 and earlier do not support it.</li>
+<li><b>Python 3.10 or newer</b> (tested here on 3.12.3) and the SDK with its WebSocket extra: <code>pip install "openai[realtime]==3.68.0"</code>. The guide's floor is <code>openai[realtime]&gt;=3.8.0</code>; 3.68.0 was the latest release on December 12, 2026, and is what the signatures below were verified against. JavaScript users want <code>npm install openai@^7.10.0 ws</code> instead — the event shapes are identical.</li>
+<li><b>About 40 minutes.</b> Ten for the single lane, fifteen for multiplexing and forking, ten for steering, five for limits and recovery.</li>
+<li><b>One honest limit:</b> no OpenAI API key was available on the machine this tutorial was written on, so the live calls were not executed here. What was executed: the SDK was installed, <code>responses.connect()</code>, <code>response.create(stream_id=…, generate=…)</code>, and <code>response.steer(input=…, previous_response_id=…)</code> were verified against the installed 3.68.0 signatures, every script was compiled, and the lane-routing code in Step 3 was run against a mock connection emitting interleaved planner/research/critic events in the documented shapes — it routed, accumulated, and forked correctly. Where the tutorial says what the server sends, that is what OpenAI's documentation says it sends.</li>
+</ul>
+<h2 id="1-one-lane">1. One lane: connect, send, stream<a class="anchor" href="#1-one-lane" aria-label="Link to section">#</a></h2>
+<p>In WebSocket mode you do not POST a request and read a stream back. You open one connection and send <code>response.create</code> events on it; the payload mirrors the normal Responses create body, except transport fields like <code>stream</code> and <code>background</code> are not used. Events come back on the same socket. Here is the smallest useful program — one named lane, streamed text, a clean exit:</p>
+<pre><code class="language-python">import asyncio
+from openai import AsyncOpenAI
+
+async def main():
+    client = AsyncOpenAI()  # reads OPENAI_API_KEY
+    async with client.responses.connect() as connection:
+        await connection.response.create(
+            model="gpt-6.3-astra",
+            store=False,
+            stream_id="main",
+            input=[{"type": "message", "role": "user",
+                    "content": [{"type": "input_text",
+                                 "text": "In two sentences: why do agent loops "
+                                         "make so many tool calls?"}]}],
+        )
+        async for event in connection:
+            if event.type == "response.output_text.delta":
+                print(event.delta, end="", flush=True)
+            elif event.type == "response.completed":
+                print("\n--- done:", event.response.id)
+                return
+            elif event.type in {"response.failed", "error"}:
+                raise RuntimeError(event)
+        raise RuntimeError("Connection closed before the response finished.")
+
+asyncio.run(main())
+</code></pre>
+<p>Three details matter. First, <code>stream_id="main"</code> names the lane; server events for named lanes carry the matching <code>stream_id</code>, which is what makes multiplexing possible in Step 3. Omit it and you get an implicit default lane whose events carry no <code>stream_id</code> — fine for one conversation, useless for routing. Second, <code>store=False</code> is fully supported: the service keeps recent previous-response state in a connection-local in-memory cache and does not write it to disk, so WebSocket mode is compatible with Zero Data Retention. The price of that privacy appears in Step 6. Third, the loop must handle <code>response.failed</code> and <code>error</code> explicitly — on a long-lived socket, a silent fall-through looks exactly like a slow model.</p>
+<h2 id="2-tool-round-trip">2. Continue a lane: tool results without resending history<a class="anchor" href="#2-tool-round-trip" aria-label="Link to section">#</a></h2>
+<p>Continuing is where the socket earns its keep. Send another <code>response.create</code> on the same connection with <code>previous_response_id</code> set to the prior response and <code>input</code> containing only the new items — a tool output, the next user message. The server reuses its connection-local state instead of re-reading your whole history. This pattern forces one function call, answers it, and continues:</p>
+<pre><code class="language-python">import json
+
+TOOLS = [{
+    "type": "function",
+    "name": "get_test_results",
+    "description": "Return the latest local test result.",
+    "parameters": {"type": "object", "properties": {},
+                   "additionalProperties": False},
+    "strict": True,
+}]
+
+async def wait_for_response(connection):
+    async for event in connection:
+        if event.type == "response.output_text.delta":
+            print(event.delta, end="", flush=True)
+        elif event.type == "response.completed":
+            return event.response
+        elif event.type in {"response.failed", "response.incomplete", "error"}:
+            raise RuntimeError(event)
+    raise RuntimeError("Connection closed before the response finished.")
+
+# inside the connect() block from Step 1:
+await connection.response.create(
+    model="gpt-6.3-astra", store=False, stream_id="main",
+    input="Find the failing test and suggest a fix.",
+    tools=TOOLS,
+    tool_choice={"type": "function", "name": "get_test_results"},
+    parallel_tool_calls=False,
+)
+first = await wait_for_response(connection)
+call = next(i for i in first.output if i.type == "function_call")
+
+result = {"test": "test_fizz_buzz",
+          "failure": 'Expected "FizzBuzz" for 15, got "Fizz".'}
+await connection.response.create(
+    model="gpt-6.3-astra", store=False, stream_id="main",
+    previous_response_id=first.id,
+    input=[
+        {"type": "function_call_output", "call_id": call.call_id,
+         "output": json.dumps(result)},
+        {"role": "user", "content": "Now optimize it."},
+    ],
+    tools=TOOLS, tool_choice="none",
+)
+await wait_for_response(connection)
+</code></pre>
+<p>Note what you did not send: the original prompt, the tool definition's history, the model's first answer. Only the tool output and the new instruction crossed the wire. Repeat this twenty times in a coding loop and you have the shape OpenAI measured at up to ~40% faster end to end. One caveat to file away: if a same-lane continuation returns a 4xx or 5xx, the service evicts the referenced <code>previous_response_id</code> from the connection-local cache — your next retry cannot assume that ID still resolves (Step 6 covers recovery).</p>
+<figure class="inline-art"><img class="story-image" src="/articles/openai-responses-websocket-multiplex-steering-tutorial/img2.webp" alt="Diagram of one glowing line splitting into three parallel lanes of nodes, with one lane forking diagonally from the middle lane"><figcaption>One connection, three lanes, one fork: the shape Steps 3 and 4 build. AI-generated illustration.</figcaption></figure>
+<h2 id="3-multiplex">3. Multiplex: parallel lanes on one socket<a class="anchor" href="#3-multiplex" aria-label="Link to section">#</a></h2>
+<p>Send independent <code>response.create</code> events back-to-back with different <code>stream_id</code> values and the server runs them concurrently on the one connection. Their events interleave, so the architecture is fixed: <b>one reader loop</b>, routing each event by <code>stream_id</code>. Two rules govern lanes — requests with the same <code>stream_id</code> run first-in, first-out and never overlap; requests on different lanes run concurrently. And keep the two identifiers separate in your head: <code>stream_id</code> controls where events go and what runs in order, <code>previous_response_id</code> controls conversation lineage. Confusing them is the one real footgun in this API.</p>
+<p>This class is the whole pattern. It was tested here against a mock connection emitting interleaved events; the routing, text accumulation, and completion tracking below are exactly what ran:</p>
+<pre><code class="language-python">import asyncio
+from openai import AsyncOpenAI
+
+MODEL = "gpt-6.3-astra"
+
+class Lanes:
+    """One reader loop for one WebSocket; routes events by stream_id."""
+
+    def __init__(self, connection):
+        self.conn = connection
+        self.events = connection.__aiter__()
+        self.latest = {}   # stream_id -&gt; last completed response id
+        self.text = {}     # stream_id -&gt; accumulated output text
+
+    async def send(self, stream_id, text, previous_response_id=None, **extra):
+        await self.conn.response.create(
+            model=MODEL, store=False, stream_id=stream_id,
+            previous_response_id=previous_response_id,
+            input=[{"type": "message", "role": "user",
+                    "content": [{"type": "input_text", "text": text}]}],
+            **extra,
+        )
+
+    async def read_one(self):
+        event = await anext(self.events)
+        lane = getattr(event, "stream_id", None)
+        if event.type == "response.output_text.delta" and lane:
+            self.text[lane] = self.text.get(lane, "") + event.delta
+        elif event.type == "response.completed" and lane:
+            self.latest[lane] = event.response.id
+        elif event.type in {"response.failed", "error"}:
+            raise RuntimeError(f"lane {lane}: {event}")
+        return event
+
+    async def drain(self, lanes):
+        """Read until every lane in `lanes` has completed a response."""
+        remaining = set(lanes)
+        while remaining:
+            event = await self.read_one()
+            lane = getattr(event, "stream_id", None)
+            if event.type == "response.completed" and lane in remaining:
+                remaining.discard(lane)
+
+    async def wait_in_progress(self, lane):
+        while True:
+            event = await self.read_one()
+            if (event.type == "response.in_progress"
+                    and getattr(event, "stream_id", None) == lane):
+                return
+
+async def main():
+    client = AsyncOpenAI()
+    async with client.responses.connect() as connection:
+        lanes = Lanes(connection)
+        await lanes.send("planner",
+                         "Draft a deployment plan for a stateless API service.")
+        await lanes.send("research",
+                         "List common deployment risks for a stateless API service.")
+        await lanes.drain({"planner", "research"})
+        print("planner:", lanes.text["planner"][:200], "...")
+        print("research:", lanes.text["research"][:200], "...")
+
+asyncio.run(main())
+</code></pre>
+<p>Both lanes start before either finishes — that is the point. In a real agent this is your planner and your researcher, or three candidate patches being evaluated in parallel, or one lane per file in a migration. The per-connection ceilings are generous but real: up to <b>16 active in-flight responses</b> across all lanes (further <code>response.create</code> events queue until one finishes) and up to <b>32 distinct named <code>stream_id</code> values</b> per connection. A <code>stream_id</code> is 1–256 characters of letters, numbers, underscores, hyphens, and periods — and it belongs only in WebSocket <code>response.create</code> events, never in an HTTP <code>POST /v1/responses</code> body.</p>
+<h2 id="4-fork">4. Fork: branch a conversation, keep both branches alive<a class="anchor" href="#4-fork" aria-label="Link to section">#</a></h2>
+<p>Forking is multiplexing plus lineage. Send a completed response's ID as <code>previous_response_id</code> on a <i>new</i> <code>stream_id</code>: the new lane inherits that conversation's context, and the original lane can keep going — both branches then run concurrently because they are different lanes. The canonical use is a critic: let the planner draft, fork a reviewer off the draft, and have the planner add rollback steps while the critic hunts for gaps, neither waiting on the other.</p>
+<pre><code class="language-python">        # continuing main() from Step 3, planner + research already drained
+        planner_id = lanes.latest["planner"]
+        lanes.text["critic"] = ""
+        await lanes.send("critic", "Find gaps in this deployment plan.",
+                         previous_response_id=planner_id)
+        await lanes.wait_in_progress("critic")  # let the fork load its parent
+        await lanes.send("planner", "Add rollback and monitoring steps.",
+                         previous_response_id=planner_id)
+        await lanes.drain({"critic", "planner"})
+        print("critic:", lanes.text["critic"][:200], "...")
+</code></pre>
+<p>The <code>wait_in_progress</code> line is not decoration. With <code>store=False</code> (including ZDR), a cross-lane fork depends on the parent response remaining in the connection-local cache. If the fork queues while the source lane advances or fails, the parent can be evicted before the fork starts, and the fork returns <code>previous_response_not_found</code>. Waiting for the fork lane's <code>response.in_progress</code> before advancing the source lane closes that race. Two related traps: reusing a <code>stream_id</code> without <code>previous_response_id</code> starts a brand-new response — it does not continue anything — and a cross-lane fork that errors preserves the shared parent, so the source lane can still continue even when the fork cannot.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/openai-responses-websocket-multiplex-steering-tutorial/img3.webp" alt="Illustration of a small robot walking a glowing path while a hand redirects a signpost and the path curves in a new direction"><figcaption>Mid-turn steering: change the requirement without stopping the run. AI-generated illustration.</figcaption></figure>
+<h2 id="5-steer">5. Steer: change the requirement mid-response<a class="anchor" href="#5-steer" aria-label="Link to section">#</a></h2>
+<p>Steering is the capability that has no HTTP equivalent at all. While a GPT-6-family response is still running, send a <code>response.steer</code> event with that response's ID and your new instruction. The server finishes the current output item and any hosted tool work already running, then automatically creates a continuation response with your update folded in — completed work is preserved, not discarded. Steering does not rewrite output already sent to your application, undo earlier actions, or cancel tools that have already started; it changes where the run goes next, not where it has been.</p>
+<pre><code class="language-python">import asyncio
+from openai import AsyncOpenAI
+
+async def main():
+    client = AsyncOpenAI()
+    initial_id = successor_id = None
+    async with client.responses.connect() as connection:
+        await connection.response.create(
+            model="gpt-6.3-astra", store=False,
+            reasoning={"effort": "medium"},
+            input="Draft a project plan for building a task-tracking app.",
+        )
+        async for event in connection:
+            if event.type == "response.created":
+                if initial_id is None:
+                    initial_id = event.response.id
+                    # In your app, send this when the user adds a requirement.
+                    await connection.response.steer(
+                        previous_response_id=initial_id,
+                        input="Keep the scope small enough for one developer "
+                              "to finish in two weeks.",
+                    )
+                else:
+                    successor_id = event.response.id
+            elif event.type == "response.steer.accepted":
+                print("steer queued:", event.steer.id)
+            elif event.type == "response.incomplete":
+                if event.response.incomplete_details.reason != "steered":
+                    raise RuntimeError(event.to_json())
+            elif (event.type == "response.completed"
+                    and event.response.id == successor_id):
+                print(event.response.output_text)
+                return
+            elif event.type in {"response.steer.failed",
+                                "response.failed", "error"}:
+                raise RuntimeError(event.to_json())
+        raise RuntimeError("Connection closed before the steered response finished.")
+
+asyncio.run(main())
+</code></pre>
+<p>Read the event semantics carefully, because they are where implementations go wrong. <code>response.steer.accepted</code> means your input is <i>queued</i>, not that the model has acted on it — track submissions by <code>steer.id</code>, since a later <code>response.steer.failed</code> uses the same ID and means the input will not be applied automatically later. If steering interrupts the original response, it ends as <code>response.incomplete</code> with reason <code>"steered"</code> — that is success, not an error, and your handler must not raise on it. Do not send another <code>response.create</code> while waiting; the continuation is automatic and inherits the original request settings, though token and tool-call limits apply separately to each response. The steer event itself accepts only <code>type</code>, <code>previous_response_id</code>, and <code>input</code> (a string, or a nonempty array of user messages).</p>
+<p>One interaction needs a decision in your code: if the response needs a client tool result or approval, the API keeps the steering queued and, after the original completes, sends <code>response.steer.pending</code> with a <code>required_input</code> field naming exactly what it needs. Return that input with a normal <code>response.create</code> on the same connection — the server prepends your accepted steer itself, so do not repeat it. Common failure codes to handle: <code>invalid_input</code>, <code>steering_not_supported</code> (wrong model family or parameters), <code>response_not_found</code> (the target must still be available on the same connection), and <code>too_many_pending_steers</code>.</p>
+<h2 id="6-limits">6. Limits, warmup, and recovery<a class="anchor" href="#6-limits" aria-label="Link to section">#</a></h2>
+<p>Four operational facts decide whether this survives production. <b>Connections last up to 60 minutes.</b> At the limit the server returns <code>websocket_connection_limit_reached</code>; reconnect and recover each lane (below). <b>The cache is connection-local.</b> When a connection closes, its in-memory previous-response cache disappears for every lane. With <code>store=True</code> and a valid response ID, continue with <code>previous_response_id</code> plus new input — it works, minus the in-memory latency benefit. With <code>store=False</code>/ZDR or a <code>previous_response_not_found</code> error, start fresh: omit <code>previous_response_id</code> and replay the lane's full input context, or, if you compacted with <code>/responses/compact</code>, send the returned compacted window as the base input (pass it as-is; do not prune it) plus your latest items. <b>Queued steering does not survive a disconnect</b> — it exists only on the current connection and is not stored with the response, so record the steers you send and reconcile before replaying any. <b>Errors are lane-scoped when the server can attribute them</b>: the error event carries <code>stream_id</code>, and other lanes continue after a request-scoped error.</p>
+<p>Finally, warmup. If you know a turn's tools and instructions before you know its input — the common case in an agent harness — send <code>response.create</code> with <code>generate=False</code> to prepare request state without producing output; it returns a response ID you chain from with <code>previous_response_id</code>, and the next generated turn starts faster:</p>
+<pre><code class="language-python">await connection.response.create(
+    model="gpt-6.3-astra", store=False, stream_id="main",
+    generate=False,               # prepare state, produce no output
+    instructions="You are a careful deployment planner.",
+    tools=TOOLS,
+)
+</code></pre>
+<div class="table-wrap"><table><thead><tr><th>Limit / behavior</th><th>Value</th></tr></thead><tbody>
+<tr><td>Active in-flight responses per connection</td><td>16 (further creates queue)</td></tr>
+<tr><td>Distinct named <code>stream_id</code> lanes per connection</td><td>32 (default lane not counted)</td></tr>
+<tr><td><code>stream_id</code> format</td><td>1–256 chars: letters, numbers, <code>_</code> <code>-</code> <code>.</code></td></tr>
+<tr><td>Connection lifetime</td><td>Up to 60 minutes, then reconnect</td></tr>
+<tr><td>Same-lane ordering</td><td>First-in, first-out; never overlaps</td></tr>
+<tr><td>Different lanes</td><td>Run concurrently; events interleave</td></tr>
+<tr><td><code>store=False</code> / ZDR</td><td>Supported; state is connection-local memory only</td></tr>
+<tr><td>Steering model support</td><td>GPT-6 family only; GPT-5.6 and earlier: no</td></tr>
+<tr><td>Reported speedup, 20+ tool-call rollouts</td><td>Up to ~40% end to end (OpenAI)</td></tr>
+</tbody></table></div>
+<h2 id="which-approach">Which approach should you use?<a class="anchor" href="#which-approach" aria-label="Link to section">#</a></h2>
+<p><b>Plain HTTP Responses</b> remains right for single-turn calls, request/response APIs, and anything behind infrastructure that cannot hold a socket open. You lose nothing there — WebSocket mode is a transport and concurrency upgrade, not a smarter model. <b>WebSocket mode</b> is right when a workflow makes many model–tool round trips on one lineage (agentic coding, orchestration loops), when several lineages should progress in parallel without a connection each, when a human may need to redirect a run in flight, or when ZDR rules out stored responses but you still want cheap continuation. <b>Background mode with persistent reasoning</b> — the 24-hour deadline covered in our GPT-6.3 Astra video tutorial — is the opposite end of the spectrum: one job, hours long, polled asynchronously. The two compose (steer a persistent run over the socket; steering messages sent mid-turn do not extend its deadline), but they solve different problems: WebSockets remove per-turn overhead and add control, persistent mode buys the model time.</p>
+<h2 id="gotchas">Gotchas worth writing down<a class="anchor" href="#gotchas" aria-label="Link to section">#</a></h2>
+<ul>
+<li><b>Two reader loops.</b> The moment two coroutines iterate the same connection, events land in the wrong lane's handler. One reader, route by <code>stream_id</code>, always.</li>
+<li><b>Treating <code>stream_id</code> as lineage.</b> Reusing a lane name without <code>previous_response_id</code> starts over. Lane = ordering and routing; response ID = memory.</li>
+<li><b>Advancing the source lane before a fork loads.</b> Under <code>store=False</code> the parent can be evicted and the fork dies with <code>previous_response_not_found</code>. Wait for the fork's <code>response.in_progress</code>.</li>
+<li><b>Raising on <code>incomplete</code> / <code>"steered"</code>.</b> That is steering working. Check <code>incomplete_details.reason</code> before treating incomplete as failure.</li>
+<li><b>Repeating an accepted steer.</b> When returning required tool input after <code>response.steer.pending</code>, the server prepends the steer itself. Send it again and the model sees it twice.</li>
+<li><b>Assuming state survives reconnect.</b> The cache and queued steers die with the socket. Design lane recovery — stored ID, full replay, or compacted window — before the 60-minute limit designs it for you.</li>
+</ul>
+<h2 id="takeaway">The takeaway<a class="anchor" href="#takeaway" aria-label="Link to section">#</a></h2>
+<p>WebSocket mode turns the Responses API from a sequence of requests into a session you can conduct: lanes that run in parallel on one connection, conversations that fork into critics without stopping the original, and requirements you can change while the model is still working. The implementation cost is one disciplined reader loop and honest recovery code; the payoff is lower latency on every tool round trip and control surfaces HTTP cannot express. Start with Step 1's single lane, add the router from Step 3 when you feel the second conversation coming, and reach for steering the first time a user says "wait, also…" thirty seconds into a run.</p>
+
+<section class="faq"><h2>Frequently asked questions</h2><h3>Do I need GPT-6.3 Astra specifically?</h3><p>Multiplexing and forking are transport features of WebSocket mode, but mid-turn steering requires a GPT-6-family model; GPT-5.6 and earlier do not support it. This tutorial uses gpt-6.3-astra throughout so every step works on one model ID.</p><h3>What happens to my lanes when the connection drops?</h3><p>The connection-local cache and any queued steering disappear with the socket. With store=true you can continue a lane from its last response ID; with store=false or Zero Data Retention, start a new response and replay the lane's full input context, or send a compacted window from /responses/compact as the base input.</p><h3>How many agents can share one connection?</h3><p>Up to 16 responses can be actively in flight at once across all lanes, further creates queue, and one connection accepts up to 32 distinct named stream_id lanes. Connections last up to 60 minutes before you must reconnect.</p></section>
+<section class="sources"><h2>Sources</h2><ul>
+<li><a href="https://developers.openai.com/api/docs/guides/websocket-mode" rel="nofollow">WebSocket mode (OpenAI)</a> — lanes, multiplexing, forking, warmup, limits, error codes, recovery</li>
+<li><a href="https://developers.openai.com/api/docs/guides/steering" rel="nofollow">Mid-turn steering (OpenAI)</a> — response.steer, accepted/pending/failed events, tool-result interaction</li>
+<li><a href="https://developers.openai.com/api/docs/guides/persistent-reasoning" rel="nofollow">Persistent reasoning (OpenAI)</a> — the 24-hour deadline mode steering composes with</li>
+</ul></section>
+<section class="related-coverage" aria-label="Related coverage" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Related coverage</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="/articles/openai-gpt-6-3-astra-launch/">OpenAI launches GPT-6.3 Astra: persistent mode, native audio and video, and 3x the usage</a></li><li><a href="/articles/gpt-6-3-astra-video-understanding-tutorial/">GPT-6.3 Astra can watch video now: a hands-on guide to video_read in the Responses API</a></li><li><a href="/articles/vercel-ai-sdk-7-1-agent-steering-hands-on-tutorial/">Steer a running AI agent without restarting it: hands-on with Vercel AI SDK 7.1 steering</a></li><li><a href="/articles/claude-code-agent-teams-hands-on-tutorial/">Claude Code agent teams, hands on: run a team of AI coding agents on one codebase</a></li></ul></section>
+<div class="post-engage"><div class="reactions" data-reactions="openai-responses-websocket-multiplex-steering-tutorial"></div><div class="comments" data-comments="openai-responses-websocket-multiplex-steering-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/gpt-6-3-astra-video-understanding-tutorial/"><span class="chip">Tutorials</span><h3>GPT-6.3 Astra can watch video now: a hands-on guide to video_read in the Responses API</h3><div class="meta">December 11, 2026 · 19 min read</div></a><a class="rel-card" href="/articles/crush-v1-terminal-coding-agent-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>Crush v1.0, hands-on: the terminal coding agent that runs any model</h3><div class="meta">December 11, 2026 · 15 min read</div></a><a class="rel-card" href="/articles/khazix-skills-agent-skills-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>Khazix Skills: seven agent skills that make Claude Code and Codex work harder — hands-on</h3><div class="meta">December 11, 2026 · 18 min read</div></a><a class="rel-card" href="/articles/leann-private-rag-smallest-vector-index-tutorial/"><span class="chip">Tutorials</span><h3>LEANN: private RAG on your laptop with a vector index 97% smaller than the usual setup</h3><div class="meta">December 11, 2026 · 15 min read</div></a></div></section>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
