@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Shrink your embeddings 6x: Matryoshka truncation with nomic-embed-text-v1.5, measured end to end — AI Frontier Post</title>
+<meta name="description" content="Matryoshka-trained embeddings can be sliced to a fraction of their size. We measured exactly what that costs: 256 dims was nearly free, 128 dims cut storage 6x for ~2.5 recall points, and 64 fell off a cliff.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/matryoshka-embeddings-truncation-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Shrink your embeddings 6x: Matryoshka truncation with nomic-embed-text-v1.5, measured end to end">
+<meta property="og:description" content="Matryoshka-trained embeddings can be sliced to a fraction of their size. We measured exactly what that costs: 256 dims was nearly free, 128 dims cut storage 6x for ~2.5 recall points, and 64 fell off a cliff.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/matryoshka-embeddings-truncation-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/matryoshka-embeddings-truncation-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-12">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Shrink your embeddings 6x: Matryoshka truncation with nomic-embed-text-v1.5, measured end to end", "description": "Matryoshka-trained embeddings can be sliced to a fraction of their size. We measured exactly what that costs: 256 dims was nearly free, 128 dims cut storage 6x for ~2.5 recall points, and 64 fell off a cliff.", "datePublished": "2026-12-12", "dateModified": "2026-12-12", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/matryoshka-embeddings-truncation-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/matryoshka-embeddings-truncation-measured-tutorial/cover.webp"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Can I truncate vectors I already stored at 768 dimensions?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Truncation is a pure function of the stored vector: layer-normalize, slice to the target dimension, and renormalize. No re-embedding is needed, as long as the vectors came from a Matryoshka-trained model and queries are truncated identically."}}, {"@type": "Question", "name": "Does the layer-norm step actually matter?", "acceptedAnswer": {"@type": "Answer", "text": "It is the documented procedure, so keep it. In our FastEmbed run it changed nothing measurable because the ONNX output is already near-zero-mean per vector; other runtimes may differ, and the step is free."}}, {"@type": "Question", "name": "Why did bge-small beat nomic at full width?", "acceptedAnswer": {"@type": "Answer", "text": "On this 100-query SciFact slice, with the quantized nomic build, bge-small-en-v1.5 scored higher nDCG@10 (0.818 vs 0.805). Small slices have wide error bars; the transferable result is the truncation curve shape, not the ranking."}}, {"@type": "Question", "name": "Can I combine truncation with binary quantization?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, and the storage savings multiply: 128 dimensions at 1 bit each is 16 bytes per vector. The quality losses stack too, so measure the combined configuration on labeled queries before shipping."}}]}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Shrink your embeddings 6x: Matryoshka truncation with nomic-embed-text-v1.5, measured end to end</h1>
+<p class="lede">Your vector index is mostly floats you may not need. Matryoshka-trained models like nomic-embed-text-v1.5 let you slice a 768-dimension embedding down to 256 or 128 dimensions — here is the measured cost, on labeled data, with a non-Matryoshka control.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials & Reviews Lead · December 12, 2026 · 11 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR: Open one WebSocket to the Responses API, name your lanes with stream_id, and route interleaved events with a single reader loop. Fork any finished response into a new lane by passing its ID as previous_response_id, and steer a running GPT-6-family response with response.steer instead of cancelling it. Limits: 16 in-flight responses, 32 named lanes, 60-minute connections. Code verified against openai SDK 3.68.0 and mock-tested here; live calls not run (no key on this machine). About 40 minutes.</b></div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>Why now:</b> GPT-6.3 Astra launched December 11, 2026, and mid-turn steering is GPT-6-family only — WebSocket mode is how you use it.</li><li><b>What you build:</b> a single-lane tool loop, a multiplexed planner/research pair, a forked critic lane, and a mid-turn steer, in Python.</li><li><b>The speedup:</b> OpenAI reports up to ~40% faster end-to-end execution on rollouts with 20+ tool calls, from incremental input on an open connection.</li><li><b>The mental model:</b> stream_id controls routing and ordering; previous_response_id controls lineage. Same lane runs FIFO, different lanes run concurrently.</li><li><b>The limits:</b> 16 in-flight responses, 32 named lanes, 60-minute connections; state is connection-local memory, compatible with store=false and ZDR.</li><li><b>The honest limit:</b> no API key here, so live calls were not executed — SDK signatures verified on 3.68.0, lane router mock-tested against documented event shapes.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/matryoshka-embeddings-truncation-measured-tutorial/cover.webp" alt="Nested matryoshka dolls made of glowing vector bars, each smaller doll built from fewer bars"><figcaption>AI-generated illustration.</figcaption></figure>
+<div class="article-body">
+<p>Every embedding you store is a tax you pay forever: disk in your vector index, RAM in your HNSW graph, bandwidth on every query, and milliseconds on every distance computation. A 768-dimension float32 vector costs 3,072 bytes before your database adds a single byte of overhead. At ten million documents that is 30.7&nbsp;GB of raw floats — for vectors whose last few hundred dimensions may be contributing almost nothing to your retrieval quality.</p>
+<p>Matryoshka Representation Learning (MRL) is the fix that shipped quietly inside models like <strong>nomic-embed-text-v1.5</strong>: the model is trained so that the first <em>N</em> dimensions of its 768-dimension output are themselves a usable embedding. Keep 256 dimensions and you store a third as much. Keep 128 and you store a sixth. The question nobody should answer from a model card alone is how much retrieval quality you actually lose on <em>your</em> kind of data — so in this tutorial you will measure it, end to end, on a real labeled benchmark, with a non-Matryoshka model as a control.</p>
+<p>The headline result from the run below: truncating nomic-embed-text-v1.5 from 768 to 256 dimensions cost 0.3 points of recall@10 (0.878 → 0.875) on our SciFact slice. At 128 dimensions — 6x smaller, 512 bytes per vector — recall@10 was 0.853. At 64 dimensions quality fell off a cliff (0.755), and at 32 it collapsed (0.599). Where your cliff sits depends on your data, which is exactly why you should run this measurement before you re-index anything.</p>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Embed once at 768 dimensions with nomic-embed-text-v1.5 (task prefixes required), then layer-normalize, slice to your target dimension, and L2-renormalize. On a 1,500-document SciFact slice with 100 labeled queries, 256 dims was nearly free, 128 dims cost ~2.5 recall points for a 6x storage cut, and 64 dims or below was not worth it. A non-Matryoshka control model (bge-small-en-v1.5) degraded much faster under the same slicing, which is the whole point of MRL training.</div>
+<h2 id="what-youll-need">What you'll need<a class="anchor" href="#what-youll-need">#</a></h2>
+<ul>
+<li>Python 3.10 or newer and about 500&nbsp;MB of free disk. No GPU, no API key, no account.</li>
+<li><code>fastembed</code> (we used 0.9.1) and <code>numpy</code>. FastEmbed runs the model locally through ONNX Runtime, so there is no PyTorch install.</li>
+<li>The quantized model <code>nomic-ai/nomic-embed-text-v1.5-Q</code> (0.13&nbsp;GB download; the full-precision build is 0.52&nbsp;GB and interchangeable in every command below) and, for the control experiment, <code>BAAI/bge-small-en-v1.5</code> (0.067&nbsp;GB).</li>
+<li>The BEIR SciFact dataset (~3&nbsp;MB zip): 5,183 scientific abstracts with expert-labeled relevance judgments. We use a 1,500-document slice so the whole run finishes on a laptop CPU.</li>
+</ul>
+<p>One honest note on timing: embedding is the slow part. On a throttled 2-thread CPU slice, embedding our 1,500 documents plus 100 queries took about 13 minutes for nomic and about 6 minutes for bge-small. On a normal laptop with more cores it is substantially faster. Everything after embedding — truncation, scoring, latency measurement — runs in seconds, and you can re-slice the saved vectors as many times as you like without re-embedding. That asymmetry is itself one of the practical lessons: truncation is a storage decision you can revisit for free, as long as you keep the full vectors somewhere.</p>
+<h2 id="step-1-embed-once-at-full-width">Step 1: Embed once, at full width, with the right prefixes<a class="anchor" href="#step-1-embed-once-at-full-width">#</a></h2>
+<p>nomic-embed-text-v1.5 was trained with a task instruction prefix on every input, and the model card is blunt about it: the prefix <em>must</em> be there. Documents get <code>search_document: </code>, queries get <code>search_query: </code>. FastEmbed passes your text to the model unchanged, so you add the prefixes yourself. Skipping them is the single most common nomic setup mistake, and it silently degrades every number downstream.</p>
+<pre><code class="language-bash">python3 -m venv .venv &amp;&amp; source .venv/bin/activate
+pip install fastembed==0.9.1 numpy</code></pre>
+<pre><code class="language-python">import numpy as np
+from fastembed import TextEmbedding
+
+model = TextEmbedding("nomic-ai/nomic-embed-text-v1.5-Q")
+docs = ["search_document: " + t for t in doc_texts]      # your corpus
+queries = ["search_query: " + t for t in query_texts]    # your queries
+
+doc_vecs = np.array(list(model.embed(docs, batch_size=8)), dtype=np.float32)
+query_vecs = np.array(list(model.embed(queries, batch_size=8)), dtype=np.float32)
+print(doc_vecs.shape)  # (1500, 768)
+np.save("doc_vecs.npy", doc_vecs)
+np.save("query_vecs.npy", query_vecs)</code></pre>
+<p>Two practical details. First, <code>batch_size=8</code> is deliberate: these are long abstracts and the model accepts up to 8,192 tokens, so large batches can exhaust memory on modest machines — we OOM-killed our first run at batch 64. Second, save the full 768-dimension vectors. Every experiment in the rest of this tutorial is a pure function of these two arrays.</p>
+<h2 id="step-2-truncate-the-way-the-model-card-says">Step 2: Truncate the way the model card says<a class="anchor" href="#step-2-truncate-the-way-the-model-card-says">#</a></h2>
+<p>Matryoshka truncation is three operations, in this order: layer-normalize the full vector, keep the first <em>N</em> dimensions, then L2-renormalize the shortened vector so cosine similarity stays meaningful.</p>
+<pre><code class="language-python">def truncate(vectors: np.ndarray, dim: int) -&gt; np.ndarray:
+    # 1. layer-normalize across the full 768 dims
+    x = (vectors - vectors.mean(-1, keepdims=True)) / np.sqrt(
+        vectors.var(-1, keepdims=True) + 1e-5)
+    # 2. keep the first `dim` dimensions
+    x = x[:, :dim]
+    # 3. L2-renormalize
+    return x / np.linalg.norm(x, axis=-1, keepdims=True)
+
+docs_256 = truncate(doc_vecs, 256)
+queries_256 = truncate(query_vecs, 256)</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/matryoshka-embeddings-truncation-measured-tutorial/img2.webp" alt="Diagram of a long vector bar being sliced to progressively shorter kept lengths"><figcaption>AI-generated illustration: Matryoshka truncation keeps a prefix of the vector and discards the rest.</figcaption></figure>
+<p>Apply the identical function to documents and queries — mixing dimensions or procedures between the two sides invalidates the comparison. And a finding worth knowing before you cargo-cult the recipe: on FastEmbed's ONNX output we measured <em>identical</em> recall and nDCG (to four decimal places) with and without the layer-norm step. The raw vectors already have per-vector mean ≈ 0.005, so layer norm is close to a per-vector rescaling, and the final L2 renormalization erases rescaling. Keep the step anyway — it is the documented procedure, it costs nothing, and other runtimes may not hand you pre-centered vectors — but if your numbers do not change when you toggle it, that is expected, not a bug.</p>
+<h2 id="step-3-measure-on-labeled-data">Step 3: Measure on labeled data, not vibes<a class="anchor" href="#step-3-measure-on-labeled-data">#</a></h2>
+<p>You need queries with known relevant documents. SciFact gives you that for free: each test query is a scientific claim, and the qrels file marks which abstracts support or refute it. We took the first 100 test queries, kept every document judged relevant to them (99 documents), and filled the corpus to 1,500 with randomly sampled abstracts (seed 42). That is small enough to embed on CPU and large enough that the ranking signal is real — but treat the absolute numbers as slice-specific and the <em>shape</em> of the curve as the transferable result.</p>
+<pre><code class="language-python">import math
+
+def evaluate(doc_vecs, query_vecs, dim, qrels, doc_ids, qids):
+    D, Q = truncate(doc_vecs, dim), truncate(query_vecs, dim)
+    top10 = np.argsort(-(Q @ D.T), axis=1)[:, :10]
+    recalls, ndcgs = [], []
+    for i, qid in enumerate(qids):
+        rel = qrels[qid]
+        hits = [1 if doc_ids[j] in rel else 0 for j in top10[i]]
+        recalls.append(sum(hits) / len(rel))
+        dcg = sum(h / math.log2(r + 2) for r, h in enumerate(hits))
+        ideal = sum(1 / math.log2(r + 2) for r in range(min(len(rel), 10)))
+        ndcgs.append(dcg / ideal)
+    return float(np.mean(recalls)), float(np.mean(ndcgs))
+
+for dim in (768, 512, 256, 128, 64, 32):
+    r, n = evaluate(doc_vecs, query_vecs, dim, qrels, doc_ids, qids)
+    print(dim, round(r, 4), round(n, 4))</code></pre>
+<p>Here is what that printed on our run, with storage and brute-force search latency (200 queries against the 1,500-document corpus, best of five runs) alongside:</p>
+<table>
+<thead><tr><th>Dimensions</th><th>Bytes/vector (float32)</th><th>Recall@10</th><th>nDCG@10</th><th>Search, 200 queries</th></tr></thead>
+<tbody>
+<tr><td>768</td><td>3,072</td><td>0.878</td><td>0.805</td><td>3.04 ms</td></tr>
+<tr><td>512</td><td>2,048</td><td>0.865</td><td>0.792</td><td>2.01 ms</td></tr>
+<tr><td>256</td><td>1,024</td><td>0.875</td><td>0.786</td><td>0.92 ms</td></tr>
+<tr><td>128</td><td>512</td><td>0.853</td><td>0.745</td><td>0.54 ms</td></tr>
+<tr><td>64</td><td>256</td><td>0.755</td><td>0.644</td><td>0.30 ms</td></tr>
+<tr><td>32</td><td>128</td><td>0.599</td><td>0.491</td><td>0.15 ms</td></tr>
+</tbody>
+</table>
+<p>Read the curve, not just the endpoints. From 768 to 256, recall@10 is flat within noise (0.878 → 0.875) while storage drops 3x and brute-force search gets ~3.3x faster. At 128 you pay about 2.5 recall points and 6 nDCG points for a 6x storage cut — a trade many production systems would take. Below 128 the curve breaks: 64 dimensions loses another 10 recall points, and 32 is unusable for this corpus. Nomic's own MTEB table tells the same story at benchmark scale — 62.28 at 768, 61.96 at 512, 61.04 at 256, 59.34 at 128, 56.10 at 64 — graceful, then not.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/matryoshka-embeddings-truncation-measured-tutorial/img3.webp" alt="Abstract curve staying nearly flat then dropping sharply like a cliff"><figcaption>AI-generated illustration: retrieval quality holds as dimensions shrink, then falls off a cliff.</figcaption></figure>
+<h2 id="step-4-run-the-control">Step 4: Run the control — slice a model that was not trained for it<a class="anchor" href="#step-4-run-the-control">#</a></h2>
+<p>Is any of this actually due to Matryoshka training, or do embedding dimensions just degrade gracefully in general? We ran the identical slicing procedure on <code>BAAI/bge-small-en-v1.5</code>, a strong 384-dimension model with no MRL training:</p>
+<table>
+<thead><tr><th>Model</th><th>Dimensions</th><th>Recall@10</th><th>nDCG@10</th></tr></thead>
+<tbody>
+<tr><td>bge-small-en-v1.5</td><td>384 (full)</td><td>0.875</td><td>0.818</td></tr>
+<tr><td>bge-small-en-v1.5</td><td>256</td><td>0.873</td><td>0.792</td></tr>
+<tr><td>bge-small-en-v1.5</td><td>128</td><td>0.793</td><td>0.691</td></tr>
+<tr><td>bge-small-en-v1.5</td><td>64</td><td>0.730</td><td>0.623</td></tr>
+<tr><td>bge-small-en-v1.5</td><td>32</td><td>0.573</td><td>0.459</td></tr>
+<tr><td>nomic-embed-text-v1.5-Q</td><td>128</td><td>0.853</td><td>0.745</td></tr>
+</tbody>
+</table>
+<p>Two honest observations. First, at full width bge-small actually beat quantized nomic on this slice (nDCG@10 0.818 vs 0.805) despite half the dimensions — model choice still matters more than dimension count, and a 100-query slice is not a leaderboard. Second, the MRL advantage shows up exactly where theory says it should: under aggressive truncation. At 128 dimensions nomic holds 0.853 recall while sliced bge-small drops to 0.793. Mild slicing (384 → 256) is forgiving even without MRL training; deep slicing is where Matryoshka training earns its keep.</p>
+<h2 id="step-5-do-the-storage-math">Step 5: Do the storage math for your corpus<a class="anchor" href="#step-5-do-the-storage-math">#</a></h2>
+<p>Raw float32 storage, before index overhead, replication, or metadata:</p>
+<table>
+<thead><tr><th>Dimensions</th><th>1M vectors</th><th>10M vectors</th><th>vs 768</th></tr></thead>
+<tbody>
+<tr><td>768</td><td>3.07 GB</td><td>30.7 GB</td><td>1x</td></tr>
+<tr><td>256</td><td>1.02 GB</td><td>10.2 GB</td><td>3x smaller</td></tr>
+<tr><td>128</td><td>0.51 GB</td><td>5.1 GB</td><td>6x smaller</td></tr>
+<tr><td>64</td><td>0.26 GB</td><td>2.6 GB</td><td>12x smaller</td></tr>
+</tbody>
+</table>
+<p>Real indexes multiply these numbers — HNSW graph edges, replicas, and the original text you store alongside — but they multiply every row by roughly the same factor, so the ratios survive. The same linearity showed up in search latency: brute-force scoring time tracked dimension almost exactly (3.04&nbsp;ms at 768 down to 0.54&nbsp;ms at 128 for the same 200 queries). With an ANN index the latency win is smaller than brute force suggests, but smaller vectors also mean better cache behavior and cheaper index builds.</p>
+<h2 id="step-6-ship-it">Step 6: Ship it without painting yourself into a corner<a class="anchor" href="#step-6-ship-it">#</a></h2>
+<ul>
+<li><strong>Store full vectors cold, truncated vectors hot.</strong> Embed at 768, archive the full vectors in cheap object storage, and index only the truncated prefix. Changing your mind about dimension then costs a re-slice, not a re-embed of your whole corpus.</li>
+<li><strong>Truncate queries identically.</strong> Same layer-norm, same slice, same renormalization, same dimension. A mismatch here does not throw an error; it just quietly returns worse results.</li>
+<li><strong>Pick dimension from your own qrels.</strong> Even 50–100 labeled queries from your real traffic beat any benchmark table. If you have no labels, click logs and a week of shadow traffic are a workable substitute.</li>
+<li><strong>Combine with quantization carefully.</strong> Matryoshka truncation and int8/binary quantization stack multiplicatively on storage, but their quality losses stack too. Measure the combination, not each in isolation.</li>
+<li><strong>Version your vectors.</strong> Record model name, dimension, and prefix scheme with the index. A truncated vector from one model is meaningless in another model's space, and silent mixing is a classic production incident.</li>
+</ul>
+<h2 id="which-dimension-should-you-use">Which dimension should you use?<a class="anchor" href="#which-dimension-should-you-use">#</a></h2>
+<p><strong>256 dimensions</strong> is the default we would ship for most RAG systems on this model: a 3x storage and latency cut for a quality change inside measurement noise on both our slice and Nomic's MTEB table. <strong>128 dimensions</strong> is the aggressive-but-defensible choice when index cost genuinely dominates — large corpora, many replicas, memory-constrained edge deployments — provided your own labeled queries confirm the ~2–3 point recall cost is acceptable. <strong>512</strong> buys almost nothing over 256 in our measurements while costing double the storage; skip it unless your data says otherwise. <strong>64 and below</strong> failed on this corpus and should be treated as a first-stage filter at most (retrieve broadly at 64, rescore at full width), never as the only representation. And if you are not on a Matryoshka-trained model, do not deep-slice and hope: the control experiment shows how that ends.</p>
+<h2 id="the-takeaway">The takeaway<a class="anchor" href="#the-takeaway">#</a></h2>
+<p>Embedding dimension is not a fixed property of your model; with Matryoshka training it is a dial, and the right setting is an empirical question you can answer in an afternoon with a labeled query set and the twenty lines of code above. Embed once at full width, keep the originals, slice to 256 for a nearly free 3x saving or 128 for 6x, and let your own recall curve — not a model card — tell you where your cliff is.</p>
+<h2 id="faq">FAQ<a class="anchor" href="#faq">#</a></h2>
+<h3>Can I truncate vectors I already stored at 768 dimensions?</h3>
+<p>Yes — that is the point. Truncation is a pure function of the stored vector: layer-normalize, slice, renormalize. No re-embedding needed, as long as the stored vectors came from a Matryoshka-trained model and you truncate queries the same way.</p>
+<h3>Does the layer-norm step actually matter?</h3>
+<p>It is the documented procedure, so keep it. In our FastEmbed run it changed nothing measurable, because the ONNX output is already near-zero-mean per vector; with other runtimes your mileage may vary, and the step is free.</p>
+<h3>Why did bge-small beat nomic at full width?</h3>
+<p>On this 100-query SciFact slice, with the quantized nomic build, bge-small-en-v1.5 scored higher nDCG@10 (0.818 vs 0.805). Small slices have wide error bars and SciFact favors some models over others; the transferable result is the truncation curve shape, not the ranking.</p>
+<h3>Can I combine truncation with binary quantization?</h3>
+<p>Yes, and the storage savings multiply — 128 dimensions at 1 bit each is 16 bytes per vector. So do the quality losses, so measure the stacked configuration on your labeled queries before shipping it.</p>
+<h2 id="sources">Sources<a class="anchor" href="#sources">#</a></h2>
+<ul>
+<li><a href="https://huggingface.co/nomic-ai/nomic-embed-text-v1.5" rel="nofollow">nomic-embed-text-v1.5 model card — prefixes, truncation procedure, MTEB by dimension</a></li>
+<li><a href="https://qdrant.tech/documentation/embeddings/nomic/" rel="nofollow">Qdrant documentation: Nomic embeddings with FastEmbed, Matryoshka sizes</a></li>
+<li><a href="https://arxiv.org/abs/2205.13147" rel="nofollow">Matryoshka Representation Learning (Kusupati et al., NeurIPS 2022)</a></li>
+<li><a href="https://github.com/beir-cellar/beir" rel="nofollow">BEIR benchmark and the SciFact dataset</a></li>
+</ul>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="matryoshka-embeddings-truncation-measured-tutorial"></div><div class="comments" data-comments="matryoshka-embeddings-truncation-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/openai-responses-websocket-multiplex-steering-tutorial/"><span class="chip">Tutorials</span><h3>One socket, many agents: multiplex, fork, and steer GPT-6.3 Astra over the Responses WebSocket</h3><div class="meta">December 12, 2026 · 16 min read</div></a><a class="rel-card" href="/articles/sleepytoken-overnight-coding-agents-tutorial/"><span class="chip">Tutorials</span><h3>sleepytoken: spend your leftover AI subscription quota on overnight coding-agent work</h3><div class="meta">December 12, 2026 · 12 min read</div></a><a class="rel-card" href="/articles/crush-v1-terminal-coding-agent-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>Crush v1.0, hands-on: the terminal coding agent that runs any model — real terminals, saved plans, and smarter compaction</h3><div class="meta">December 11, 2026 · 15 min read</div></a><a class="rel-card" href="/articles/gpt-6-3-astra-video-understanding-tutorial/"><span class="chip">Tutorials</span><h3>GPT-6.3 Astra can watch video now: a hands-on guide to video_read in the Responses API</h3><div class="meta">December 11, 2026 · 19 min read</div></a></div></section>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
