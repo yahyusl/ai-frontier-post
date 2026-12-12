@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Your vector search is silently missing results: tune HNSW recall, latency, and memory, measured end to end — AI Frontier Post</title>
+<meta name="description" content="HNSW powers almost every vector store, and its three knobs decide what your RAG system silently misses. We swept M, ef_construction, and ef_search over 50,000 vectors against exact ground truth: defaults hit 0.992 recall at 225x brute-force speed, skimping on the build capped recall at 0.69, and post-filtering returned 0.11 of 10 results.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/hnsw-index-tuning-recall-latency-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Your vector search is silently missing results: tune HNSW recall, latency, and memory, measured end to end">
+<meta property="og:description" content="HNSW powers almost every vector store, and its three knobs decide what your RAG system silently misses. We swept M, ef_construction, and ef_search over 50,000 vectors against exact ground truth: defaults hit 0.992 recall at 225x brute-force speed, skimping on the build capped recall at 0.69, and post-filtering returned 0.11 of 10 results.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/hnsw-index-tuning-recall-latency-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/hnsw-index-tuning-recall-latency-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-12">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Your vector search is silently missing results: tune HNSW recall, latency, and memory, measured end to end", "description": "HNSW powers almost every vector store, and its three knobs decide what your RAG system silently misses. We swept M, ef_construction, and ef_search over 50,000 vectors against exact ground truth: defaults hit 0.992 recall at 225x brute-force speed, skimping on the build capped recall at 0.69, and post-filtering returned 0.11 of 10 results.", "datePublished": "2026-12-12", "dateModified": "2026-12-12", "author": {"@type": "Person", "name": "Marcus Doyle", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/hnsw-index-tuning-recall-latency-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/hnsw-index-tuning-recall-latency-measured-tutorial/cover.webp"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What ef_search should I use?", "acceptedAnswer": {"@type": "Answer", "text": "Measure it: sweep ef_search against exact brute-force ground truth on sampled real queries and pick the smallest value that hits your recall target. In our 50,000-vector test, ef_search=40 gave recall@10 of 0.992 at 0.084 ms per query and 80 gave 0.9996. It is a per-query setting, so raising it needs no rebuild."}}, {"@type": "Question", "name": "Does raising M or ef_construction require rebuilding the index?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. M and ef_construction are baked into the graph at build time; changing either means re-indexing. ef_search is query-time only and can change per request. That is why you exhaust ef_search first and choose build-time settings generously once."}}, {"@type": "Question", "name": "Why does my filtered vector search return fewer results than my LIMIT?", "acceptedAnswer": {"@type": "Answer", "text": "Usually post-filtering: retrieving top-k from the index and then applying the filter discards most results at low selectivity. At 1% selectivity our test kept 0.11 of 10 results. Use in-graph filtered traversal instead: pgvector iterative index scans, Qdrant filterable HNSW with payload indexes, or hnswlib's filter callback."}}, {"@type": "Question", "name": "When should I skip HNSW entirely?", "acceptedAnswer": {"@type": "Answer", "text": "For small collections, roughly under 10,000 vectors, exact brute-force search is fast, has perfect recall, and needs no tuning. Add HNSW when exact latency actually hurts, and measure recall when you do."}}]}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Your vector search is silently missing results: tune HNSW recall, latency, and memory, measured end to end</h1>
+<p class="lede">Your vector index is approximate, and the approximation has three knobs. Here is what each one costs and buys — measured over 50,000 vectors against exact ground truth, with the filtered-search trap that returns 0.11 of 10 results.</p>
+<div class="byline"><span class="avatar">MD</span><span class="who"><b>Marcus Doyle</b><span>Senior Technology Writer · December 12, 2026 · 15 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR: ef_search is the free per-query dial — turn it first (40 → 0.992 recall@10, 80 → 0.9996 in our test). M and ef_construction are baked into the graph: M=16 with ef_construction 100–200 measured near-exact recall at ~225× brute-force speed, while M=4 or ef_construction=16 capped recall at 0.61–0.69. Never post-filter at low selectivity; use in-graph filtered traversal. About 30 minutes, no API keys.</b></div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>Why now:</b> HNSW is the default index in pgvector, Qdrant, Weaviate, and Milvus — and pgvector 1.0 just changed filtered-search defaults, so old configs deserve a re-measure.</li><li><b>What you build:</b> an exact ground-truth harness plus a full sweep of M, ef_construction, and ef_search with hnswlib, then the pgvector/Qdrant equivalents.</li><li><b>The headline:</b> M=16, ef_construction=200, ef_search=40 → recall@10 0.992 at 0.084 ms/query vs 18.9 ms exact.</li><li><b>The cliffs:</b> ef_construction=16 → recall 0.688. M=4 → 0.611 at ef_search=40. Post-filtering at 1% selectivity → 0.11 of 10 results kept.</li><li><b>The honest limit:</b> clustered synthetic vectors, not your corpus — Step 8 re-runs the same harness on your own embeddings and queries.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/hnsw-index-tuning-recall-latency-measured-tutorial/cover.webp" alt="Layered HNSW graph with sparse long-range links on top and a dense bottom layer, one amber search path descending to a cluster of nearest neighbors"><figcaption>AI-generated illustration of an HNSW layered graph and a search path. Image: AI Frontier Post.</figcaption></figure>
+<div class="article-body">
+<p>Every RAG system has a silent failure mode that no error log will ever show you. Your vector index returns ten results, the LLM answers from them, and everything looks healthy — except the ten results are not the ten nearest vectors in your corpus. They are the ten nearest vectors your approximate index happened to find. If recall@10 is 0.83, then on average 1.7 of the true top-10 chunks never reach the model. If it is 0.61, you are missing four of ten, and no prompt engineering downstream can recover documents that were never retrieved.</p>
+<p>Almost every production vector store — pgvector, Qdrant, Weaviate, Milvus, Lucene/Elasticsearch — answers nearest-neighbor queries with the same algorithm: HNSW, Hierarchical Navigable Small World. And almost every one exposes the same three tuning knobs, under slightly different names: <code>M</code>, <code>ef_construction</code>, and <code>ef_search</code>. Most teams accept the defaults and never measure what those defaults cost. This tutorial measures them. You will build an index over 50,000 vectors, compute exact ground truth by brute force, sweep all three parameters, and learn the order in which to turn them — including the filtered-search trap that quietly returns 0.11 results out of 10 when you get it wrong.</p>
+<p>The headline numbers from the run below, so you know where this is going: at the common default <code>M=16, ef_search=40</code>, recall@10 was 0.992 at 0.084 ms per query, versus 18.9 ms for exact search — roughly 225× faster for a 0.8% recall loss. Drop <code>ef_construction</code> to 16 to "build faster" and recall collapses to 0.688. Drop <code>M</code> to 4 to "save memory" and recall at the same <code>ef_search</code> falls to 0.611, a hole no query-time setting fully repairs. The defaults are good. The point is knowing <em>why</em>, and knowing which knob to reach for when your data is not average.</p>
+
+<h2 id="what-you-will-need">What you'll need<a class="anchor" href="#what-you-will-need">#</a></h2>
+<ul>
+<li><b>Python 3.10+</b> and two packages: <code>numpy</code> and <code>hnswlib</code> (we used hnswlib 0.8.0, numpy 1.26.4). No API keys, no GPU, no model downloads.</li>
+<li><b>About 1 GB of free RAM.</b> The dataset is 50,000 × 384 float32 vectors (76.8 MB raw); the exact-similarity matrix for 500 queries is another 100 MB.</li>
+<li><b>About 30 minutes.</b> The full sweep in Step 5 takes a few minutes of compute; the single-configuration script in Steps 2–4 runs in under a minute.</li>
+<li>Optional, for Step 7: a Postgres with pgvector, or a Qdrant instance, to apply the settings where you actually run search.</li>
+</ul>
+<pre><code class="language-bash">python3 -m venv .venv &amp;&amp; source .venv/bin/activate
+pip install hnswlib numpy</code></pre>
+<p>Why hnswlib directly, instead of a database? Because it is the reference implementation of the algorithm, and it exposes the three parameters with nothing in between. Everything you measure here transfers: Step 7 maps each knob to its pgvector and Qdrant spelling, with their defaults.</p>
+
+<h2 id="step-1-the-three-knobs">Step 1: The three knobs, and which ones you can change later<a class="anchor" href="#step-1-the-three-knobs">#</a></h2>
+<p>HNSW builds a layered graph. Every vector is a node. The bottom layer contains all nodes, linked to their near neighbors; each layer above contains a sparser subset with longer-range links. A query enters at the top, greedily walks toward the query vector, drops a layer, and repeats, until the bottom layer produces the final top-k. It is a skip list generalized to high-dimensional space, and its speed comes from never looking at most of the corpus.</p>
+<p>Three parameters control the trade-off between recall, latency, memory, and build time:</p>
+<ul>
+<li><b><code>M</code></b> — the maximum number of links each node keeps per layer. Set at <b>build time</b>; changing it means rebuilding the index. Higher M means a denser graph, better recall, more memory, slower builds. hnswlib's guidance: 12–48 suits most uses, with 48–64 for high-dimensional data at high recall. Graph memory runs roughly M × 8–10 bytes per vector.</li>
+<li><b><code>ef_construction</code></b> — the size of the candidate list kept while inserting each vector during the build. Also <b>build time</b>. Higher means each new node finds better neighbors to link to, so the graph itself is higher quality; the cost is build time. It does not change index size.</li>
+<li><b><code>ef_search</code></b> (called just <code>ef</code> in hnswlib, <code>hnsw_ef</code> in Qdrant) — the size of the candidate list kept during a query. This is the <b>query-time</b> dial: you can change it per query, per tenant, per request class, with no rebuild. Higher means more of the graph is explored, better recall, slower queries. It must be at least k, the number of results you ask for.</li>
+</ul>
+<p>That asymmetry is the whole tuning strategy in one sentence: <b>exhaust the free knob (<code>ef_search</code>) before paying for a rebuild (<code>M</code>, <code>ef_construction</code>)</b> — but choose the build-time knobs well once, because a badly built graph caps the recall any <code>ef_search</code> can reach. The measurements below put numbers on both halves of that sentence.</p>
+<p>One definition before the code. <b>Recall@k</b> is the fraction of the true top-k neighbors that the approximate search actually returns, averaged over queries. Recall@10 = 0.99 means that, on average, 9.9 of the true 10 nearest vectors are in your result set. It is measured against exact brute-force search, which is why the first thing you build is the ground truth.</p>
+
+<h2 id="step-2-data-and-ground-truth">Step 2: Build a dataset and its exact ground truth<a class="anchor" href="#step-2-data-and-ground-truth">#</a></h2>
+<p>Real embeddings are not uniformly random points — they cluster by topic. Uniform random vectors in 384 dimensions are all nearly equidistant, which makes recall look artificially terrible and teaches you nothing about production. So the dataset here is synthetic but shaped like embeddings: 200 cluster centers, 50,000 points drawn around them, everything L2-normalized so cosine similarity is a plain dot product. The absolute recall numbers will differ on your corpus; the shape of every curve — where the cliffs and plateaus are — is what transfers, and Step 8 shows how to re-measure on your own vectors.</p>
+<pre><code class="language-python">import numpy as np
+import hnswlib
+
+rng = np.random.default_rng(42)
+N, DIM, K, NQ = 50_000, 384, 10, 500
+
+centers = rng.standard_normal((200, DIM), dtype=np.float32)
+assign = rng.integers(0, 200, N)
+data = centers[assign] + 0.55 * rng.standard_normal((N, DIM), dtype=np.float32)
+data /= np.linalg.norm(data, axis=1, keepdims=True)
+
+qassign = rng.integers(0, 200, NQ)
+queries = centers[qassign] + 0.55 * rng.standard_normal((NQ, DIM), dtype=np.float32)
+queries /= np.linalg.norm(queries, axis=1, keepdims=True)
+
+data = np.ascontiguousarray(data, dtype=np.float32)
+queries = np.ascontiguousarray(queries, dtype=np.float32)
+
+# Exact ground truth: cosine similarity is a dot product on normalized vectors.
+sims = queries @ data.T
+truth = np.argpartition(-sims, K, axis=1)[:, :K]
+
+def recall_at_k(labels):
+    hits = sum(len(set(labels[i]) &amp; set(truth[i])) for i in range(NQ))
+    return hits / (NQ * K)</code></pre>
+<p>Two details matter. First, the queries are held out — drawn from the same clusters but not present in the index — because querying with vectors already in the index flatters recall (every point is its own nearest neighbor). Second, <code>argpartition</code> gives you the top-k set without paying for a full sort; recall only cares about set membership, not order within the top-k.</p>
+<p>Time the exact search while you are here, because it is the baseline HNSW has to beat. On our 4-core VM, exact search cost a median of <b>18.9 ms per query</b> (single query against all 50,000 vectors). That is the number to remember when the HNSW latencies below come in under a tenth of a millisecond.</p>
+
+<h2 id="step-3-first-index">Step 3: Build your first index and sweep ef_search<a class="anchor" href="#step-3-first-index">#</a></h2>
+<pre><code class="language-python">index = hnswlib.Index(space="cosine", dim=DIM)
+index.init_index(max_elements=N, ef_construction=200, M=16, random_seed=42)
+index.add_items(data, np.arange(N), num_threads=4)
+
+for ef in [10, 20, 40, 80, 160]:
+    index.set_ef(ef)
+    labels, distances = index.knn_query(queries, k=K, num_threads=1)
+    print(f"ef_search={ef:&gt;3}  recall@10={recall_at_k(labels):.4f}")</code></pre>
+<p>Expected output:</p>
+<pre><code class="language-text">ef_search= 10  recall@10=0.8306
+ef_search= 20  recall@10=0.9410
+ef_search= 40  recall@10=0.9918
+ef_search= 80  recall@10=0.9996
+ef_search=160  recall@10=1.0000</code></pre>
+<p>Read that table as a price list. At <code>ef_search=10</code> — candidate list exactly the size of the result set, the minimum legal value — you silently lose 17% of the true top-10. Doubling to 20 buys back most of it (0.941). At 40, the pgvector default, recall is 0.992. At 80 it is 0.9996, and at 160 this dataset is effectively exact. Nothing about the index changed between those rows; <code>set_ef</code> is a runtime setting, which is why it is always the first knob to turn.</p>
+<p>What does each step cost in latency? Measured single-threaded, median of seven runs over the 500 queries: 0.039 ms per query at <code>ef=10</code>, 0.057 at 20, <b>0.084 at 40</b>, 0.129 at 80, 0.203 at 160, 0.415 at 320. Against the 18.9 ms exact baseline, the default configuration is about 225× faster. Even <code>ef=320</code> — recall indistinguishable from exact here — is 45× faster than brute force. On a corpus this size, you are almost never latency-bound by <code>ef_search</code>; you are recall-bound by not having raised it. That flips at tens of millions of vectors or under tight p99 budgets, which is exactly why you measure instead of copying someone else's setting.</p>
+
+<h2 id="step-4-sweep-m">Step 4: Sweep M — the memory knob you cannot change later<a class="anchor" href="#step-4-sweep-m">#</a></h2>
+<p>Now rebuild at five values of M, holding <code>ef_construction=200</code>, and sweep <code>ef_search</code> for each. This is the expensive sweep — each rebuild took 8 to 21 seconds here — and it answers the one question you must get right before indexing production data, because fixing M later means re-indexing everything.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/hnsw-index-tuning-recall-latency-measured-tutorial/img2.webp" alt="Line chart of recall@10 versus ef_search for M values 4, 8, 16, 32, and 48; M=4 lags far below the rest at every ef_search"><figcaption>Measured recall@10 by M and ef_search (50,000 × 384 clustered vectors, ef_construction=200, 500 held-out queries). Chart: AI Frontier Post.</figcaption></figure>
+<table>
+<thead><tr><th>M</th><th>Build (s)</th><th>Index size</th><th>recall@10 @ ef=10</th><th>@ ef=20</th><th>@ ef=40</th><th>@ ef=80</th><th>@ ef=160</th></tr></thead>
+<tbody>
+<tr><td>4</td><td>7.7</td><td>79.5 MB</td><td>0.306</td><td>0.448</td><td>0.611</td><td>0.771</td><td>0.902</td></tr>
+<tr><td>8</td><td>9.7</td><td>81.1 MB</td><td>0.692</td><td>0.870</td><td>0.965</td><td>0.992</td><td>0.997</td></tr>
+<tr><td>16</td><td>15.4</td><td>84.2 MB</td><td>0.831</td><td>0.941</td><td>0.992</td><td>1.000</td><td>1.000</td></tr>
+<tr><td>32</td><td>18.9</td><td>90.6 MB</td><td>0.873</td><td>0.965</td><td>0.996</td><td>1.000</td><td>1.000</td></tr>
+<tr><td>48</td><td>20.8</td><td>97.0 MB</td><td>0.880</td><td>0.968</td><td>0.997</td><td>1.000</td><td>1.000</td></tr>
+</tbody>
+</table>
+<p>Three lessons fall out of this table.</p>
+<p><b>Small M is a trap, and ef_search cannot rescue it.</b> At M=4 the graph is too sparse to navigate: even at <code>ef_search=320</code> (not in the table) recall only reached 0.961, at 0.254 ms per query — slower <em>and</em> worse than M=16 at ef=40. You saved 4.7 MB of index size and paid for it forever. The memory math explains why the saving is so small: the raw vectors are 76.8 MB of the 79.5 MB file. At 384 dimensions, vectors dominate; the graph is a rounding error. M only becomes a serious memory lever at low dimensions or very large scale — at 1M vectors, M=16 adds roughly 128–160 MB of graph, M=48 roughly 400 MB, against 1.5 GB of raw 384-dim float32 vectors.</p>
+<p><b>M=16 is the sweet spot for data like this; M=32 buys insurance.</b> Going 16 → 32 improved recall at ef=40 from 0.992 to 0.996 and at ef=20 from 0.941 to 0.965, for 6.4 MB more index and slightly slower queries (0.112 vs 0.084 ms at ef=40). If your queries run at low ef_search for latency reasons, or your embeddings are higher-dimensional (1024+), that insurance is worth it. M=48 added almost nothing over M=32 here.</p>
+<p><b>Build time scales with M, but gently.</b> 7.7 s at M=4 to 20.8 s at M=48 for 50,000 vectors on 4 threads. Build time is rarely the binding constraint; do not sacrifice recall to it without measuring, which is the subject of the next step.</p>
+
+<h2 id="step-5-ef-construction">Step 5: Sweep ef_construction — where builds go wrong<a class="anchor" href="#step-5-ef-construction">#</a></h2>
+<p>Hold M=16 and vary only <code>ef_construction</code>. This parameter decides how carefully each inserted vector searches for the neighbors it will link to. Skimp here and every node links to mediocre neighbors; the graph's roads simply do not go to the right places, and no query-time effort fully compensates.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/hnsw-index-tuning-recall-latency-measured-tutorial/img3.webp" alt="Bar and line chart showing ef_construction 16 builds in 1.4 seconds but recall@10 is 0.688, while 64, 200, and 500 all reach about 0.99 recall with build times of 4.5, 15.8, and 44.2 seconds"><figcaption>ef_construction at M=16: build time (bars) versus recall@10 at ef_search=40 (line). Chart: AI Frontier Post.</figcaption></figure>
+<table>
+<thead><tr><th>ef_construction</th><th>Build (s)</th><th>recall@10 @ ef_search=40</th><th>@ ef_search=80</th></tr></thead>
+<tbody>
+<tr><td>16</td><td>1.4</td><td>0.688</td><td>0.730</td></tr>
+<tr><td>64</td><td>4.5</td><td>0.987</td><td>0.999</td></tr>
+<tr><td>200</td><td>15.8</td><td>0.992</td><td>1.000</td></tr>
+<tr><td>500</td><td>44.2</td><td>0.992</td><td>0.999</td></tr>
+</tbody>
+</table>
+<p>The cliff is the story. <code>ef_construction=16</code> builds 11× faster than 200 and destroys the index: recall 0.688 at ef_search=40, and raising ef_search to 80 only recovers to 0.730. This is the failure mode behind "we added a vector index and search quality fell off a cliff" — someone optimized the build, or copied a config meant for a demo, and the graph never had a chance. Note that index size is identical (84.2 MB) at every ef_construction: this knob trades build time for graph quality, nothing else.</p>
+<p>Equally useful: <b>64 is nearly as good as 200 here, at 3.5× faster builds</b> (0.987 vs 0.992 recall at ef=40; 0.999 vs 1.000 at ef=80), and 500 buys nothing at all over 200. That vindicates pgvector's default of 64 for data of this shape, and suggests hnswlib's example value of 200 is insurance for harder data rather than a requirement. The transferable rule is not a number, it is a procedure: build once at a high ef_construction, measure recall, then try halving it and see whether recall moves. Build time is a one-off cost you pay in a batch job; recall is a tax you pay on every query forever. When in doubt, overbuild.</p>
+
+<h2 id="step-6-filtered-search">Step 6: The filtered-search trap<a class="anchor" href="#step-6-filtered-search">#</a></h2>
+<p>Production search is rarely pure nearest-neighbor. It is nearest-neighbor <em>within a tenant</em>, <em>within a language</em>, <em>within documents this user may see</em>. Suppose only 1% of your corpus passes the filter — 491 of our 50,000 vectors. The naive implementation retrieves the top-k from the index and then applies the filter in application code. Here is what that returns:</p>
+<pre><code class="language-python">tenant = rng.random(N) &lt; 0.01          # 1% of vectors pass the filter
+index.set_ef(80)
+labels, _ = index.knn_query(queries, k=10, num_threads=1)
+kept = np.mean([tenant[labels[i]].sum() for i in range(NQ)])
+print(f"post-filter top-10 keeps {kept:.2f} of 10 on average")
+# post-filter top-10 keeps 0.11 of 10 on average</code></pre>
+<p>0.11 results out of 10. Over-fetching barely helps: retrieve top-100 and filter, and you keep 0.97 — still nine short. The arithmetic is brutal and unavoidable: at 1% selectivity you must over-fetch roughly 100× to fill a top-10, and the true nearest passing vectors may rank far below that in the unfiltered list. Any system that post-filters an ANN result set at low selectivity is broken by construction, and it fails silently — empty or thin result sets that look like "no relevant documents."</p>
+<p>The fix is to make the filter part of the traversal, so the search keeps walking the graph until it has found k <em>passing</em> neighbors. hnswlib supports this directly with a filter callback:</p>
+<pre><code class="language-python">index.set_ef(40)
+labels, _ = index.knn_query(
+    queries, k=10, num_threads=1,
+    filter=lambda label: bool(tenant[label]),
+)</code></pre>
+<p>Measured against exact filtered ground truth, that returned recall@10 of <b>0.992 at ef_search=40</b> — the same recall as unfiltered search. The graph traversal does the work; your job is only to not throw its results away afterward. Every serious vector store has the equivalent mechanism, under its own name: pgvector's iterative index scans (<code>hnsw.iterative_scan</code>, enabled by default in pgvector 1.0; set it explicitly on earlier versions), Qdrant's filterable HNSW with payload indexes, Weaviate's filtered search with its <code>ef</code> and flat-search cutoff. Whichever you run, verify with a selectivity test like the one above: pick your rarest tenant, query, and count what comes back. If the count is not k, you have this bug.</p>
+
+<h2 id="step-7-apply-in-production">Step 7: Apply it in pgvector or Qdrant<a class="anchor" href="#step-7-apply-in-production">#</a></h2>
+<p>The knobs map one-to-one. Defaults differ, which is itself worth knowing — pgvector ships a leaner build than hnswlib's examples, and Qdrant's search default is more generous than pgvector's.</p>
+<table>
+<thead><tr><th>Knob</th><th>hnswlib</th><th>pgvector</th><th>Qdrant</th></tr></thead>
+<tbody>
+<tr><td>M (build)</td><td><code>M=16</code></td><td><code>m</code>, default 16</td><td><code>m</code>, default 16</td></tr>
+<tr><td>ef_construction (build)</td><td><code>ef_construction</code>, 200 in examples</td><td><code>ef_construction</code>, default 64</td><td><code>ef_construct</code>, default 100</td></tr>
+<tr><td>ef_search (query)</td><td><code>set_ef()</code></td><td><code>hnsw.ef_search</code>, default 40</td><td><code>hnsw_ef</code> in search params</td></tr>
+</tbody>
+</table>
+<p>In pgvector, build-time knobs go on the index, the query knob is a session setting you can scope to one transaction:</p>
+<pre><code class="language-sql">CREATE INDEX ON items USING hnsw (embedding vector_cosine_ops)
+  WITH (m = 16, ef_construction = 200);
+
+BEGIN;
+SET LOCAL hnsw.ef_search = 100;   -- per-query recall/latency dial
+SELECT id, content FROM items
+ORDER BY embedding &lt;=&gt; $1 LIMIT 10;
+COMMIT;</code></pre>
+<p>Two pgvector specifics from its documentation are worth internalizing. First, the query must be shaped as <code>ORDER BY embedding &lt;=&gt; $1 LIMIT k</code> for the index to be used at all — wrapping the distance in an expression (<code>ORDER BY 1 - (embedding &lt;=&gt; $1) DESC</code>) silently falls back to a sequential scan. Second, on versions before 1.0, filtered queries need <code>SET hnsw.iterative_scan = strict_order</code> or they can return fewer rows than your LIMIT; 1.0 enables iterative scans by default. Also raise <code>maintenance_work_mem</code> before a big index build — pgvector warns when the graph no longer fits, and builds slow down sharply past that point.</p>
+<p>In Qdrant, the same settings live on the collection and the search call:</p>
+<pre><code class="language-python">from qdrant_client import QdrantClient, models
+
+client.create_collection(
+    collection_name="docs",
+    vectors_config=models.VectorParams(
+        size=384,
+        distance=models.Distance.COSINE,
+        hnsw_config=models.HnswConfigDiff(
+            m=16,
+            ef_construct=200,
+            full_scan_threshold=10_000,
+        ),
+    ),
+)
+
+hits = client.query_points(
+    collection_name="docs",
+    query=query_vector,
+    limit=10,
+    search_params=models.SearchParams(hnsw_ef=100),
+)</code></pre>
+<p>Note <code>full_scan_threshold</code>: below that much vector data (the unit is kilobytes of vectors, not points), Qdrant skips the graph and scans exactly — which is the right call, and a reminder that for small collections you should not be tuning HNSW at all. Exact search over a few thousand vectors is fast, perfect-recall, and free of every failure mode in this tutorial.</p>
+
+<h2 id="which-approach">Which approach should you use?<a class="anchor" href="#which-approach">#</a></h2>
+<ul>
+<li><b>Under ~10,000 vectors:</b> skip the index. Exact search is milliseconds, recall is 1.0, and there is nothing to tune. Revisit when the corpus grows.</li>
+<li><b>Default production RAG:</b> M=16, ef_construction=100–200, ef_search=40–100, tuned by measuring recall against exact search on a sample of real queries. This is where most systems should live.</li>
+<li><b>High-dimensional embeddings (1024+) or recall-critical search</b> (legal, medical, anything where a missed document is a wrong answer): M=32, ef_construction=200+, ef_search=100–200. Pay the memory; it is the cheapest part of the system.</li>
+<li><b>Tight RAM at large scale:</b> reduce M to 8 before touching anything else, and compensate with higher ef_search — in our sweep M=8 at ef=80 (0.992 recall) matched M=16 at ef=40, at similar latency. Below M=8, recall falls off the cliff in the chart.</li>
+<li><b>Heavy filtering at low selectivity:</b> the knob that matters is not in the table — it is in-graph filtered traversal (iterative scans, filterable HNSW, payload indexes). Test your rarest filter explicitly.</li>
+<li><b>Latency-critical, recall-tolerant</b> (recommendations, autocomplete): M=16 with ef_search=20 measured 0.941 recall at 0.057 ms. Just choose that trade-off on purpose, with the number written down.</li>
+</ul>
+
+<h2 id="step-8-measure-your-own">Step 8: Measure on your own data before you ship<a class="anchor" href="#step-8-measure-your-own">#</a></h2>
+<p>The synthetic dataset proves the method, not your settings. Your embeddings have their own intrinsic dimensionality and cluster structure, and both move the curves. The good news is that the measurement harness is the code you already have: replace <code>data</code> with a sample of your stored vectors (50,000 is plenty), replace <code>queries</code> with embeddings of real user queries — or held-out documents if you have no query log yet — and re-run the sweeps. Three habits make the numbers trustworthy:</p>
+<ul>
+<li><b>Sample queries, not just documents.</b> Recall measured on document-versus-document search flatters the index if real queries sit in different regions of the space.</li>
+<li><b>Measure at your production k.</b> If you retrieve 50 candidates for a reranker, recall@50 is your metric, and ef_search must be at least 50 — a setting of 40 with LIMIT 50 is a configuration error some systems accept silently.</li>
+<li><b>Re-measure when the embedding model changes.</b> A new model is a new geometry. The M that was generous for 384-dimensional vectors may be marginal for 1536-dimensional ones.</li>
+</ul>
+<p>Then write the chosen settings, and the recall you measured at them, into your runbook. "ef_search=100, recall@10 = 0.995 measured 2026-12-12 on 500 sampled queries" is an engineering decision. The default nobody chose is an accident waiting for a corpus big enough to notice.</p>
+
+<h2 id="takeaway">The takeaway<a class="anchor" href="#takeaway">#</a></h2>
+<p>HNSW's three knobs divide cleanly: <code>ef_search</code> is free and per-query, so turn it first; <code>M</code> and <code>ef_construction</code> are baked into the graph, so choose them generously once — M=16 and ef_construction of 100–200 measured near-exact recall at a 225× speedup over brute force, while skimping on either (M=4, ef_construction=16) capped recall at 0.61–0.69 in ways no query setting could repair. And whatever you tune, never post-filter an approximate result set at low selectivity: 0.11 of 10 is what that returns. Measure recall against exact search, on your own queries, and the defaults stop being folklore and start being a decision.</p>
+
+<h2 id="sources">Sources<a class="anchor" href="#sources">#</a></h2>
+<ul>
+<li><a href="https://github.com/nmslib/hnswlib" rel="nofollow">hnswlib — reference HNSW implementation, parameter guidance in ALGO_PARAMS.md</a></li>
+<li><a href="https://github.com/pgvector/pgvector" rel="nofollow">pgvector — HNSW index options, hnsw.ef_search, iterative index scans</a></li>
+<li><a href="https://qdrant.tech/course/essentials/day-2/what-is-hnsw/" rel="nofollow">Qdrant — HNSW indexing fundamentals: m, ef_construct, hnsw_ef</a></li>
+<li><a href="https://arxiv.org/abs/1603.09320" rel="nofollow">Malkov &amp; Yashunin, "Efficient and robust approximate nearest neighbor search using Hierarchical Navigable Small World graphs" (2016)</a></li>
+</ul>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="hnsw-index-tuning-recall-latency-measured-tutorial"></div><div class="comments" data-comments="hnsw-index-tuning-recall-latency-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/pgvector-postgres-rag-tutorial/"><span class="chip">Tutorials</span><h3>RAG on the database you already run: pgvector, Postgres, and a working Q&amp;A app</h3><div class="meta">November 30, 2026 · 21 min read</div></a><a class="rel-card" href="/articles/matryoshka-embeddings-truncation-measured-tutorial/"><span class="chip">Tutorials</span><h3>Shrink your embeddings 6x: Matryoshka truncation with nomic-embed-text-v1.5, measured end to end</h3><div class="meta">December 12, 2026 · 11 min read</div></a><a class="rel-card" href="/articles/leann-private-rag-smallest-vector-index-tutorial/"><span class="chip">Tutorials</span><h3>LEANN: private RAG on your laptop with a vector index 97% smaller than the usual setup</h3><div class="meta">December 11, 2026 · 15 min read</div></a><a class="rel-card" href="/articles/milvus-lite-local-rag-tutorial/"><span class="chip">Tutorials</span><h3>Build a local RAG pipeline with Milvus Lite: embeddings, BM25 hybrid search, and a working Q&amp;A app</h3><div class="meta">November 30, 2026 · 15 min read</div></a></div></section>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
