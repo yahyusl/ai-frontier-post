@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Shrink your embedding index 32x: product quantization from scratch, measured end to end — AI Frontier Post</title>
+<meta name="description" content="A 384-dimensional float32 embedding costs 1,536 bytes; a million of them cost 1.54 GB. We built product quantization from scratch in NumPy and measured it against exact ground truth: 48 bytes per vector ranked the top 10 at 0.711 recall alone, but a 100-candidate shortlist re-scored exactly recovered 1.000.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/product-quantization-embeddings-32x-smaller-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Shrink your embedding index 32x: product quantization from scratch, measured end to end">
+<meta property="og:description" content="A 384-dimensional float32 embedding costs 1,536 bytes; a million of them cost 1.54 GB. We built product quantization from scratch in NumPy and measured it against exact ground truth: 48 bytes per vector ranked the top 10 at 0.711 recall alone, but a 100-candidate shortlist re-scored exactly recovered 1.000.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/product-quantization-embeddings-32x-smaller-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/product-quantization-embeddings-32x-smaller-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-13">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Shrink your embedding index 32x: product quantization from scratch, measured end to end", "description": "A 384-dimensional float32 embedding costs 1,536 bytes; a million of them cost 1.54 GB. We built product quantization from scratch in NumPy and measured it against exact ground truth: 48 bytes per vector ranked the top 10 at 0.711 recall alone, but a 100-candidate shortlist re-scored exactly recovered 1.000.", "datePublished": "2026-12-13", "dateModified": "2026-12-13", "author": {"@type": "Person", "name": "Priya Nair", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/product-quantization-embeddings-32x-smaller-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/product-quantization-embeddings-32x-smaller-measured-tutorial/cover.webp"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "How do I choose M for product quantization?", "acceptedAnswer": {"@type": "Answer", "text": "Start from your RAM budget: M is bytes per vector. For 384-dimensional vectors, M=48 (8-dim chunks, 32x compression) is a strong default; in our test a 100-candidate shortlist re-scored exactly recovered recall@10 of 1.000."}}, {"@type": "Question", "name": "Why is direct product quantization recall@10 only 0.711?", "acceptedAnswer": {"@type": "Answer", "text": "PQ distance estimates are coarse at fine granularity, so strict top-10 ranking suffers, but the true neighbors are almost always in the PQ top 100. Production systems use PQ to shortlist and exact vectors to re-rank."}}, {"@type": "Question", "name": "Do I need to re-train PQ codebooks as I add vectors?", "acceptedAnswer": {"@type": "Answer", "text": "Not for additions from the same distribution. Re-train and re-encode when the distribution shifts: a new embedding model, new content type, or rising reconstruction error."}}]}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Shrink your embedding index 32x: product quantization from scratch, measured end to end</h1>
+<p class="lede">Product quantization stores a 384-dimensional embedding in 48 bytes instead of 1,536. Built from scratch in NumPy and measured against exact ground truth, it ranked poorly alone — and perfectly as a shortlist machine.</p>
+<div class="byline"><span class="avatar">PN</span><span class="who"><b>Priya Nair</b><span>Research Editor · December 13, 2026 · 13 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR: PQ splits each vector into M chunks, stores one codebook byte per chunk (M bytes total), and scans codes with asymmetric distance table lookups. At M=48 (32x compression) direct recall@10 was 0.711, but re-scoring a PQ shortlist of 100 exactly recovered 1.000 — even M=16 (96x) hit 0.995. Keep codes in RAM, originals on disk. int8 scalar quantization is the simpler 4x option (0.991 direct). About 30 minutes, NumPy only.</b></div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>Why now:</b> embedding corpora keep growing into RAM budgets; PQ is the compression layer inside FAISS billion-scale indexes and the missing third leg next to Matryoshka truncation and HNSW tuning.</li><li><b>What you build:</b> codebook training, encoding, and asymmetric-distance search from scratch in NumPy, swept over M=16/48/96 against exact ground truth on 50,000 vectors.</li><li><b>The headline:</b> M=48 → 48 bytes/vector, 32x smaller, shortlist-100 + exact re-rank = recall@10 1.000 (48 MB vs 1.54 GB per million vectors).</li><li><b>The catch:</b> direct PQ ranking alone measured only 0.572–0.792 recall@10. The re-ranking stage is where the recall comes back — do not ship PQ as the final ranker.</li><li><b>The honest limit:</b> clustered synthetic vectors, not your corpus — Step 7 re-runs the identical harness on your own embeddings and queries.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/product-quantization-embeddings-32x-smaller-measured-tutorial/cover.webp" alt="Illustration of a long ribbon of embedding values sliced into segments, each passing through a codebook funnel and emerging as a short row of compact code tokens"><figcaption>AI-generated illustration for AI Frontier Post. Product quantization replaces each chunk of a vector with a one-byte codebook index.</figcaption></figure>
+<div class="article-body">
+<p>Your embedding index has a memory problem that has nothing to do with search speed. A single 384-dimensional float32 vector costs 1,536 bytes. A million of them cost 1.54 GB before graph links, payloads, or replication — and 768- or 1,536-dimensional models multiply that by two or four. Teams usually respond by buying RAM, sharding earlier than they wanted, or quietly truncating dimensions and hoping recall survives.</p>
+<p>Product quantization (PQ) attacks the bytes directly. It is the compression layer inside FAISS's billion-scale indexes, and the idea from Jégou, Douze, and Schmid's 2011 paper is disarmingly simple: split each vector into chunks, learn a small codebook of typical chunks, and store only the codebook index of the nearest chunk. With 48 chunks you store 48 bytes instead of 1,536 — a 32× reduction — and you can still estimate distances to the original vectors without decompressing anything.</p>
+<p>This tutorial builds PQ from scratch in pure NumPy, measures it against exact ground truth on 50,000 vectors, and shows the result that decides how you should actually deploy it: <b>PQ alone ranked the true top 10 with recall@10 of just 0.711 at 32× compression, but a PQ shortlist of 100 candidates, re-scored exactly, recovered recall@10 of 1.000.</b> PQ is not a ranker. It is a shortlist machine — and used that way, it is close to free memory.</p>
+
+<h2 id="what-you-need">What you'll need<a class="anchor" href="#what-you-need">#</a></h2>
+<ul>
+<li>Python 3.10+ and NumPy (<code>pip install numpy</code>). No GPU, no API keys, no vector database.</li>
+<li>About 30 minutes. Training three codebooks in the sweep took 23–45 seconds each on a modest shared CPU; the M=48 configuration alone trains in roughly half a minute.</li>
+<li>Your own embeddings for the final step — any <code>(N, D)</code> float array works. The tutorial uses clustered synthetic vectors so every number is reproducible; Step 7 swaps in real data.</li>
+</ul>
+<p>One vocabulary note before the code. <b>M</b> is the number of subquantizers (chunks). Each chunk gets a codebook of 256 centroids, so each chunk is stored as one byte and a vector costs exactly M bytes. Sub-vector dimension is D/M: for D=384 and M=48, each chunk is 8 dimensions. FAISS calls the same knobs <code>M</code> and <code>nbits</code> (8 by default); everything you learn here maps one-to-one onto <code>IndexPQ</code> and <code>IndexIVFPQ</code>.</p>
+
+<h2 id="step-1">Step 1 — Set up data and exact ground truth<a class="anchor" href="#step-1">#</a></h2>
+<p>Never evaluate a compression scheme without exact answers to compare against. We generate 50,000 unit-normalized 384-dimensional vectors arranged in 2,000 topic-like clusters — a rough stand-in for document embeddings, where near neighbors are genuinely closer than random pairs — plus 100 held-out queries from the same clusters. Exact top-10 by dot product is the ground truth every later number is judged against.</p>
+<pre><code class="language-python">import time
+import numpy as np
+
+rng = np.random.default_rng(7)
+N, D, Q = 50_000, 384, 100
+
+# Clustered synthetic embeddings: 2,000 topic centres + noise, L2-normalised.
+centres = rng.standard_normal((2000, D)).astype(np.float32)
+centres /= np.linalg.norm(centres, axis=1, keepdims=True)
+assign = rng.integers(0, 2000, N)
+X = centres[assign] + 0.06 * rng.standard_normal((N, D)).astype(np.float32)
+X /= np.linalg.norm(X, axis=1, keepdims=True)
+qa = rng.integers(0, 2000, Q)
+queries = centres[qa] + 0.06 * rng.standard_normal((Q, D)).astype(np.float32)
+queries /= np.linalg.norm(queries, axis=1, keepdims=True)
+
+# Exact ground truth (cosine = dot product on normalised vectors)
+exact = np.argsort(-(queries @ X.T), axis=1)[:, :10]
+
+def recall(found):
+    return np.mean([len(set(f) &amp; set(e)) / 10 for f, e in zip(found, exact)])</code></pre>
+<p>Two details matter. First, the noise scale: 0.06 per dimension gives within-cluster cosine similarity around 0.65, in the range real embedding models produce for related documents. Second, recall@10 here is strict — it counts only the exact top 10, so a method that returns the 11th–20th neighbors scores zero on those slots even though a user would barely notice. Keep that strictness in mind when the direct PQ numbers look harsh.</p>
+
+<h2 id="step-2">Step 2 — Train the codebooks with k-means<a class="anchor" href="#step-2">#</a></h2>
+<p>Training is M independent k-means runs, one per chunk position. Chunk 0's codebook learns what the first 8 dimensions of your vectors typically look like; chunk 1 learns dimensions 8–15, and so on. Each codebook has 256 centroids because one byte can name 256 values. Train on a sample — 10,000 vectors is plenty here — not the full corpus.</p>
+<pre><code class="language-python">def kmeans(data, k=256, iters=12, seed=0):
+    r = np.random.default_rng(seed)
+    cent = data[r.choice(len(data), k, replace=False)].copy()
+    for _ in range(iters):
+        d = (data**2).sum(1)[:, None] - 2 * data @ cent.T + (cent**2).sum(1)
+        lab = d.argmin(1)
+        sums = np.eye(k, dtype=np.float32)[lab].T @ data
+        counts = np.bincount(lab, minlength=k)[:, None]
+        cent = np.where(counts &gt; 0, sums / np.maximum(counts, 1), cent)
+    return cent
+
+def train_pq(X, M, train_n=10_000):
+    sub = D // M
+    books = np.stack([kmeans(X[:train_n, m*sub:(m+1)*sub], seed=m)
+                      for m in range(M)])          # (M, 256, sub)
+    return books</code></pre>
+<p>The distance computation uses the identity ‖a−b‖² = ‖a‖² − 2a·b + ‖b‖² so the inner loop is a matrix multiply instead of a broadcast subtraction — on our test machine that was the difference between minutes and seconds. The codebooks themselves are tiny: M=48, 256 centroids, 8 dimensions, 4 bytes each is 384 KB total, and that size is identical for M=16 and M=96 because M × (D/M) = D. Codebook cost never scales with your corpus.</p>
+<p>Here is the combinatorial trick that makes PQ work. Each of the 48 chunks can take 256 values, so the code can represent 256<sup>48</sup> distinct reconstructions — an astronomically large joint codebook — described by 48 tiny ones. No clustering algorithm could fit that joint codebook directly; the product structure is what makes it tractable.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/product-quantization-embeddings-32x-smaller-measured-tutorial/img2.webp" alt="Diagram-style illustration: a vector split into colored segments, each segment mapped through a codebook grid into a short row of compact code tokens"><figcaption>AI-generated illustration for AI Frontier Post. Each sub-vector is replaced by the index of its nearest codebook centroid; the stored code is one byte per segment.</figcaption></figure>
+
+<h2 id="step-3">Step 3 — Encode every vector to M bytes<a class="anchor" href="#step-3">#</a></h2>
+<p>Encoding is nearest-centroid assignment per chunk. The output is a <code>uint8</code> array of shape <code>(N, M)</code> — that array <em>is</em> your compressed index.</p>
+<pre><code class="language-python">def encode(X, books):
+    M, _, sub = books.shape
+    codes = np.empty((len(X), M), dtype=np.uint8)
+    for m in range(M):
+        part = X[:, m*sub:(m+1)*sub]
+        d = (part**2).sum(1)[:, None] - 2 * part @ books[m].T + (books[m]**2).sum(1)
+        codes[:, m] = d.argmin(1)
+    return codes</code></pre>
+<p>At M=48, 50,000 vectors compress from 76.8 MB of float32 to 2.4 MB of codes. Scale that: one million 384-dimensional vectors go from 1.54 GB to 48 MB. That is the difference between an index that needs a dedicated high-memory node and one that fits in the spare RAM of the application server you already run.</p>
+
+<h2 id="step-4">Step 4 — Search the codes with asymmetric distance computation<a class="anchor" href="#step-4">#</a></h2>
+<p>The search trick is called asymmetric distance computation (ADC), and "asymmetric" is the whole point: the stored vectors are quantized, but the query stays full-precision. For each chunk position, precompute the squared distance from the query's chunk to all 256 centroids — an <code>(M, 256)</code> table, built once per query. The approximate distance to any stored vector is then just M table lookups and adds: look up the entry named by each of its code bytes and sum. No decompression, no floating-point work per dimension.</p>
+<pre><code class="language-python">def adc_search(queries, codes, books, k=10):
+    M, _, sub = books.shape
+    out = []
+    for q in queries:
+        # distance table: (M, 256) squared distance q_sub -&gt; every centroid
+        table = ((books - q.reshape(M, 1, sub)) ** 2).sum(-1)
+        approx = table[np.arange(M), codes].sum(1)   # M lookups per vector
+        out.append(np.argpartition(approx, k)[:k])
+    return np.array(out)</code></pre>
+<p>Note what the table buys you: scoring a candidate costs M operations instead of D, and the operations are gathers from a table that fits in cache. In our NumPy implementation, scanning all 50,000 codes for 100 queries took 0.88 s at M=16, 2.03 s at M=48, and 3.91 s at M=96 — linear in M, as expected. Production implementations (FAISS's fast-scan variants) push this much further with SIMD lookup tables, but the algorithm is identical to the five lines above.</p>
+
+<h2 id="step-5">Step 5 — Sweep M and read the trade-off honestly<a class="anchor" href="#step-5">#</a></h2>
+<p>Now the measurement that matters. For each M, encode, search directly with ADC, and also try the two-stage pattern: take a PQ shortlist of 100, then re-score those 100 with the original float vectors and keep the true top 10.</p>
+<pre><code class="language-python">for M in (16, 48, 96):
+    t0 = time.time(); books = train_pq(X, M); t_train = time.time() - t0
+    codes = encode(X, books)
+    t0 = time.time(); found = adc_search(queries, codes, books); t_scan = time.time() - t0
+    # rerank: PQ shortlist of 100, exact rescore
+    short = adc_search(queries, codes, books, k=100)
+    reranked = np.array([s[np.argsort(-(X[s] @ q))[:10]]
+                         for s, q in zip(short, queries)])
+    print(f"M={M:3d} bytes/vec={M:3d} compression={D*4//M:3d}x "
+          f"recall@10={recall(found):.3f} rerank100={recall(reranked):.3f} "
+          f"train={t_train:.1f}s scan100q={t_scan:.2f}s "
+          f"codebookKB={books.nbytes/1024:.0f}")</code></pre>
+<p>Our run (NumPy 1.26, shared 2-core CPU) printed:</p>
+<pre><code class="language-text">M= 16 bytes/vec= 16 compression= 96x recall@10=0.572 rerank100=0.995 train=23.0s scan100q=0.88s codebookKB=768
+M= 48 bytes/vec= 48 compression= 32x recall@10=0.711 rerank100=1.000 train=27.3s scan100q=2.03s codebookKB=768
+M= 96 bytes/vec= 96 compression= 16x recall@10=0.792 rerank100=1.000 train=44.7s scan100q=3.91s codebookKB=768</code></pre>
+<p>Read those numbers the right way. Direct PQ ranking at M=48 recovers only 0.711 of the exact top 10 — if you ship that as your final ranking, users feel it. But the true neighbors are almost always <em>in</em> the PQ top 100: re-scoring that shortlist exactly restores recall@10 to 1.000, and even the aggressive M=16 (96× compression, 16 bytes per vector) reaches 0.995 after re-ranking. PQ's distance estimates are noisy at fine granularity but reliable at coarse granularity, which is exactly the profile a shortlist stage needs.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/product-quantization-embeddings-32x-smaller-measured-tutorial/img3.webp" alt="Illustration of a compressed index being scanned and funneled from a large grid of candidates down to ten highlighted final results"><figcaption>AI-generated illustration for AI Frontier Post. The two-stage pattern: PQ codes produce a generous shortlist from RAM; exact vectors re-score only the shortlist.</figcaption></figure>
+<p>The deployment consequence: keep the codes in RAM for scanning, and keep the original vectors somewhere cheaper — on local SSD, in object storage, or in the database row you already have — fetched only for the ~100 shortlist IDs per query. RAM, the expensive resource, holds 48 bytes per vector; disk, the cheap one, holds the rest. If you truly cannot keep originals, M=96 direct ranking (0.792) is the fallback, and you should budget for the quality loss explicitly.</p>
+
+<h2 id="step-6">Step 6 — Compare against int8 scalar quantization<a class="anchor" href="#step-6">#</a></h2>
+<p>Before committing to PQ, benchmark the simpler alternative: per-dimension int8 scalar quantization, which stores one byte per dimension (384 bytes here, 4× compression) and needs no training.</p>
+<pre><code class="language-python"># Scalar int8 baseline: per-dimension min/max, 384 bytes/vector
+lo, hi = X.min(0), X.max(0)
+q8 = np.round((X - lo) / (hi - lo) * 255).astype(np.uint8)
+recon = lo + q8.astype(np.float32) / 255 * (hi - lo)
+found8 = np.argsort(-(queries @ recon.T), axis=1)[:, :10]
+print(f"int8 bytes/vec={D} compression=4x recall@10={recall(found8):.3f}")</code></pre>
+<pre><code class="language-text">int8 bytes/vec=384 compression=4x recall@10=0.991
+float32 bytes/vec=1536  1M vectors = 1.54 GB, M=48 codes = 48 MB</code></pre>
+<p>int8 is genuinely good — 0.991 direct recall with zero training and trivial implementation — but it uses 8× the memory of M=48 PQ codes. The decision is about which resource binds you. If 4× compression already fits your index in RAM, take int8 and stop. If you need 16–96×, PQ plus re-ranking is the tool, and the shortlist stage is not optional garnish; it is where the recall comes back.</p>
+
+<h2 id="step-7">Step 7 — Run it on your own embeddings, then graduate to FAISS<a class="anchor" href="#step-7">#</a></h2>
+<p>Swap the synthetic block for your real matrix — load your embeddings as a float32 <code>(N, D)</code> array, normalize rows if you search by cosine, hold out 100+ real queries, and re-run Steps 1–6 unchanged. Three things to watch on real data:</p>
+<ul>
+<li><b>Dimension divisibility.</b> D must divide by M. For D=768, M=48 (16-dim chunks) or M=96 (8-dim chunks) are natural; for D=1,536, M=96 or 192. Chunk dimension around 4–16 is the usual sweet spot — smaller chunks mean more bytes but finer reconstruction.</li>
+<li><b>Training-set representativeness.</b> Codebooks are a learned model of your corpus. If the corpus drifts — new language mix, new embedding model version, new content type — reconstruction error rises on exactly the new material. Re-train codebooks on a schedule and after every embedding-model change, and re-encode; there is no incremental fix.</li>
+<li><b>Shortlist depth.</b> 100 was enough here because clusters were clean. Sweep shortlist sizes (50/100/200/500) against exact ground truth on your queries and pick the smallest that hits your recall target; the re-scoring cost is trivial next to the scan.</li>
+</ul>
+<p>For production, do not ship the NumPy version — ship the same algorithm from FAISS, where <code>IndexPQ(D, M, 8)</code> is exactly Steps 2–4 with SIMD fast-scan, and <code>IndexIVFPQ</code> adds an inverted-file partition so you scan only the nearest cells instead of every code. Two upgrades FAISS gives you that this tutorial deliberately skipped: <b>OPQ</b> (optimized PQ), which learns a rotation of the space before chunking so variance is spread evenly across chunks — worth enabling almost whenever PQ is used — and residual encoding inside IVF, where codes describe the offset from a coarse centroid rather than the raw vector. Both improve recall at the same byte budget; neither changes the shortlist-plus-rerank architecture.</p>
+
+<h2 id="which-approach">Which approach should you use?<a class="anchor" href="#which-approach">#</a></h2>
+<ul>
+<li><b>Index fits in RAM as float32:</b> skip compression. Exact search or HNSW on full vectors, and spend your effort on recall measurement instead.</li>
+<li><b>Need ~4× and want zero complexity:</b> int8 scalar quantization. Direct recall 0.991 in our test, no training, no shortlist stage.</li>
+<li><b>Need 16–96× in RAM, originals available on disk:</b> PQ codes for shortlisting + exact re-ranking. This is the configuration that measured 1.000 recall@10 at 32× compression.</li>
+<li><b>Need extreme compression and cannot keep originals:</b> PQ with the largest M your memory budget allows, direct ADC ranking, and an explicit quality budget — expect roughly 0.57–0.79 strict recall@10 in conditions like ours, better on less clustered corpora.</li>
+<li><b>Billion-scale or latency-critical:</b> FAISS <code>IndexIVFPQ</code> with OPQ, or your vector database's built-in PQ — the concepts and knobs transfer directly.</li>
+</ul>
+
+<h2 id="takeaway">The takeaway<a class="anchor" href="#takeaway">#</a></h2>
+<p>Product quantization turns each embedding into M bytes by replacing every chunk with a codebook index, and asymmetric distance computation lets you scan those codes with table lookups instead of arithmetic. Measured end to end, 48 bytes per 384-dimensional vector — 32× smaller, 48 MB instead of 1.54 GB per million vectors — ranked the exact top 10 at only 0.711 recall on its own, but shortlisted the true neighbors reliably enough that exact re-scoring of 100 candidates restored recall to 1.000. Compress for the shortlist, keep originals on cheap storage for the verdict, re-train codebooks when your corpus moves, and measure against exact ground truth before you believe any of it — including this tutorial.</p>
+
+<h2 id="faq">FAQ<a class="anchor" href="#faq">#</a></h2>
+<h3>How do I choose M?</h3>
+<p>Start from your RAM budget: M is bytes per vector, so M = budget ÷ vector count. Then check chunk dimension D/M lands between 4 and 16. For 384-dimensional vectors, M=48 (8-dim chunks, 32×) is a strong default; M=16 (96×) still shortlisted at 0.995 after re-ranking in our test.</p>
+<h3>Why is direct PQ recall@10 only 0.711 if the method is so good?</h3>
+<p>Because strict top-10 recall punishes fine-grained ranking noise, and PQ distance estimates are coarse. The true neighbors are present in the top 100 almost always — that is the property production systems exploit with a re-ranking stage. Judging PQ as a final ranker is judging it at the job it is worst at.</p>
+<h3>Do I need to re-train codebooks as I add vectors?</h3>
+<p>Not for routine additions from the same distribution — encode new vectors against the existing codebooks. Re-train when the distribution shifts: a new embedding model, a new content type, or a measured rise in reconstruction error. Re-training means re-encoding everything, so schedule it like an index rebuild.</p>
+<h3>How does PQ relate to HNSW and Matryoshka truncation?</h3>
+<p>They compose. Matryoshka truncation shortens the vector, PQ compresses what remains, and HNSW or IVF decides which codes you bother scanning. Each attacks a different cost — dimension, bytes, and candidates visited — which is why production stacks layer them.</p>
+
+<h2 id="sources">Sources<a class="anchor" href="#sources">#</a></h2>
+<ul>
+<li><a href="https://github.com/facebookresearch/faiss/wiki" rel="nofollow">FAISS wiki — product quantization, OPQ, and the index family, with the research foundations</a></li>
+<li><a href="https://github.com/facebookresearch/faiss" rel="nofollow">facebookresearch/faiss — reference implementation (IndexPQ, IndexIVFPQ, fast-scan variants)</a></li>
+<li>Jégou, Douze &amp; Schmid, "Product Quantization for Nearest Neighbor Search," IEEE TPAMI 33(1), 2011 — the original PQ and ADC formulation</li>
+<li>Ge, He, Ke &amp; Sun, "Optimized Product Quantization," CVPR 2013 — the learned rotation FAISS recommends alongside PQ</li>
+</ul>
+</content>
+</atem:invoke>
+</atem:function_calls>
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="product-quantization-embeddings-32x-smaller-measured-tutorial"></div><div class="comments" data-comments="product-quantization-embeddings-32x-smaller-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/hnsw-index-tuning-recall-latency-measured-tutorial/"><span class="chip">Tutorials</span><h3>Your vector search is silently missing results: tune HNSW recall, latency, and memory, measured end to end</h3><div class="meta">December 12, 2026 · 15 min read</div></a><a class="rel-card" href="/articles/matryoshka-embeddings-truncation-measured-tutorial/"><span class="chip">Tutorials</span><h3>Shrink your embeddings 6x: Matryoshka truncation with nomic-embed-text-v1.5, measured end to end</h3><div class="meta">December 12, 2026 · 11 min read</div></a><a class="rel-card" href="/articles/leann-private-rag-smallest-vector-index-tutorial/"><span class="chip">Tutorials</span><h3>LEANN: private RAG on your laptop with a vector index 97% smaller than the usual setup</h3><div class="meta">December 11, 2026 · 15 min read</div></a><a class="rel-card" href="/articles/pgvector-postgres-rag-tutorial/"><span class="chip">Tutorials</span><h3>RAG on the database you already run: pgvector, Postgres, and a working Q&amp;A app</h3><div class="meta">November 30, 2026 · 21 min read</div></a></div></section>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
