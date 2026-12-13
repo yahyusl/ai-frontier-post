@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Weavon, hands-on: one 10 MB binary that converts documents, chunks them for RAG, and writes PDF without TeX — AI Frontier Post</title>
+<meta name="description" content="Weavon (weavon/weavon, MIT or Apache-2.0, v0.3.1) is a drop-in Pandoc 3.14 replacement in Rust that adds llm-markdown, heading-aware RAG chunking, an MCP server, and a built-in PDF engine. This tutorial installs the checksum-verified binary, converts a handbook to HTML, Word, and PDF with no TeX, cleans a cluttered web page for an LLM, chunks Markdown, DOCX, and PDF inputs into identical JSONL, ingests it with stable ids, batch-builds a folder with llms.txt, and drives MCP and HTTP — every command run, every output shown.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/weavon-rag-ingestion-pandoc-replacement-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Weavon, hands-on: one 10 MB binary that converts documents, chunks them for RAG, and writes PDF without TeX">
+<meta property="og:description" content="Weavon (weavon/weavon, MIT or Apache-2.0, v0.3.1) is a drop-in Pandoc 3.14 replacement in Rust that adds llm-markdown, heading-aware RAG chunking, an MCP server, and a built-in PDF engine. This tutorial installs the checksum-verified binary, converts a handbook to HTML, Word, and PDF with no TeX, cleans a cluttered web page for an LLM, chunks Markdown, DOCX, and PDF inputs into identical JSONL, ingests it with stable ids, batch-builds a folder with llms.txt, and drives MCP and HTTP — every command run, every output shown.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/weavon-rag-ingestion-pandoc-replacement-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/weavon-rag-ingestion-pandoc-replacement-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-13">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Weavon, hands-on: one 10 MB binary that converts documents, chunks them for RAG, and writes PDF without TeX", "description": "Weavon (weavon/weavon, MIT or Apache-2.0, v0.3.1) is a drop-in Pandoc 3.14 replacement in Rust that adds llm-markdown, heading-aware RAG chunking, an MCP server, and a built-in PDF engine. This tutorial installs the checksum-verified binary, converts a handbook to HTML, Word, and PDF with no TeX, cleans a cluttered web page for an LLM, chunks Markdown, DOCX, and PDF inputs into identical JSONL, ingests it with stable ids, batch-builds a folder with llms.txt, and drives MCP and HTTP \u2014 every command run, every output shown.", "datePublished": "2026-12-13", "dateModified": "2026-12-13", "author": {"@type": "Person", "name": "Marcus Doyle", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/weavon-rag-ingestion-pandoc-replacement-tutorial/"}, "image": "https://aifrontierpost.com/articles/weavon-rag-ingestion-pandoc-replacement-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is Weavon free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. It is dual-licensed MIT or Apache-2.0 and the release binaries cost nothing. Every step in this tutorial runs locally with no API key, account, or per-page fee."}}, {"@type": "Question", "name": "Do I need TeX or an API key?", "acceptedAnswer": {"@type": "Answer", "text": "No. In native mode the embedded PDF engine writes PDF 1.7 in-process \u2014 weavon doctor confirmed no external PDF engine was installed in our sandbox and the PDF still rendered, passing its built-in PDF/A-2u and PDF/UA-1 structural check 21/21. No step uses a model or an API key."}}, {"@type": "Question", "name": "Can it replace Pandoc in my existing pipeline?", "acceptedAnswer": {"@type": "Answer", "text": "That is the design: run the binary as pandoc or pass --compat=pandoc and it mirrors Pandoc 3.14 with native features off. The project reports 67,041 of 67,041 conformance units passing. Known differences include its own DOCX/ODT/PPTX default styles and EPUB stylesheet, because Pandoc's are GPL-licensed; pin yours with --reference-doc and --css."}}, {"@type": "Question", "name": "What does weavon chunk output?", "acceptedAnswer": {"@type": "Answer", "text": "One JSON object per line with index, heading_path, markdown, token_estimate, char_count, block_start, block_end, and document metadata. Defaults are --max-tokens 512 and --overlap 64; set --overlap 0 if you do not want repeated text between split chunks. Markdown, DOCX, and PDF inputs of the same document produced identical chunks in our tests."}}]}</script></head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Weavon, hands-on: one 10 MB binary that converts documents, chunks them for RAG, and writes PDF without TeX</h1>
+<p class="lede">Weavon (weavon/weavon, MIT or Apache-2.0, v0.3.1) is a drop-in Pandoc 3.14 replacement in Rust that adds llm-markdown, heading-aware RAG chunking, an MCP server, and a built-in PDF engine. This tutorial installs the checksum-verified binary, converts a handbook to HTML, Word, and PDF with no TeX, cleans a cluttered web page for an LLM, chunks Markdown, DOCX, and PDF inputs into identical JSONL, ingests it with stable ids, batch-builds a folder with llms.txt, and drives MCP and HTTP — every command run, every output shown.</p>
+<div class="byline"><span class="avatar">MD</span><span class="who"><b>Marcus Doyle</b><span>Senior Technology Writer · December 13, 2026 · 15 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Weavon (weavon/weavon, MIT or Apache-2.0, created November 9, 1,256 stars on December 13 after a December 4 Show HN, v0.3.1 shipped December 12) is a drop-in Pandoc 3.14 replacement in safe Rust with native AI-ingestion commands. Verified here with the checksum-checked Linux binary and no API key or TeX: handbook to HTML/DOCX/PDF (PDF/A-2u + PDF/UA-1 self-check 21/21), cluttered HTML to clean llm-markdown, heading-aware RAG chunks as JSONL from Markdown, DOCX, and PDF alike, folder build with llms.txt, lint/audit/diff gates, and MCP (8 tools) plus HTTP conversion. Honest limits: conformance and speed numbers are the project's own, scanned PDFs need external OCR, and the repo is five weeks old.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What it is:</b> one Rust binary (13 MB on Linux x86-64) that mirrors Pandoc 3.14 in compat mode and adds chunk, extract, diff, lint, audit, MCP, and HTTP server commands in native mode; 56 input and 83 output formats.</li><li><b>Verified here:</b> v0.3.1 release binary, SHA-256 checked — conversions, embedded PDF with compliance check, llm-markdown extraction, chunking with overlap behavior measured, Python JSONL ingest, batch build + llms.txt, MCP tools/list, HTTP /healthz, /v1/chunk, /v1/convert.</li><li><b>Honest limits:</b> vendor conformance/benchmark claims labeled as such; born-digital PDF input only (no OCR); embedded PDF engine covers a subset of raw LaTeX; default Office styles differ from Pandoc's by design.</li><li><b>Cost:</b> free (MIT or Apache-2.0); every step local, $0, no account.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/weavon-rag-ingestion-pandoc-replacement-tutorial/cover.webp" alt="Diagram of Markdown, Word, HTML, and PDF files flowing through the weavon binary into RAG chunks, llm-markdown, PDF, and MCP/HTTP outputs"><figcaption>Our own diagram of the workflow verified in this tutorial.</figcaption></figure>
+<div class="article-body">
+<p>Every RAG pipeline starts with the same unglamorous problem: your knowledge lives in Markdown, Word documents, HTML pages, and PDFs, and your vector store wants clean text chunks with metadata. The usual answer is a stack — Pandoc for conversion, a TeX installation for PDF, a Python chunker, an HTML readability library, and glue code holding the seams. <strong>Weavon</strong> is a bet that one binary can be that whole stack. It is a drop-in replacement for Pandoc 3.14 written in safe Rust, and in its native mode it adds the pieces Pandoc never had: an <code>llm-markdown</code> output format, a RAG chunker that emits JSON Lines with heading breadcrumbs, an MCP server, an HTTP conversion server, semantic diff, lint, and a built-in PDF engine that needs no TeX at all.</p>
+<p>The timing is why it is trending. The repository (<code>weavon/weavon</code>, MIT or Apache-2.0) was created on November 9, 2026, and a December 4 Show HN post — "99.93% Pandoc in 9.3 MB of Rust" — took it from obscurity to roughly 667 stars in two days. When we checked on December 13 it stood at 1,256 stars and 42 forks, up about 530 in the preceding week, and v0.3.1 had shipped the day before (December 12) claiming full Pandoc 3.14 parity: 67,041 of 67,041 baseline conformance units passing, 66,908 of them byte-identical. Those conformance and speed numbers are the project's own measurements, and we label them as such below. What we verified ourselves, against the checksum-checked v0.3.1 Linux binary, is the workflow: convert a handbook to HTML, DOCX, and PDF; turn a cluttered HTML page into clean LLM Markdown; chunk Markdown, DOCX, and PDF inputs into retrieval-ready JSONL; ingest those chunks with a short Python script; and drive the same operations over MCP and HTTP. No API key, no account, no GPU, no TeX — <code>weavon doctor</code> confirmed our sandbox had none of the external PDF engines installed, and the PDF still came out.</p>
+
+<h2 id="why-now">Why Weavon, why now<a class="anchor" href="#why-now" aria-label="Link to section">#</a></h2>
+<p>Three properties make this more than a faster Pandoc. First, <strong>two modes in one binary</strong>. Run it as <code>pandoc</code> (or pass <code>--compat=pandoc</code>) and it mirrors Pandoc 3.14 — same CLI, same defaults, native features off, so existing Makefiles, Quarto steps, and Lua filters keep working. Run it as <code>weavon</code> and the native commands unlock: <code>chunk</code>, <code>extract</code>, <code>diff</code>, <code>lint</code>, <code>audit</code>, <code>inspect</code>, <code>mcp</code>, <code>server</code>, plus <code>x_</code>-prefixed extensions Pandoc does not have. We confirmed the switch directly: a symlink named <code>pandoc</code> prints <code>pandoc 3.14</code> as its first version line, with Weavon named on the second.</p>
+<p>Second, <strong>the AI ingestion surface is native, not bolted on</strong>. <code>--main-content</code> keeps only the article body of an HTML page, <code>--clean</code> strips raw HTML and attributes, <code>--base-url</code> resolves relative links, and <code>-t llm-markdown</code> applies all of it in one step. <code>weavon chunk</code> then splits a document along its heading structure into JSON Lines where every chunk carries its full heading path, a token estimate, character count, block range, and the document's metadata. That heading path is the detail most hand-rolled chunkers get wrong: a retrieved passage that knows it came from "Retrieval Handbook &gt; Chunking strategy" is citable; a bare paragraph is not.</p>
+<p>Third, <strong>the footprint</strong>. The Linux x86-64 binary we tested is 13 MB on disk (the macOS ARM64 build is 10.19 MB per the project), reads 56 input formats and writes 83 output formats — we counted both lists from the binary itself — and embeds its PDF engine, fonts subsetting, Lua 5.4, and syntax highlighting for 194 languages. For a container image or a CI job, that replaces several hundred megabytes of TeX and Python dependencies with one file you can checksum.</p>
+
+<h2 id="what-you-need">What you'll need<a class="anchor" href="#what-you-need" aria-label="Link to section">#</a></h2>
+<ul>
+<li><strong>The v0.3.1 release binary</strong> for your platform (macOS, Linux GNU or static musl, Windows; x86-64 and ARM64), or Homebrew (<code>brew install weavon/tap/weavon</code>), or <code>cargo install --locked weavon-cli</code> from crates.io. We used the Linux x86-64 tarball, 7.6 MB compressed.</li>
+<li><strong>Nothing else.</strong> No API key, account, GPU, TeX, or Python environment for any step. Python 3 appears in Step 4 only to read the JSONL output the way your ingestion job would.</li>
+<li><strong>Two sample files</strong>, created in the tutorial: a Markdown handbook with headings, a table, and a code block, and an HTML page wrapped in navigation, a banner, and a footer.</li>
+<li><strong>Optional:</strong> an MCP-capable agent (Claude Code, Codex, Cursor, and similar) for Step 6. We verified the MCP server by speaking JSON-RPC to it directly, so no agent is required to follow along.</li>
+</ul>
+
+<h2 id="step-1-install">Step 1: Install the binary and run doctor<a class="anchor" href="#step-1-install" aria-label="Link to section">#</a></h2>
+<p>Download the release archive and its checksums, verify, and unpack. On Linux x86-64:</p>
+<pre><code class="language-bash">curl -LO https://github.com/weavon/weavon/releases/download/v0.3.1/weavon-v0.3.1-x86_64-unknown-linux-gnu.tar.gz
+curl -LO https://github.com/weavon/weavon/releases/download/v0.3.1/SHA256SUMS.txt
+sha256sum --check --ignore-missing SHA256SUMS.txt
+tar xzf weavon-v0.3.1-x86_64-unknown-linux-gnu.tar.gz
+./weavon-v0.3.1-x86_64-unknown-linux-gnu/weavon --version</code></pre>
+<p>Our checksum passed (<code>weavon-v0.3.1-x86_64-unknown-linux-gnu.tar.gz: OK</code>) and the version printed <code>weavon 0.3.1 (compatible with Pandoc 3.14)</code> with <code>Features: +server +lua</code>. The one-line installer (<code>curl -fsSL https://weavon.org/install.sh | sh</code>) does the same download-and-verify into <code>~/.local/bin</code>; we preferred the manual route so the checksum step stays visible. Put the binary on your PATH as <code>weavon</code>, then ask it what your environment looks like:</p>
+<pre><code class="language-bash">weavon doctor</code></pre>
+<pre><code class="language-text">weavon 0.3.1
+mode: native (--compat=pandoc selects compat mode)
+lua: yes (Lua 5.4 with LPeg)
+server: yes
+highlight syntaxes: 194
+config: none
+pandoc on path: not found
+pdf engines:
+  embedded: built-in (pure Rust)
+  pdflatex: not found
+  xelatex: not found
+  lualatex: not found
+  typst: not found
+  ...</code></pre>
+<p>That output is the tutorial in miniature: every external PDF engine is missing, and it does not matter, because the embedded engine is built in. <code>weavon --help</code> groups the native commands — Convert, Check and compare, AI and retrieval (<code>extract</code>, <code>chunk</code>, <code>redact</code>, <code>mcp</code>), Project and setup, Servers — and <code>weavon --list-input-formats</code> / <code>--list-output-formats</code> print the 56 and 83 format names, which include the ones this tutorial uses: <code>docx</code>, <code>pdf</code>, <code>notion</code>, and <code>obsidian</code> on the way in; <code>llm-markdown</code>, <code>docusaurus-mdx</code>, <code>mkdocs-md</code>, and <code>hugo-md</code> on the way out.</p>
+
+<h2 id="step-2-convert">Step 2: Convert one handbook to HTML, Word, and PDF<a class="anchor" href="#step-2-convert" aria-label="Link to section">#</a></h2>
+<p>Create the handbook. Note the YAML metadata, the heading hierarchy, the table, and the code block — each one exercises a different part of the pipeline later:</p>
+<pre><code class="language-bash">mkdir -p demo &amp;&amp; cat &gt; demo/handbook.md &lt;&lt;'EOF'
+---
+title: "Retrieval Handbook"
+author: "Platform Team"
+---
+
+# Retrieval Handbook
+
+## Chunking strategy
+
+Chunks should follow heading boundaries so a retrieved passage
+carries its section context. Our default budget is 512 tokens
+with no overlap, because overlap duplicates text in the index
+and inflates embedding costs.
+
+| Setting | Value | Why |
+|---|---|---|
+| max tokens | 512 | fits one embedding call |
+| overlap | 0 | avoids duplicate passages |
+| breadcrumbs | on | keeps section context |
+
+## Embedding
+
+Embed each chunk once, store the heading path as metadata,
+and filter by document id at query time. Re-embed only chunks
+whose text hash changed after an edit.
+
+```python
+def chunk_id(doc_id, heading_path, text):
+    import hashlib
+    return hashlib.sha256(f"{doc_id}|{heading_path}|{text}".encode()).hexdigest()[:16]
+```
+
+## Evaluation
+
+Measure recall at 10 on a labelled question set before and
+after every chunking change. A change that raises recall but
+doubles index size is usually not worth shipping.
+EOF
+cd demo
+weavon handbook.md -s -o handbook.html
+weavon handbook.md -o handbook.docx
+weavon handbook.md -o handbook.pdf
+ls -lh handbook.html handbook.docx handbook.pdf</code></pre>
+<p>All three conversions are plain Pandoc CLI — <code>-s</code> for a standalone HTML page, format inferred from the output extension. In our sandbox the HTML took 22 ms (9.5 KB, title correctly taken from the metadata), the DOCX 15 ms (8.2 KB), and the PDF 98 ms (26 KB, <code>%PDF-1.7</code> header) with no TeX anywhere on the machine. Add <code>--pdf-check</code> and the embedded engine grades its own output against PDF/A-2u and PDF/UA-1 structural rules:</p>
+<pre><code class="language-bash">weavon handbook.md -o handbook.pdf --pdf-check</code></pre>
+<pre><code class="language-text">PDF compliance check (all): PASS (21/21 checks passed)
+  [PASS] pdfa.fonts_embedded (pdfa-2u): All 4 font(s) have embedded font programs.
+  [PASS] pdfua.heading_hierarchy (pdfua-1): Heading hierarchy is sequential across 4 numbered heading(s).
+  [PASS] pdfua.xmp_title (pdfua-1): XMP metadata contains non-empty dc:title (Retrieval Handbook).
+  ...</code></pre>
+<p>Twenty-one of twenty-one checks passed, including embedded subset fonts and a tagged structure tree. The project is explicit that this is a structural self-check, not an external veraPDF certification — the right caveat, stated in its own README. Two mode details matter here. In native mode a <code>.pdf</code> output uses the embedded engine by default; run the same command as <code>pandoc</code> and it keeps Pandoc's <code>pdflatex</code> default and will fail without TeX. And for documents the embedded engine cannot typeset (TikZ, large LaTeX preambles), <code>--pdf-fallback=document</code> stops with an error instead of emitting a wrong PDF, and <code>--pdf-engine=lualatex</code> hands off to a real TeX when you have one.</p>
+
+<h2 id="step-3-llm-markdown">Step 3: Turn a cluttered web page into LLM Markdown<a class="anchor" href="#step-3-llm-markdown" aria-label="Link to section">#</a></h2>
+<p>Ingestion rarely starts from clean Markdown. It starts from pages like this — navigation, a newsletter banner, a footer, a script, and one relative link:</p>
+<pre><code class="language-bash">cat &gt; page.html &lt;&lt;'EOF'
+&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;title&gt;On-call guide&lt;/title&gt;&lt;/head&gt;
+&lt;body&gt;&lt;nav&gt;&lt;a href="/"&gt;Home&lt;/a&gt; &lt;a href="/pricing"&gt;Pricing&lt;/a&gt;&lt;/nav&gt;
+&lt;header class="banner"&gt;Subscribe to our newsletter!&lt;/header&gt;
+&lt;main&gt;&lt;article&gt;&lt;h1&gt;On-call guide&lt;/h1&gt;
+&lt;p&gt;When the pager fires, check the &lt;a href="/dashboards/latency"&gt;latency dashboard&lt;/a&gt; first.&lt;/p&gt;
+&lt;h2&gt;Escalation&lt;/h2&gt;&lt;p&gt;Page the secondary after 15 minutes without acknowledgement.&lt;/p&gt;
+&lt;/article&gt;&lt;/main&gt;&lt;footer&gt;Copyright 2026 Example Corp.&lt;/footer&gt;
+&lt;script&gt;track()&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;
+EOF
+weavon page.html --main-content -t llm-markdown --base-url https://example.com/docs/ -o page.md
+cat page.md</code></pre>
+<pre><code class="language-markdown"># On-call guide
+
+When the pager fires, check the [latency dashboard](https://example.com/dashboards/latency) first.
+
+## Escalation
+
+Page the secondary after 15 minutes without acknowledgement.</code></pre>
+<p>Navigation, banner, footer, and script are gone; the relative link is resolved against the base URL; the heading structure survives. That is the whole readability-plus-cleanup step in one command, with no Python dependency. The same extraction is available as <code>weavon extract page.html --main-content -t chunks</code> if you want to go straight to chunks (Step 4), and <code>extract</code> also accepts URLs — but only with an explicit <code>--allow-network</code>. Without it, our test URL was refused with exit code 6 and the message <code>Use --allow-network and disable offline mode for URL input.</code> Network access is opt-in, which is the correct default for a tool you point at untrusted documents.</p>
+
+<figure class="inline-art"><img class="story-image" src="/articles/weavon-rag-ingestion-pandoc-replacement-tutorial/img2.webp" alt="Bar chart of the four handbook chunks with their heading paths and token estimates: 5, 112, 70, and 44 tokens"><figcaption>Our own chart from the actual chunk output in Step 4.</figcaption></figure>
+
+<h2 id="step-4-chunk">Step 4: Chunk for retrieval — and read the JSONL like an ingestion job<a class="anchor" href="#step-4-chunk" aria-label="Link to section">#</a></h2>
+<p>Now the core command. Chunk the handbook with a 512-token budget:</p>
+<pre><code class="language-bash">weavon chunk handbook.md --max-tokens 512 -o chunks.jsonl
+wc -l chunks.jsonl</code></pre>
+<p>Four chunks — one per heading section, 231 estimated tokens in total. The second row, pretty-printed, shows the full schema:</p>
+<pre><code class="language-json">{
+  "index": 1,
+  "heading_path": ["Retrieval Handbook", "Chunking strategy"],
+  "markdown": "## Chunking strategy\n\nChunks should follow heading boundaries...",
+  "token_estimate": 112,
+  "char_count": 499,
+  "block_start": 1,
+  "block_end": 4,
+  "metadata": {"author": "Platform Team", "title": "Retrieval Handbook"}
+}</code></pre>
+<p>Every field earns its place. <code>heading_path</code> is your citation breadcrumb and your metadata filter. <code>token_estimate</code> lets you budget embedding calls before you make them. <code>block_start</code>/<code>block_end</code> tie the chunk back to positions in the parsed document. <code>metadata</code> carries the front matter through, so author and title land in the vector store without a side channel. The table survived as a Markdown table inside the chunk, and the Python code block kept its fence and language tag in the Embedding chunk — structure that a plain-text splitter would have flattened.</p>
+<p>Two defaults need your attention, both visible in <code>weavon chunk --help</code>: <code>--max-tokens</code> defaults to 512, and <code>--overlap</code> defaults to <strong>64 tokens</strong>, not zero. Overlap only bites when a section must be split. At <code>--max-tokens 60</code> our handbook produced 6 chunks either way, but the second Embedding chunk carried 57 estimated tokens with the default overlap against 28 with <code>--overlap 0</code> — the repeated tail of the previous chunk. Decide deliberately: overlap helps when answers straddle split points, and costs you duplicate embeddings and near-duplicate retrievals when it does not. The handbook we just chunked argues for zero; your corpus gets its own vote.</p>
+<p>The input does not have to be Markdown. The DOCX and PDF from Step 2 chunk identically — <code>weavon chunk handbook.docx</code> and <code>weavon chunk handbook.pdf</code> each produced the same 4 chunks with the same heading paths and metadata, because chunking runs on the parsed document tree, not on the file format. That is the property that collapses the usual per-format ingestion code into one path. (The PDF reader is for born-digital PDFs; it does no OCR, and a scanned page produces a warning naming the OCR hook instead of silent garbage.)</p>
+<p>Finally, read the output the way a real ingestion job would — stable ids from content hashes, so re-running after an edit re-embeds only what changed:</p>
+<pre><code class="language-python">import json, hashlib
+
+rows = [json.loads(line) for line in open("chunks.jsonl")]
+for r in rows:
+    path = " &gt; ".join(r["heading_path"])
+    cid = hashlib.sha256(f"handbook|{path}|{r['markdown']}".encode()).hexdigest()[:16]
+    print(cid, r["token_estimate"], path)
+print("total est tokens", sum(r["token_estimate"] for r in rows))</code></pre>
+<pre><code class="language-text">f0f98e0ab9b949fd 5 Retrieval Handbook
+50fe83c254d393e3 112 Retrieval Handbook &gt; Chunking strategy
+9da40853e47340d6 70 Retrieval Handbook &gt; Embedding
+5aa911549e04547d 44 Retrieval Handbook &gt; Evaluation
+total est tokens 231</code></pre>
+<p>From here the chunks go to whatever embedder and store you already run; Weavon's job ends at producing them deterministically. For scale, we concatenated the handbook to 900 KB and re-ran: HTML conversion took 77 ms, and chunking produced 3,600 chunks in 705 ms on this two-core sandbox. Chunking is the expensive operation here, and it is still sub-second per megabyte.</p>
+
+<h2 id="step-5-batch">Step 5: Batch a folder, emit llms.txt, and gate quality in CI<a class="anchor" href="#step-5-batch" aria-label="Link to section">#</a></h2>
+<p>One file at a time does not survive contact with a docs folder. <code>weavon init</code> writes a starter <code>weavon.yaml</code> with three profiles — <code>web</code> (standalone HTML), <code>pdf</code> (embedded engine), and <code>llm</code> (llm-markdown) — and refuses to overwrite an existing file without <code>--force</code>. Then:</p>
+<pre><code class="language-bash">mkdir -p docs &amp;&amp; cp handbook.md page.html docs/
+weavon build docs/ --output-dir site/ --profile web
+weavon build docs/ --output-dir llms/ --profile llm --emit-llms-txt
+ls llms/ &amp;&amp; cat llms/llms.txt</code></pre>
+<pre><code class="language-text">Converted 2/2 files (0 failed) in 5 ms
+handbook.md  llms-full.txt  llms.txt  page.md
+# llms
+
+## Pages
+
+- [Retrieval Handbook](handbook.md)
+- [On-call guide](page.md)</code></pre>
+<p>The build mirrors the input tree, skips hidden entries and its own output, converts in parallel, and caches unchanged files in <code>.weavon-cache</code>. <code>--emit-llms-txt</code> writes both the index and a full-text bundle — the two files agent crawlers increasingly ask for — from the same pass that produced the Markdown.</p>
+<p>Three check commands round out the CI story, and all three behaved exactly as documented in our tests. <code>weavon lint</code> checks accessibility and document rules with source spans: our clean handbook passed silently with exit 0, while a file with an alt-less image and a "click here" link produced three warnings (<code>W002</code>, <code>W006</code>, <code>W003</code>), each with line, column, and a fix suggestion, and exit 1. <code>weavon audit handbook.md --to plain</code> reports what a conversion loses before you commit to it — for plain text it listed the dropped title and author metadata and the flattened code block, scored fidelity at 78/100, and exited 1. <code>weavon inspect handbook.md</code> prints the format, enabled extensions, metadata keys, block/inline/heading/table counts, and the outline — the fastest way to see what the parser thinks your document is. Add <code>weavon diff old.md new.md -o redline.html</code>, which marked our 512-to-256 token edit as word-level <code>&lt;del&gt;</code>/<code>&lt;ins&gt;</code> (and writes real Word tracked changes to DOCX), and document review stops requiring a word processor.</p>
+
+<figure class="inline-art"><img class="story-image" src="/articles/weavon-rag-ingestion-pandoc-replacement-tutorial/img3.webp" alt="Bar chart of measured wall times: DOCX 15 ms, HTML 22 ms, PDF 98 ms, 900 KB to HTML 77 ms, 900 KB to 3,600 chunks 705 ms"><figcaption>Our own measurements from the sandbox runs in Steps 2 and 4.</figcaption></figure>
+
+<h2 id="step-6-agents">Step 6: Hand it to an agent — MCP and HTTP<a class="anchor" href="#step-6-agents" aria-label="Link to section">#</a></h2>
+<p>Conversion and chunking are exactly the kind of deterministic, file-shaped work you want an agent to call as a tool rather than improvise. <code>weavon mcp</code> runs a Model Context Protocol server over stdio. We verified it by speaking JSON-RPC directly — an <code>initialize</code> handshake followed by <code>tools/list</code>:</p>
+<pre><code class="language-text">server: {"name": "weavon", "version": "0.3.1"}  protocol: 2024-11-05
+8 tools: convert, extract, chunk, diff, lint, inspect, fmt, resolve_citations</code></pre>
+<p>Eight tools, each mapping to a CLI command you have already seen work, so an agent with this server can convert a DOCX, chunk it for retrieval, lint the result, and diff two versions without shell access to anything else. Register it the way your harness registers any stdio MCP server — the command is simply <code>weavon mcp</code>.</p>
+<p>For services rather than agents, <code>weavon server --port 3030</code> exposes native HTTP routes that take raw bytes and return raw bytes — no JSON wrapper, no Base64:</p>
+<pre><code class="language-bash">weavon server --port 3030 &amp;
+curl -s http://localhost:3030/healthz
+curl -s --data-binary @handbook.md "http://localhost:3030/v1/chunk?max_tokens=512" | wc -l
+curl -s --data-binary @handbook.md "http://localhost:3030/v1/convert?to=html" | head -c 120</code></pre>
+<pre><code class="language-text">{"status":"ok","version":"0.3.1","mode":"native"}
+4
+&lt;h1 id="retrieval-handbook"&gt;Retrieval Handbook&lt;/h1&gt;</code></pre>
+<p>The chunk endpoint returned the same 4 JSONL rows as the CLI, and <code>/v1/convert?to=pdf</code> writes PDF in-process, which makes a document-conversion microservice a single static binary with a health endpoint and Prometheus counters at <code>/metrics</code>. The same server also speaks the <code>pandoc-server</code> protocol in compat mode, for clients that already expect it.</p>
+
+<h2 id="vs-alternatives">When to use Weavon vs the alternatives<a class="anchor" href="#vs-alternatives" aria-label="Link to section">#</a></h2>
+<ul>
+<li><strong>vs Pandoc + TeX:</strong> if your pipeline is conversion-only and already works, compat mode is a drop-in speed and footprint upgrade — the project reports 28x to 125x faster than Pandoc 3.14 across 11 one-megabyte workloads on a macOS ARM64 runner, with byte-identical output under <code>--compat=pandoc</code>; treat those as vendor benchmarks, but our own sub-100 ms conversions point the same way. Keep real Pandoc if you depend on its GPL reference documents byte-for-byte (Weavon ships its own DOCX/ODT/PPTX styles and EPUB stylesheet; use <code>--reference-doc</code> and <code>--css</code> to pin yours), or on a Lua filter behavior outside the conformance baseline.</li>
+<li><strong>vs Docling / unstructured-style parsers:</strong> those bring layout models and OCR for messy real-world PDFs, and Weavon does not — its PDF reader is born-digital only, with an OCR hook you supply. If your corpus is scanned or layout-hostile, you still need them. If your corpus is born-digital documents in many formats, Weavon covers conversion, cleanup, and chunking in one deterministic pass with no model downloads.</li>
+<li><strong>vs a Python chunker (LangChain splitters and friends):</strong> a text splitter sees characters; Weavon chunks the parsed document tree, so tables, code fences, heading paths, and front-matter metadata survive as structure. The trade is flexibility: if your chunking strategy needs embeddings or a model in the loop, that logic stays yours — Weavon gives you the deterministic first pass and the token estimates to budget it.</li>
+<li><strong>vs hosted conversion APIs:</strong> no per-page pricing, no document leaving your infrastructure, and the MCP/HTTP surfaces mean agents and services call the same binary your CLI uses. The cost is operational: you run it, and at five weeks old the project has not yet accumulated the scar tissue of the incumbents.</li>
+</ul>
+<p>Honest limits, collected: the conformance and speed figures are the project's own harness, not an independent audit; the embedded PDF engine supports a subset of raw LaTeX, so TikZ-heavy documents still need a real engine; scanned PDFs need external OCR; default Office styles differ from Pandoc's by design; and a repository created on November 9, however fast it is moving — four releases in five weeks — is a maturity risk you should price in. None of that blocked anything in this tutorial, and every failure we provoked (missing file, URL without <code>--allow-network</code>, lint violations, audit losses) failed loudly with a useful message and a non-zero exit code.</p>
+
+<h2 id="takeaway">The takeaway<a class="anchor" href="#takeaway" aria-label="Link to section">#</a></h2>
+<p>Weavon collapses the document-ingestion stack — Pandoc, TeX, readability, chunker, conversion service — into one 13 MB binary that also speaks MCP. In one sitting we converted a handbook three ways, cleaned a web page for an LLM, chunked Markdown, Word, and PDF inputs into identical heading-aware JSONL, ingested it with stable content-hash ids, batch-built a folder with an <code>llms.txt</code>, gated quality with lint and audit, and called the same operations over MCP and HTTP — all offline, all for $0, all in well under a second per operation. Start where the risk is lowest: run it as <code>pandoc</code> against your existing conversion jobs and diff the outputs, then turn on native mode for the chunking step your RAG pipeline currently hand-rolls. If the heading paths and metadata survive into your vector store — and in our tests they did, every time — the glue code it replaces will not be missed.</p>
+
+</div>
+</article>
+<div class="post-engage"><div class="reactions" data-reactions="weavon-rag-ingestion-pandoc-replacement-tutorial"></div><div class="comments" data-comments="weavon-rag-ingestion-pandoc-replacement-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/docling-pdf-markdown-rag-tutorial/"><span class="chip">Tutorials</span><h3>From messy PDFs to structured Markdown your retriever can cite: a hands-on guide to Docling</h3><div class="meta">October 27, 2026 &middot; 18 min read</div></a><a class="rel-card" href="/articles/leann-private-rag-smallest-vector-index-tutorial/"><span class="chip">Tutorials</span><h3>LEANN: private RAG on your laptop with a vector index 97% smaller than the usual setup</h3><div class="meta">December 11, 2026 &middot; 15 min read</div></a><a class="rel-card" href="/articles/minhash-lsh-near-duplicate-dedupe-measured-tutorial/"><span class="chip">Tutorials</span><h3>Your RAG corpus is full of near-duplicates: MinHash + LSH dedupe from scratch, measured end to end</h3><div class="meta">December 13, 2026 &middot; 14 min read</div></a><a class="rel-card" href="/articles/ontology-anything-files-to-knowledge-graph-tutorial/"><span class="chip">Tutorials</span><h3>Ontology Anything, hands-on: turn a folder of files into a knowledge graph where every fact cites its source</h3><div class="meta">December 13, 2026 &middot; 14 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Is Weavon free?</h3><p>Yes. It is dual-licensed MIT or Apache-2.0 and the release binaries cost nothing. Every step in this tutorial runs locally with no API key, account, or per-page fee.</p><h3>Do I need TeX or an API key?</h3><p>No. In native mode the embedded PDF engine writes PDF 1.7 in-process — weavon doctor confirmed no external PDF engine was installed in our sandbox and the PDF still rendered, passing its built-in PDF/A-2u and PDF/UA-1 structural check 21/21. No step uses a model or an API key.</p><h3>Can it replace Pandoc in my existing pipeline?</h3><p>That is the design: run the binary as pandoc or pass --compat=pandoc and it mirrors Pandoc 3.14 with native features off. The project reports 67,041 of 67,041 conformance units passing. Known differences include its own DOCX/ODT/PPTX default styles and EPUB stylesheet, because Pandoc's are GPL-licensed; pin yours with --reference-doc and --css.</p><h3>What does weavon chunk output?</h3><p>One JSON object per line with index, heading_path, markdown, token_estimate, char_count, block_start, block_end, and document metadata. Defaults are --max-tokens 512 and --overlap 64; set --overlap 0 if you do not want repeated text between split chunks. Markdown, DOCX, and PDF inputs of the same document produced identical chunks in our tests.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="https://github.com/weavon/weavon" rel="nofollow">Weavon repository — README, native features, conformance and benchmark tables (MIT or Apache-2.0)</a></li><li><a href="https://github.com/weavon/weavon/releases/tag/v0.3.1" rel="nofollow">Weavon v0.3.1 release — binaries and SHA256SUMS, December 12, 2026</a></li><li><a href="https://news.ashikjs.com/article/show-hn-weavon-99-93-pandoc-in-9-3-mb-of-rust-15-50x-faster-pdf-without-tex-423f3173" rel="nofollow">Show HN dispatch — Weavon launch post, December 4, 2026</a></li></ul></section>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
