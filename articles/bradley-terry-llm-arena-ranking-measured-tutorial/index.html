@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Win rate lies: rank your models with Bradley–Terry — measured end to end — AI Frontier Post</title>
+<meta name="description" content="Win rate ranks the schedule, not the models: in our rigged 8,000-battle arena it promoted the fifth-best model to second. Bradley–Terry, built from scratch in NumPy, recovered the exact order at 9.8 points RMSE. We measured bootstrap intervals, online Elo order-dependence, battles needed per model, tie handling, style confounds, and where the model breaks.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/bradley-terry-llm-arena-ranking-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Win rate lies: rank your models with Bradley–Terry — measured end to end">
+<meta property="og:description" content="Win rate ranks the schedule, not the models: in our rigged 8,000-battle arena it promoted the fifth-best model to second. Bradley–Terry, built from scratch in NumPy, recovered the exact order at 9.8 points RMSE. We measured bootstrap intervals, online Elo order-dependence, battles needed per model, tie handling, style confounds, and where the model breaks.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/bradley-terry-llm-arena-ranking-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/bradley-terry-llm-arena-ranking-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-13">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Win rate lies: rank your models with Bradley–Terry — measured end to end", "description": "Win rate ranks the schedule, not the models: in our rigged 8,000-battle arena it promoted the fifth-best model to second. Bradley–Terry, built from scratch in NumPy, recovered the exact order at 9.8 points RMSE. We measured bootstrap intervals, online Elo order-dependence, battles needed per model, tie handling, style confounds, and where the model breaks.", "datePublished": "2026-12-13", "dateModified": "2026-12-13", "author": {"@type": "Person", "name": "Marcus Doyle", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/bradley-terry-llm-arena-ranking-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/bradley-terry-llm-arena-ranking-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "How many battles do you need to rank LLM models reliably?", "acceptedAnswer": {"@type": "Answer", "text": "It depends on the gap you need to resolve. In simulations with 10 models whose neighbours are 40 Elo points apart, about 100 battles per model ordered adjacent models correctly only 78.1% of the time (RMSE 36.4 points), about 400 per model reached 93.3% (RMSE 17.7), and about 1,000 per model reached 99.6% (RMSE 11.2). Resolving 20-point gaps at the same confidence takes roughly four times as many battles. Below a few hundred battles per model, publish tiers with bootstrap intervals rather than ranks."}}, {"@type": "Question", "name": "Is Bradley–Terry the same as Elo?", "acceptedAnswer": {"@type": "Answer", "text": "They share the win-probability curve — a 100-point gap means the favourite wins about 64% of battles — but differ in estimation. Online Elo updates ratings battle by battle, so final ratings depend on the order battles were processed: shuffling the same 8,000 battles moved ratings with a standard deviation of 23.6 points at K=8 and 50.1 points at K=32. Bradley–Terry fits all strengths at once by maximum likelihood, is order-free, and in the same arena recovered true ratings with 9.8 points RMSE. Arena-style LLM leaderboards moved from online Elo to Bradley–Terry for exactly this reason."}}, {"@type": "Question", "name": "How should ties be handled in a Bradley–Terry ranking?", "acceptedAnswer": {"@type": "Answer", "text": "Dropping ties is unbiased under the Davidson tie model and recovered a true 300-point top-to-bottom spread as 308, 286 and 304 at tie rates of 18.2%, 31.1% and 47.7%. Counting a tie as half a win for each side systematically shrinks every gap: the same spreads came out as 244, 192 and 150. If ties carry information you need, fit the Davidson extension with an explicit tie parameter instead of the half-win convention, and never switch conventions between leaderboard versions without saying so."}}, {"@type": "Question", "name": "What breaks Bradley–Terry rankings?", "acceptedAnswer": {"@type": "Answer", "text": "Three things measured here: an undefeated model has no finite maximum-likelihood rating (a weak phantom-opponent prior prices it sanely — 1593 at prior 0.5 in our test); disconnected pools that never battle each other have no identified relative rating; and non-transitive preferences, such as a rock-paper-scissors cycle where each model beats one rival 70% of the time, flatten to identical ratings. The defence is diagnostics: compare observed versus predicted win rates per pair, and use per-category leaderboards when residuals show structure one number cannot hold."}}]}</script></head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Win rate lies: rank your models with Bradley–Terry — measured end to end</h1>
+<p class="lede">Win rate ranks the schedule, not the models: in our rigged 8,000-battle arena it promoted the fifth-best model to second. Bradley–Terry, built from scratch in NumPy, recovered the exact order at 9.8 points RMSE. We measured bootstrap intervals, online Elo order-dependence, battles needed per model, tie handling, style confounds, and where the model breaks.</p>
+<div class="byline"><span class="avatar">MD</span><span class="who"><b>Marcus Doyle</b><span>Senior Technology Writer · December 13, 2026 · 14 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Rank models from pairwise battles with Bradley–Terry, not win rate. In a rigged 8,000-battle arena, win rate promoted the fifth-best of eight models to second because it farmed weak opponents; Bradley–Terry fit by Hunter's MM iteration recovered the exact order at 9.8 points RMSE, with bootstrap intervals of ±13–19 points. Online Elo on the same battles moved by SD 23.6–50.1 points across shuffles; ~1,000 battles per model resolves 40-point gaps (99.6% of neighbours ordered right); half-win ties shrink a true 300-point spread to 150 at a 47.7% tie rate; a verbosity confound inflates a weak model by 63 points until one covariate removes it.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> Bradley–Terry ranking from scratch (Hunter MM fit, bootstrap intervals, style-covariate adjustment, phantom-opponent prior) in Python/NumPy — the same model behind Arena-style LLM leaderboards.</li><li><b>Verified here:</b> every code block run on Python 3.12.3 / NumPy 1.26.4 and reproducing the quoted numbers; ground truth known by simulation; 200 bootstrap refits; 60 trials per battles-needed point.</li><li><b>Honest limits:</b> one number per model forces transitivity — cycles and category structure flatten away unless you check pairwise residuals; disconnected pools cannot be ranked against each other; ratings measure preference under your prompt and judge mix, not intelligence.</li><li><b>Cost:</b> free. No API key, no GPU — the real cost is battles: ~1,000 per model to resolve 40-point gaps.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/bradley-terry-llm-arena-ranking-measured-tutorial/cover.webp" alt="Left: win-rate rank versus true rank for eight models, with farmer E promoted from fifth to second. Right: Bradley–Terry ratings with 95 percent bootstrap intervals against true strengths"><figcaption>Diagram created for this tutorial from its own measurements: win rate ranks the schedule; Bradley–Terry recovers the order.</figcaption></figure>
+<div class="article-body">
+<p>Every team that compares models eventually builds the same spreadsheet: model A won 58% of its battles, model B won 55%, so A ships. It feels like measurement. It is mostly a measurement of <i>who each model was allowed to fight</i>. The moment matchmaking is uneven — a new model tested mostly against last year's baseline, a flagship that only faces other flagships, a cheap model routed the easy prompts — raw win rate ranks the schedule, not the models. In the simulation below, win rate promotes the fifth-best of eight models to second place, purely because it farmed the two weakest opponents. No amount of extra data fixes that; more battles just make the wrong ranking more confident.</p>
+<p>The principled replacement is old, simple, and already running the most quoted leaderboard in AI: the Bradley–Terry model, published by Ralph Bradley and Milton Terry in 1952 for paired comparisons, and the engine behind Arena-style LLM leaderboards (the platform that began as LMSYS Chatbot Arena moved from online Elo updates to a Bradley–Terry fit precisely because the batch fit does not depend on the order votes arrived in). Each model gets one latent strength; the probability that model <i>i</i> beats model <i>j</i> is a logistic function of the strength difference; you fit all strengths at once by maximum likelihood. Beating a strong opponent counts for more than beating a weak one, automatically, because the model has to explain <i>every</i> result with a single number per model.</p>
+<p>This tutorial builds Bradley–Terry from scratch in NumPy — no statistics library, about twenty lines for the fit — then measures everything people usually hand-wave: whether it recovers true rankings under a rigged schedule, how wide the honest error bars are, why online Elo gives a different answer every time you shuffle the same battles, how many battles you need before a 40-point gap means anything, what ties do to your ratings (the standard half-win convention quietly shrinks every gap), how a verbosity confound inflates a weak model by 63 points and how one extra covariate removes it, and where the model breaks outright. Headline result: on 8,000 battles with deliberately unfair matchmaking, win rate gets the podium wrong; Bradley–Terry recovers the exact order with 9.8 points of RMSE.</p>
+
+<h2 id="what-you-need">What you'll need<a class="anchor" href="#what-you-need">#</a></h2>
+<ul>
+<li><b>Python 3.10+</b> and <b>NumPy</b> (<code>pip install numpy</code>). Everything here ran on Python 3.12.3 with NumPy 1.26.4, and the full script — simulation, fit, 200 bootstrap refits, sweeps — finishes in about eight seconds on a laptop CPU. No GPU, no API key, no account.</li>
+<li><b>Pairwise outcomes.</b> In production that is human preference votes, an LLM judge picking between two answers, or A/B test wins. We simulate battles from known true strengths so we can grade the estimator against ground truth; swap the simulator for your vote log at Step 2 and nothing else changes.</li>
+<li><b>A connected comparison graph.</b> Every model must be reachable from every other through a chain of battles, and for a finite maximum-likelihood estimate the win graph must be strongly connected (in every split of the field, someone on each side has beaten someone on the other). Two pools that never meet cannot be ranked against each other by <i>any</i> method — Step 7 shows what to do when that nearly happens.</li>
+</ul>
+<p>One convention before we start: ratings live on the familiar Elo scale, where the win probability for a gap of <i>d</i> points is <code>1 / (1 + 10**(-d/400))</code>. That makes gaps readable at a glance — 10 points is a 51.4% favourite, 50 points is 57.1%, 100 points is 64.0%, 200 points is 76.0%. The absolute level is arbitrary (only gaps are identified), so we centre the field's mean at 1000. A rating of 1100 means nothing by itself; being 100 points above a rival means you should win about two battles in three against it.</p>
+
+<h2 id="step-1">Step 1 — Rig an arena where win rate lies<a class="anchor" href="#step-1">#</a></h2>
+<p>Eight models, A through H, with true strengths spaced 50 points apart from 1175 down to 825. Battles are sampled from the true win probabilities — but the <i>schedule</i> is rigged the way real schedules get rigged. Model E, a mid-pack model, mostly meets the two weakest models G and H: it is the new release benchmarked against last year's baselines. Model B, genuinely second-best, mostly meets A and C: the flagship that only ever faces other flagships. Everyone else plays a roughly even schedule. Eight thousand battles is a healthy internal eval — about 1,300 to 2,500 games per model.</p>
+<pre><code class="language-python">import numpy as np
+rng = np.random.default_rng(7)
+names = list(&quot;ABCDEFGH&quot;)
+true = np.array([1175, 1125, 1075, 1025, 975, 925, 875, 825], float)  # mean 1000
+beta = (true - 1000) * np.log(10) / 400          # log-strengths
+
+# --- a rigged schedule: E farms the two weakest, B runs a gauntlet ---
+W = np.ones((8, 8)); np.fill_diagonal(W, 0)
+W[4] = [0.2, 0.2, 0.5, 0.5, 0, 0.5, 8, 8]       # E mostly meets G, H
+W[1] = [8, 0, 8, 1, 0.5, 0.2, 0.2, 0.2]         # B mostly meets A, C
+W = (W + W.T) / 2; np.fill_diagonal(W, 0)
+pairs = [(i, j) for i in range(8) for j in range(i + 1, 8)]
+pw = np.array([W[i, j] for i, j in pairs]); pw /= pw.sum()
+
+N = 8000
+idx = rng.choice(len(pairs), size=N, p=pw)
+A = np.array([pairs[k][0] for k in idx]); B = np.array([pairs[k][1] for k in idx])
+p = 1 / (1 + np.exp(-(beta[A] - beta[B])))
+A_won = rng.random(N) &lt; p
+
+wins = np.zeros(8); games = np.zeros(8)
+for a, b, w in zip(A, B, A_won):
+    games[a] += 1; games[b] += 1; wins[a if w else b] += 1
+for i in np.argsort(-wins / games):
+    print(f&quot;{names[i]}  true {true[i]:.0f}  games {games[i]:.0f}  win rate {wins[i]/games[i]:.3f}&quot;)</code></pre>
+<p>Read the output as a leaderboard sorted by win rate: A (0.668), then <b>E (0.585)</b>, then B (0.568), D (0.558), C (0.550), F, G, H. E is the fifth-best model in the field and win rate puts it <i>second</i>, ahead of B and C, which are truly 150 and 100 points stronger. B, the real runner-up, is demoted to third for the crime of playing strong opponents. C is demoted below D. Three of the top five places are wrong, and this is not noise — with ~2,000 games each, these win rates are measured to within about a percentage point. The estimator is the problem, not the sample size. Win rate answers "how often did you win the battles you happened to get?", and when the battles differ, that is the wrong question.</p>
+
+<h2 id="step-2">Step 2 — Fit Bradley–Terry with Hunter's MM iteration<a class="anchor" href="#step-2">#</a></h2>
+<p>The model: each model <i>i</i> has a positive strength π<sub>i</sub>, and P(<i>i</i> beats <i>j</i>) = π<sub>i</sub> / (π<sub>i</sub> + π<sub>j</sub>). Writing π<sub>i</sub> = e<sup>β<sub>i</sub></sup> turns this into the logistic form, P = 1 / (1 + e<sup>−(β<sub>i</sub>−β<sub>j</sub>)</sup>), which is why fitting Bradley–Terry is exactly logistic regression on a design matrix with +1 in the winner-candidate's column and −1 in the opponent's. For a from-scratch fit, though, the cleanest algorithm is the MM (minorization–maximization) iteration of Hunter (2004): each strength is updated to total wins divided by a schedule-weighted denominator, the likelihood is guaranteed to increase every iteration, and there is no learning rate to tune and no Hessian to invert. The update has a lovely interpretation — at the optimum, every model's observed wins equal its expected wins given the ratings and the schedule it actually played. That fixed-point condition is precisely the schedule correction win rate lacks.</p>
+<pre><code class="language-python">def fit_bt(A, B, A_won, k, prior=0.0):
+    &quot;&quot;&quot;Bradley-Terry by Hunter&#x27;s MM iteration. Returns Elo-scale ratings, mean 1000.
+    A_won may be fractional (0.5 = tie counted as half a win).&quot;&quot;&quot;
+    Wm = np.zeros((k, k)); Nm = np.zeros((k, k))
+    for a, b, w in zip(A, B, A_won):
+        Nm[a, b] += 1; Nm[b, a] += 1
+        Wm[a, b] += w; Wm[b, a] += 1 - w
+    pi = np.ones(k)
+    for _ in range(2000):
+        denom = (Nm / (pi[:, None] + pi[None, :])).sum(1)
+        if prior:   # phantom average opponent: `prior` wins and losses vs strength 1
+            new = (Wm.sum(1) + prior) / (denom + 2 * prior / (pi + 1.0))
+        else:
+            new = Wm.sum(1) / denom
+        new *= k / new.sum()
+        if np.max(np.abs(new - pi)) &lt; 1e-12:
+            pi = new; break
+        pi = new
+    r = 1000 + 400 / np.log(10) * np.log(pi)
+    return r - r.mean() + 1000
+
+est = fit_bt(A, B, A_won.astype(float), k=8)
+for i in np.argsort(-est):
+    print(f&quot;{names[i]}  true {true[i]:.0f}  BT {est[i]:.1f}  error {est[i]-true[i]:+.1f}&quot;)
+print(&quot;RMSE&quot;, round(float(np.sqrt(np.mean((est - true) ** 2))), 1))</code></pre>
+<p>The recovered order is exact: A, B, C, D, E, F, G, H. Every estimate lands within 16 points of the truth and the RMSE across the field is <b>9.8 points</b> — a fifth of the 50-point spacing between neighbours. E, the farmer, is correctly priced at 959 against a true 975: the model noticed that E's wins came against G and H and discounted them. B is restored to second at 1130 (true 1125) despite its mediocre-looking 0.568 win rate, because those wins came against A and C. Same data, same battles — the only change is asking the data a coherent question. Note also what the fit does <i>not</i> need: no balanced round-robin, no equal games per model, no assumption that everyone faced everyone. It needs the comparison graph connected and enough battles per model, which is Step 4's subject.</p>
+
+<h2 id="step-3">Step 3 — Put error bars on it: bootstrap the battles<a class="anchor" href="#step-3">#</a></h2>
+<p>A point estimate without an interval is how a 6-point gap becomes a launch decision. The standard, assumption-light approach is the bootstrap: resample the 8,000 battles with replacement, refit, repeat a few hundred times, and read off the 2.5th and 97.5th percentiles of each model's rating. Because the MM fit is fast, 200 refits cost a couple of seconds. (Arena-style leaderboards have used both bootstrap intervals and, more recently, analytic intervals from the regression's covariance; they answer the same question.)</p>
+<pre><code class="language-python">boots = np.array([fit_bt(A[s], B[s], A_won[s].astype(float), k=8)
+                  for s in (rng.integers(0, N, N) for _ in range(200))])
+lo, hi = np.percentile(boots, [2.5, 97.5], axis=0)
+for i in range(8):
+    print(f&quot;{names[i]}  {est[i]:.0f}  95% CI [{lo[i]:.0f}, {hi[i]:.0f}]  (+/-{(hi[i]-lo[i])/2:.0f})&quot;)</code></pre>
+<p>With 1,300–2,500 battles per model, the 95% intervals are about <b>±13 to ±19 points</b> wide — narrower for models with more games (B, E) and wider for the ones the schedule starved (D at ±18, F at ±19). Most neighbours 50 points apart are cleanly separated, but look at E [945, 972] and F [918, 955]: the intervals overlap, so "E ranks above F" is a lean, not a fact, even though the point estimates are 23 points apart. That is the honest output of an arena: a ranking <i>with</i> its uncertainty attached. Two practical rules fall out. First, report the interval next to every rating, always; a leaderboard of bare point estimates invites exactly the over-reading the intervals prevent. Second, when two models' intervals overlap heavily and the decision matters, the fix is not a better estimator — it is more battles between <i>those</i> models, or accepting the tie.</p>
+
+<h2 id="step-4">Step 4 — Why not online Elo? Shuffle the same battles<a class="anchor" href="#step-4">#</a></h2>
+<p>The obvious alternative is the chess-style online update: after each battle, nudge the winner up and the loser down by K times the surprise. It is one line of code and it is what Arena started with. Its defect is structural: the final ratings depend on the <i>order</i> battles were processed, recent battles outweigh old ones, and the ratings never converge — they random-walk around the truth with a step size set by K. Measure it directly: take the identical 8,000 battles, shuffle them into 30 different orders, and see how much the answer moves.</p>
+<pre><code class="language-python">def online_elo(A, B, A_won, K=32):
+    r = np.full(8, 1000.0)
+    for a, b, w in zip(A, B, A_won):
+        ea = 1 / (1 + 10 ** ((r[b] - r[a]) / 400))
+        s = 1.0 if w else 0.0
+        r[a] += K * (s - ea); r[b] += K * ((1 - s) - (1 - ea))
+    return r
+
+for K in (8, 16, 32):
+    finals = np.array([online_elo(A[p], B[p], A_won[p], K)
+                       for p in (rng.permutation(N) for _ in range(30))])
+    print(f&quot;K={K}: same 8,000 battles, 30 orders -&gt; per-model SD &quot;
+          f&quot;{finals.std(0).mean():.1f} pts, worst range {np.max(finals.max(0)-finals.min(0)):.0f}, &quot;
+          f&quot;RMSE vs truth {np.sqrt(np.mean((finals-true)**2)):.1f}&quot;)</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/bradley-terry-llm-arena-ranking-measured-tutorial/img3.webp" alt="Left: estimated top-to-bottom rating spread when ties are dropped versus counted as half a win, at 18, 31 and 48 percent tie rates. Right: online Elo rating scatter across 30 shuffles of the same battles at K of 8, 16 and 32, against Bradley-Terry RMSE of 9.8"><figcaption>Diagrams created for this tutorial from its own measurements: tie handling (Step 6) and online Elo order-dependence (Step 4).</figcaption></figure>
+<p>At the classic K=32, the same battles in different orders produce final ratings with a per-model standard deviation of <b>50.1 points</b> and a worst-case range of 261 points — a model's published rating is substantially a fact about the calendar, not the model. RMSE against the truth is 53.0 points, worse than the 50-point spacing between neighbours, meaning online Elo at K=32 cannot even be trusted to order this field. Smaller K helps (K=8: SD 23.6, RMSE 26.0) but never catches the batch fit's 9.8, and it pays for stability by adapting slowly when a model genuinely changes. Bradley–Terry's answer is identical for every ordering, because it fits all battles simultaneously. Online Elo still has one legitimate use — a live, streaming display where you want the number to move as votes arrive — but the moment you publish a ranking or make a decision from it, refit in batch. That is exactly the migration the big arenas made.</p>
+
+<h2 id="step-5">Step 5 — How many battles do you actually need?<a class="anchor" href="#step-5">#</a></h2>
+<p>The question every arena operator asks: our models are about 40 points apart — how many battles before the ranking is real? Simulate a 10-model field with neighbours exactly 40 points apart (a 55.7% favourite in each adjacent pairing), uniform matchmaking, and sweep the total battle count, 60 trials per point.</p>
+<pre><code class="language-python"># How many battles to separate neighbours 40 points apart? (10 models)
+def sweep(n_battles, trials=60):
+    tr = 1180 - 40 * np.arange(10); be = (tr - 1000) * np.log(10) / 400
+    rms, adj = [], []
+    for _ in range(trials):
+        a = rng.integers(0, 10, n_battles); b = rng.integers(0, 10, n_battles)
+        m = a != b; a, b = a[m], b[m]
+        w = rng.random(len(a)) &lt; 1 / (1 + np.exp(-(be[a] - be[b])))
+        e = fit_bt(a, b, w.astype(float), k=10); e -= e.mean() - tr.mean()
+        rms.append(np.sqrt(np.mean((e - tr) ** 2)))
+        adj.append(np.mean(e[:-1] &gt; e[1:]))
+    return np.mean(rms), np.mean(adj)
+
+for nb in (500, 1000, 2000, 5000, 10000):
+    r, a = sweep(nb)
+    print(f&quot;{nb:&gt;6} battles (~{2*nb//10}/model): RMSE {r:.1f}, neighbours ordered right {a:.1%}&quot;)</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/bradley-terry-llm-arena-ranking-measured-tutorial/img2.webp" alt="Line chart of Bradley-Terry rating RMSE and adjacent-pair ordering accuracy against total battles for 10 models 40 points apart: RMSE falls from 36.4 at 500 battles to 7.9 at 10,000, while neighbour ordering rises from 78.1 to 100 percent"><figcaption>Diagram created for this tutorial from its own measurements: 60 simulated arenas per point, 10 models, neighbours 40 points apart.</figcaption></figure>
+<p>At ~100 battles per model, RMSE is 36.4 points — nearly the whole neighbour gap — and adjacent models are ordered correctly only 78.1% of the time: a leaderboard at that size is astrology with extra steps. At ~400 per model, RMSE 17.7 and 93.3% of neighbours ordered right: usable for coarse tiers. At <b>~1,000 battles per model</b>, RMSE 11.2 and 99.6% correct ordering: now 40-point gaps are facts. The scaling is the usual square-root law — quadrupling battles halves the error — so budget accordingly: to resolve 20-point gaps (a 52.9% favourite) at the same confidence you need roughly four times the battles of 40-point gaps, on the order of 4,000 per model. This is why public arenas collect millions of votes and still publish intervals: the top of the board is separated by single-digit points. If your internal arena has 200 battles per model, publish tiers, not ranks.</p>
+
+<h2 id="step-6">Step 6 — Ties: the half-win convention shrinks every gap<a class="anchor" href="#step-6">#</a></h2>
+<p>Real preference data has ties — "both good", "both bad", judge abstentions — often 20–50% of votes. The folk convention counts a tie as half a win for each side. It feels fair. It is also a systematic distortion: a tie recorded as 0.5 wins pulls the two ratings toward each other, because the model reads it as evidence the models are equal, when under the standard Davidson tie model a tie mostly says the <i>battle</i> was close, not that the gap is half what decisive results suggest. Simulate Davidson ties at three frequencies and compare the two conventions against a true top-to-bottom spread of 300 points.</p>
+<pre><code class="language-python"># Ties, Davidson-style: P(tie) grows when models are close. nu sets tie frequency.
+for nu in (0.5, 1.0, 2.0):
+    tr = np.array([1150, 1090, 1030, 970, 910, 850], float)
+    pi_t = np.exp((tr - tr.mean()) * np.log(10) / 400)
+    n = 30000
+    a = rng.integers(0, 6, n); b = rng.integers(0, 6, n); m = a != b; a, b = a[m], b[m]
+    den = pi_t[a] + pi_t[b] + nu * np.sqrt(pi_t[a] * pi_t[b])
+    pa, pt = pi_t[a] / den, nu * np.sqrt(pi_t[a] * pi_t[b]) / den
+    u = rng.random(len(a))
+    out = np.where(u &lt; pa, 1, np.where(u &lt; pa + pt, 0, -1))   # 1 / tie / -1
+    dec = out != 0
+    e_drop = fit_bt(a[dec], b[dec], (out[dec] == 1).astype(float), k=6)
+    e_half = fit_bt(a, b, np.where(out == 1, 1.0, np.where(out == 0, 0.5, 0.0)), k=6)
+    for e in (e_drop, e_half): e -= e.mean() - tr.mean()
+    print(f&quot;tie rate {(out==0).mean():.1%}: drop ties spread {e_drop.max()-e_drop.min():.0f} &quot;
+          f&quot;(RMSE {np.sqrt(np.mean((e_drop-tr)**2)):.1f}) | half-win spread &quot;
+          f&quot;{e_half.max()-e_half.min():.0f} (RMSE {np.sqrt(np.mean((e_half-tr)**2)):.1f})  [true spread 300]&quot;)</code></pre>
+<p>Dropping ties recovers the spread almost exactly at every tie rate (308, 286, 304 against a true 300; RMSE under 7 points) — under Davidson's model, conditioning on a decisive result gives back the plain Bradley–Terry probability, so decisive battles alone are unbiased, just fewer. The half-win convention compresses the spread to 244 at an 18.2% tie rate, 192 at 31.1%, and <b>150 — exactly half the truth — at 47.7% ties</b>, with RMSE up to 50.7 points. Every gap on the board is understated, so a model that is truly a 64% favourite over a rival reads as barely better than a coin flip, and any threshold rule built on the ratings ("ship if +50") silently changes meaning with the tie rate. The ranking <i>order</i> usually survives, which is why the convention persists unnoticed. If you need ties in the model rather than dropped — they do carry information, especially "both bad" — fit the Davidson extension with an explicit tie parameter instead of the half-win hack. But never mix conventions across leaderboard versions: switching from half-win to dropped ties will inflate every gap overnight without a single model changing.</p>
+
+<h2 id="step-7">Step 7 — Confounds: when length wins votes, add a covariate<a class="anchor" href="#step-7">#</a></h2>
+<p>Bradley–Terry corrects for <i>who you fought</i>. It does not correct for <i>how you fought</i>. Human and LLM judges alike reward longer, more formatted answers independent of quality — the effect Arena's "style control" was built to remove, by adding answer length and markdown features (headers, bold, lists) as covariates in the same regression. Reproduce the failure and the fix: six models, the weakest one verbose, and length itself worth 0.45 log-odds (≈78 Elo points) per unit in the vote.</p>
+<pre><code class="language-python"># Style confound: the weakest model is verbose, and length itself wins votes.
+tr = np.array([1125, 1075, 1025, 975, 925, 875], float)
+be = (tr - 1000) * np.log(10) / 400
+verbose = np.array([0, 0, 0, 0, 0, 1.0])
+n = 20000
+a = rng.integers(0, 6, n); b = rng.integers(0, 6, n); m = a != b; a, b = a[m], b[m]
+len_diff = (verbose[a] - verbose[b]) + rng.normal(0, 0.3, len(a))
+logit = (be[a] - be[b]) + 0.45 * len_diff          # 0.45 log-odds ~ 78 Elo points
+w = rng.random(len(a)) &lt; 1 / (1 + np.exp(-logit))
+plain = fit_bt(a, b, w.astype(float), k=6); plain -= plain.mean() - tr.mean()
+print(&quot;plain BT errors:&quot;, np.round(plain - tr).astype(int))
+
+X = np.zeros((len(a), 7))                          # BT as logistic regression + 1 covariate
+X[np.arange(len(a)), a] += 1; X[np.arange(len(a)), b] -= 1; X[:, -1] = len_diff
+y = w.astype(float); theta = np.zeros(7)
+for _ in range(3000):
+    theta -= 0.5 * (X.T @ (1 / (1 + np.exp(-X @ theta)) - y) / len(a) + 1e-4 * theta)
+adj = 1000 + 400 / np.log(10) * theta[:6]; adj -= adj.mean() - tr.mean()
+print(&quot;style-adjusted errors:&quot;, np.round(adj - tr).astype(int),
+      &quot;| style coef&quot;, round(theta[-1], 2), &quot;=&quot;, round(400 / np.log(10) * theta[-1]), &quot;Elo pts&quot;)</code></pre>
+<p>Plain Bradley–Terry inflates the verbose weakest model by <b>+63 points</b> — enough to leapfrog the model truly above it — and, because ratings are relative, shaves 5–19 points off everyone else. The fix is one extra column: since Bradley–Terry <i>is</i> logistic regression, append the length difference as a feature and fit by gradient descent. The adjusted errors collapse to within ±10 points for every model, and the estimated style coefficient comes back at 0.48 against a true 0.45 (≈84 points) — the regression correctly attributes the verbose model's wins to length rather than strength. This is the general recipe for any measurable confound: response length, formatting density, position in the pair (first-answer bias is real in LLM judges), judge identity, prompt category. If you can measure it per battle, you can partial it out. What you cannot do is partial out what you did not log — so log length, position, and judge on every battle from day one, even if you never use them.</p>
+<p>Two edge cases belong in the same production checklist. An <b>undefeated model</b> has no finite maximum-likelihood rating: unregularised, our 30–0 champion's estimate is still climbing past 2100 after 2,000 MM iterations while everyone else is squeezed to 630. The standard remedy is a weak prior — a phantom average opponent each model has beaten and lost to a few times, which is what the <code>prior</code> argument in <code>fit_bt</code> implements: prior 0.5 prices the champion at 1593, prior 1 at 1510, prior 5 at 1338. The choice matters exactly when data is thin, so pick it deliberately (0.5–1 phantom games is a sane default) and disclose it. And a <b>disconnected field</b> — two model pools with no battles between them — has no identified relative rating at all; the prior will happily invent one. Check connectivity before fitting, and seed cross-pool battles if the comparison matters.</p>
+
+<h2 id="step-8">Step 8 — Break it: rock-paper-scissors<a class="anchor" href="#step-8">#</a></h2>
+<p>Bradley–Terry assumes one number per model, which forces transitivity: if A is favoured over B and B over C, A must be favoured over C, by a determined amount. Real preferences violate this — model A writes better code, B writes better prose, C reasons better, and the "winner" depends on the prompt mix. The extreme case is a cycle: each of three models beats one rival 70% of the time and loses to the other 70% of the time.</p>
+<pre><code class="language-python"># An undefeated model: unregularised BT runs to infinity; a phantom prior tames it.
+A3, B3, W3 = [], [], []
+for j in (1, 2, 3):
+    A3 += [0] * 30; B3 += [j] * 30; W3 += [1.0] * 30
+for x, y in [(1, 2), (2, 3), (3, 1)]:
+    A3 += [x] * 20; B3 += [y] * 20; W3 += [1.0] * 12 + [0.0] * 8
+for prior in (0.0, 0.5, 1.0, 5.0):
+    e = fit_bt(np.array(A3), np.array(B3), np.array(W3), k=4, prior=prior)
+    print(f&quot;prior {prior}: champion {e[0]:.0f}, others {np.round(e[1:]).astype(int)}&quot;)
+
+# Rock-paper-scissors: BT must flatten a cycle it cannot represent.
+n = 9000
+a = rng.integers(0, 3, n); b = rng.integers(0, 3, n); m = a != b; a, b = a[m], b[m]
+pp = np.array([0.7 if (x, y) in {(0, 1), (1, 2), (2, 0)} else 0.3 for x, y in zip(a, b)])
+w = rng.random(len(a)) &lt; pp
+e = fit_bt(a, b, w.astype(float), k=3)
+print(&quot;RPS ratings:&quot;, np.round(e).astype(int), &quot;(each model really wins 70% vs one rival, 30% vs the other)&quot;)</code></pre>
+<p>The fit returns 1005, 994, 1001 — three identical models. That is the <i>correct</i> Bradley–Terry answer and a completely wrong description of the world: every pairwise matchup is a 70/30 blowout, and the single-number model averages the cycle away. The defence is diagnostics, not a fancier default model. After fitting, compare observed versus predicted win rates for every pair with enough battles; large, systematic residuals — especially a consistent cycle — mean the field has structure one number cannot hold, and the honest outputs are per-category leaderboards (code, prose, reasoning) or a model with prompt-category interactions. A single rating is a compression. Check what it threw away.</p>
+
+<h2 id="which-approach">Which approach should you use?<a class="anchor" href="#which-approach">#</a></h2>
+<ul>
+<li><b>Raw win rate</b> — only when every model faced the same opponents in the same proportions (a true round-robin, or the same fixed prompt set scored pass/fail). The moment schedules differ, it ranks the schedule. Our rigged arena: fifth-best model ranked second.</li>
+<li><b>Online Elo</b> — live displays and streaming feeds where the number should move as votes land and nobody will audit it. Never for published rankings or decisions: identical battles in different orders moved ratings by SD 23.6–50.1 points depending on K.</li>
+<li><b>Bradley–Terry (batch, MM or logistic regression)</b> — the default for any leaderboard, model selection, or judge-based eval with pairwise outcomes. Order-free, schedule-correct, and one covariate away from style/position/judge adjustment. Budget ~1,000 battles per model to resolve 40-point gaps, ~400 for coarse tiers, and always publish bootstrap intervals.</li>
+<li><b>Davidson / extended Bradley–Terry</b> — when ties are frequent and informative and you need them modelled rather than dropped; and per-category fits when residual diagnostics show cycles or category structure a single number is hiding.</li>
+</ul>
+
+<h2 id="takeaway">The takeaway<a class="anchor" href="#takeaway">#</a></h2>
+<p>Ranking models from pairwise battles is a statistics problem wearing a spreadsheet's clothes. Win rate fails the moment matchmaking is uneven — in our 8,000-battle arena it put the fifth-best model second — while Bradley–Terry, twenty lines of NumPy and a 1952 idea, recovered the exact order at 9.8 points RMSE and told us its own uncertainty (±13–19 points by bootstrap). The surrounding discipline matters as much as the fit: online Elo grades the order battles arrived in (SD up to 50.1 points on identical data), 100 battles per model cannot order neighbours 40 points apart (78.1% correct) while 1,000 can (99.6%), half-win ties shrink a true 300-point spread to 150 at a 47.7% tie rate, an unmodelled verbosity confound inflates a weak model by 63 points until one covariate removes it, an undefeated model needs a disclosed prior, and a rock-paper-scissors cycle flattens to three identical ratings unless you check pairwise residuals. Fit the batch model, publish the intervals, log the confounds, and check what the single number threw away. Your leaderboard will finally be ranking the models.</p>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="bradley-terry-llm-arena-ranking-measured-tutorial"></div><div class="comments" data-comments="bradley-terry-llm-arena-ranking-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/conformal-prediction-coverage-guarantee-measured-tutorial/"><span class="chip">Tutorials</span><h3>Your model says 92% confident. Conformal prediction makes it prove it — measured end to end</h3><div class="meta">December 13, 2026 &middot; 15 min read</div></a><a class="rel-card" href="/articles/minhash-lsh-near-duplicate-dedupe-measured-tutorial/"><span class="chip">Tutorials</span><h3>Your RAG corpus is full of near-duplicates: MinHash + LSH dedupe from scratch, measured end to end</h3><div class="meta">December 13, 2026 &middot; 14 min read</div></a><a class="rel-card" href="/articles/evret-rag-retriever-evaluation-ir-metrics-tutorial/"><span class="chip">Tutorials</span><h3>Stop blaming the model: evaluate your RAG retriever with Evret’s no-LLM IR metrics</h3><div class="meta">November 28, 2026 &middot; 21 min read</div></a><a class="rel-card" href="/articles/dspy-prompt-optimization-tutorial/"><span class="chip">Tutorials</span><h3>Stop hand-tuning prompts: build and optimize an LLM program with DSPy</h3><div class="meta">September 26, 2026 &middot; 12 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>How many battles do you need to rank LLM models reliably?</h3><p>It depends on the gap you need to resolve. In simulations with 10 models whose neighbours are 40 Elo points apart, about 100 battles per model ordered adjacent models correctly only 78.1% of the time (RMSE 36.4 points), about 400 per model reached 93.3% (RMSE 17.7), and about 1,000 per model reached 99.6% (RMSE 11.2). Resolving 20-point gaps at the same confidence takes roughly four times as many battles. Below a few hundred battles per model, publish tiers with bootstrap intervals rather than ranks.</p><h3>Is Bradley–Terry the same as Elo?</h3><p>They share the win-probability curve — a 100-point gap means the favourite wins about 64% of battles — but differ in estimation. Online Elo updates ratings battle by battle, so final ratings depend on the order battles were processed: shuffling the same 8,000 battles moved ratings with a standard deviation of 23.6 points at K=8 and 50.1 points at K=32. Bradley–Terry fits all strengths at once by maximum likelihood, is order-free, and in the same arena recovered true ratings with 9.8 points RMSE. Arena-style LLM leaderboards moved from online Elo to Bradley–Terry for exactly this reason.</p><h3>How should ties be handled in a Bradley–Terry ranking?</h3><p>Dropping ties is unbiased under the Davidson tie model and recovered a true 300-point top-to-bottom spread as 308, 286 and 304 at tie rates of 18.2%, 31.1% and 47.7%. Counting a tie as half a win for each side systematically shrinks every gap: the same spreads came out as 244, 192 and 150. If ties carry information you need, fit the Davidson extension with an explicit tie parameter instead of the half-win convention, and never switch conventions between leaderboard versions without saying so.</p><h3>What breaks Bradley–Terry rankings?</h3><p>Three things measured here: an undefeated model has no finite maximum-likelihood rating (a weak phantom-opponent prior prices it sanely — 1593 at prior 0.5 in our test); disconnected pools that never battle each other have no identified relative rating; and non-transitive preferences, such as a rock-paper-scissors cycle where each model beats one rival 70% of the time, flatten to identical ratings. The defence is diagnostics: compare observed versus predicted win rates per pair, and use per-category leaderboards when residuals show structure one number cannot hold.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="https://elote.mcginniscommawill.com/rating_systems/bradley_terry.html" rel="nofollow">elote documentation — Bradley–Terry model: MM update of Hunter (2004), phantom-opponent regularization, ties as half wins</a></li><li><a href="https://ellakaye.github.io/BradleyTerryScalable/articles/BradleyTerryScalable.html" rel="nofollow">BradleyTerryScalable vignette — model definition, comparison graph, Ford strong-connectivity condition for a finite MLE, MM algorithm</a></li><li><a href="https://www.utilix.tech/blog/how-lmarena-leaderboard-ranks-models-bradley-terry-style-control" rel="nofollow">How the LMArena leaderboard ranks models — Bradley–Terry fit as logistic regression, score-gap win rates, bootstrap intervals, style control covariates</a></li></ul></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
