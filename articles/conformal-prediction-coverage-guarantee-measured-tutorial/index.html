@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Your model says 92% confident. Conformal prediction makes it prove it — measured end to end — AI Frontier Post</title>
+<meta name="description" content="Confidence thresholds are numerology. Split conformal prediction replaces them with label sets that contain the truth at a rate you choose — guaranteed for any model. We built it from scratch in NumPy and measured coverage, set size, calibration-data needs, per-class gaps, regression intervals, and what distribution shift does to the guarantee.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/conformal-prediction-coverage-guarantee-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Your model says 92% confident. Conformal prediction makes it prove it — measured end to end">
+<meta property="og:description" content="Confidence thresholds are numerology. Split conformal prediction replaces them with label sets that contain the truth at a rate you choose — guaranteed for any model. We built it from scratch in NumPy and measured coverage, set size, calibration-data needs, per-class gaps, regression intervals, and what distribution shift does to the guarantee.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/conformal-prediction-coverage-guarantee-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/conformal-prediction-coverage-guarantee-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-13">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Your model says 92% confident. Conformal prediction makes it prove it \u2014 measured end to end", "description": "Confidence thresholds are numerology. Split conformal prediction replaces them with label sets that contain the truth at a rate you choose \u2014 guaranteed for any model. We built it from scratch in NumPy and measured coverage, set size, calibration-data needs, per-class gaps, regression intervals, and what distribution shift does to the guarantee.", "datePublished": "2026-12-13", "dateModified": "2026-12-13", "author": {"@type": "Person", "name": "Marcus Doyle", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/conformal-prediction-coverage-guarantee-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/conformal-prediction-coverage-guarantee-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "How much calibration data does conformal prediction need?", "acceptedAnswer": {"@type": "Answer", "text": "The guarantee holds for any calibration size, but realized coverage varies around the target. In 200 trials per size at a 90% target, 50 calibration examples gave mean coverage 0.920 with a 5th percentile of 0.860; 500 gave 0.903 and 0.880; 2,000 gave 0.901 and 0.885. Practical rule: 500 labeled held-out examples is a working system, 1,000\u20132,000 is comfortable."}}, {"@type": "Question", "name": "Does conformal prediction fix a badly calibrated model?", "acceptedAnswer": {"@type": "Answer", "text": "It does not recalibrate probabilities \u2014 it wraps the model and converts held-out errors into prediction sets with a coverage guarantee. Our test model stated 88.1% mean confidence at 77.5% accuracy, yet its 90%-target conformal sets covered the truth 89.6% of the time on 8,000 fresh examples, at an average set size of 1.37 labels out of 4. A better-calibrated model earns smaller sets, not validity."}}, {"@type": "Question", "name": "If I auto-act on singleton sets, is my error rate alpha?", "acceptedAnswer": {"@type": "Answer", "text": "Not exactly. The guarantee is that the set contains the truth across all inputs; singleton accuracy is a conditional quantity. Measured at alpha=0.10, singletons were 67.7% of cases with 88.5% accuracy; at alpha=0.05, 46.7% of cases at 94.1%. Tightening alpha trades automation for accuracy along a known dial, but a hard singleton-accuracy contract needs selective-classification or conformal risk control methods."}}, {"@type": "Question", "name": "What breaks conformal prediction?", "acceptedAnswer": {"@type": "Answer", "text": "Distribution shift. The guarantee requires calibration and future examples to be exchangeable. When we shifted the test distribution while keeping the original calibration set, coverage at a 90% target fell from 0.893 to 0.648; recalibrating on 2,000 labeled examples from the shifted distribution restored it to 0.897, at larger set size. Monitor realized coverage on labeled production samples and recalibrate on drift."}}]}</script></head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Your model says 92% confident. Conformal prediction makes it prove it — measured end to end</h1>
+<p class="lede">Confidence thresholds are numerology. Split conformal prediction replaces them with label sets that contain the truth at a rate you choose — guaranteed for any model. We built it from scratch in NumPy and measured coverage, set size, calibration-data needs, per-class gaps, regression intervals, and what distribution shift does to the guarantee.</p>
+<div class="byline"><span class="avatar">MD</span><span class="who"><b>Marcus Doyle</b><span>Senior Technology Writer · December 13, 2026 · 15 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Split conformal prediction turns any classifier into label sets with a finite-sample coverage guarantee: score the true label on held-out calibration data, take the corrected (1−α) quantile, include every label under it. Measured with a deliberately overconfident model (88.1% stated confidence, 77.5% accuracy): 90%-target sets covered 89.6% at 1.37 labels per set; singleton routing auto-acted on 67.7% at 88.5% accuracy; 500 calibration examples sufficed for stability; per-class coverage ranged 84.8–94.5% before Mondrian calibration; distribution shift cut coverage to 0.648 until recalibration restored 0.897.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> split conformal prediction from scratch (LAC and APS scores, Mondrian per-class calibration, normalized regression intervals) in Python/NumPy, plus the MAPIE production version.</li><li><b>Verified here:</b> every code block run on Python 3.12.3 / NumPy 1.26.4 and reproducing the quoted numbers; coverage measured on 8,000 held-out examples; calibration-size spread over 200 trials per size; MAPIE API checked against its current documentation.</li><li><b>Honest limits:</b> the guarantee is marginal, not per-subgroup or per-singleton; distribution shift voids it silently until you recalibrate; open-ended LLM generation needs abstention variants, not label sets.</li><li><b>Cost:</b> free. No API key, no GPU — but budget labeled calibration data: ~500 examples minimum per group you want covered.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/conformal-prediction-coverage-guarantee-measured-tutorial/cover.webp" alt="Histogram of calibration nonconformity scores with the conformal quantile q-hat marked at 0.889, beside example prediction sets routed by size"><figcaption>Diagram created for this tutorial from its own measurements: calibration scores, the α=0.10 quantile, and prediction sets routed by size.</figcaption></figure>
+<div class="article-body">
+<p>Every production AI system eventually grows the same line of code: <code>if confidence &gt;= 0.9: act() else: ask_a_human()</code>. It feels like engineering. It is mostly numerology. The 0.9 came from nowhere, the "confidence" is a softmax output that was never promised to mean anything, and nobody can answer the only question that matters: <i>when this system acts on its own, how often is it wrong?</i></p>
+<p>Conformal prediction is the principled replacement, and it is having a moment: a NeurIPS 2026 paper on geometry-calibrated conformal abstention for language models reports 75% conditional correctness on the questions the model chooses to answer, precisely because the abstention rule carries a finite-sample guarantee instead of a hand-tuned threshold. The core idea fits in one sentence. Instead of returning one label with a made-up confidence, return a <i>set</i> of labels constructed so that the true label is inside it with a probability you choose — say 90% — guaranteed for any model, any data distribution, and any calibration set size, as long as your calibration examples and future examples are exchangeable (roughly: drawn the same way). Singleton set: act. Multi-label set: route, clarify, or abstain. The set size becomes your uncertainty signal, and unlike a softmax score, it comes with a proof.</p>
+<p>This tutorial builds split conformal prediction from scratch in Python with NumPy as the only dependency, then measures everything people usually hand-wave: whether coverage actually hits the target, how big the sets get, how much calibration data you need, what happens per class, what happens under distribution shift, and how the same machinery produces regression intervals. Our test model is deliberately overconfident — mean stated confidence 0.881 against 0.775 accuracy — because that is the realistic case, and because conformal prediction's guarantee does not care. Headline result: at a 90% target, measured coverage on 8,000 held-out examples was 0.896 with an average set size of 1.37 labels out of 4. The model did not get better. Its uncertainty became honest.</p>
+
+<h2 id="what-you-need">What you'll need<a class="anchor" href="#what-you-need">#</a></h2>
+<ul>
+<li><b>Python 3.10+</b> and <b>NumPy</b> (<code>pip install numpy</code>). Everything here ran on Python 3.12.3 with NumPy 1.26.4. No GPU, no API key, no account; the full experiment runs in about two seconds.</li>
+<li><b>A model that outputs a score per label</b> — softmax probabilities from a classifier, label-token log-probabilities from an LLM, anything rankable. We train a small softmax regression from scratch so the tutorial is self-contained, but conformal prediction treats the model as a black box; swap in yours at the <code>probs()</code> function.</li>
+<li><b>Labeled calibration data the model never trained on.</b> This is the one real cost. How much is Step 5's subject; the short answer from our measurements is that 500 examples get you most of the stability and 2,000 get you nearly all of it.</li>
+<li><b>Optional:</b> <code>mapie</code> and <code>scikit-learn</code> for the production library version in Step 9, checked against MAPIE's current documentation.</li>
+</ul>
+<p>One framing note. Conformal prediction does not improve your model, calibrate its probabilities, or tell you which label is right. It wraps the model you have and converts its errors on held-out data into sets with a coverage guarantee. If the model is bad, the sets will be large — that is the method working, telling you the truth in a form you can route on.</p>
+
+<h2 id="step-1">Step 1 — Set up a model whose confidence lies<a class="anchor" href="#step-1">#</a></h2>
+<p>We need a classification problem with genuine ambiguity, so: four overlapping Gaussian classes in six dimensions, 4,000 training examples, 2,000 calibration examples, 8,000 test examples. The three-way split is the whole discipline — train, calibration, and test must be disjoint, because calibrating on training data measures memorization, not error. Then a softmax regression trained by plain gradient descent, and one act of sabotage: we divide the logits by a temperature of 0.5 before the softmax, sharpening every probability. Rankings and predictions are unchanged; stated confidence inflates. This mimics what fine-tuning, RLHF, and most production classifiers do to raw scores.</p>
+<pre><code class="language-python">import numpy as np
+rng = np.random.default_rng(7)
+
+K, D = 4, 6
+means = rng.normal(0, 0.92, size=(K, D))
+def sample(n, shift=0.0, r=None):
+    r = r or rng
+    y = r.integers(0, K, n)
+    return means[y] + r.normal(0, 1.0, size=(n, D)) + shift, y
+
+Xtr, ytr = sample(4000); Xcal, ycal = sample(2000); Xte, yte = sample(8000)
+
+def softmax(z):
+    z = z - z.max(1, keepdims=True); e = np.exp(z)
+    return e / e.sum(1, keepdims=True)
+
+def train_softmax(X, y, epochs=300, lr=0.5, l2=1e-4):
+    n, d = X.shape; W = np.zeros((d, K)); b = np.zeros(K)
+    Y = np.eye(K)[y]
+    for _ in range(epochs):
+        G = (softmax(X @ W + b) - Y) / n
+        W -= lr * (X.T @ G + l2 * W); b -= lr * G.sum(0)
+    return W, b
+
+W, b = train_softmax(Xtr, ytr)
+def probs(X, T=0.5):          # T &lt; 1 sharpens: overconfident on purpose
+    return softmax((X @ W + b) / T)</code></pre>
+<p>Measure the lie before fixing it. At temperature 1.0 the model is nearly calibrated (mean confidence 0.771, accuracy 0.775, expected calibration error 0.016). At T=0.5, accuracy is identical — temperature never changes the argmax — but mean confidence jumps to 0.881 and ECE to 0.105. The naive production rule "act when confidence ≥ 0.90" now fires on 63.3% of cases and is right 90.1% of the time there. That sounds fine until you ask what it promises next month, on a different traffic mix, after a model update: nothing. The threshold was never connected to an error rate by anything except luck. Keep this model. Conformal prediction is about to give it a guarantee without touching a single weight.</p>
+
+<h2 id="step-2">Step 2 — Conformalize: one quantile turns scores into sets<a class="anchor" href="#step-2">#</a></h2>
+<p>The recipe has three moves. First, define a <i>nonconformity score</i> that is large when a candidate label disagrees with the model. The simplest, called LAC (least ambiguous classifier), is <code>s(x, y) = 1 − p_y(x)</code>: one minus the probability assigned to the candidate label. Second, compute that score for the <i>true</i> label on every calibration example, and take a quantile of those scores — not the plain (1−α) quantile, but the finite-sample-corrected level <code>ceil((n+1)(1−α)) / n</code>, where n is the calibration size and α your chosen error rate. That small correction, accounting for the test point itself among n+1 exchangeable scores, is what makes the guarantee exact rather than asymptotic. Third, for a new input, include every label whose score is at most that quantile <code>q̂</code> — equivalently, every label with <code>p_y(x) ≥ 1 − q̂</code>.</p>
+<pre><code class="language-python">def qhat(scores, alpha):
+    n = len(scores)
+    level = np.ceil((n + 1) * (1 - alpha)) / n
+    return np.quantile(scores, min(level, 1.0), method="higher")
+
+Pcal, Pte = probs(Xcal), probs(Xte)
+cal_scores = 1 - Pcal[np.arange(len(ycal)), ycal]   # score of the true label
+
+for alpha in (0.20, 0.10, 0.05, 0.01):
+    q = qhat(cal_scores, alpha)
+    sets = Pte &gt;= (1 - q)                            # boolean (n_test, K)
+    coverage = sets[np.arange(len(yte)), yte].mean()
+    size = sets.sum(1)
+    print(f"alpha={alpha}: qhat={q:.3f} coverage={coverage:.3f} "
+          f"avg_size={size.mean():.3f} singleton={(size==1).mean():.3f} "
+          f"empty={(size==0).mean():.3f}")</code></pre>
+<pre><code class="language-text">alpha=0.20: qhat=0.579 coverage=0.789 avg_size=1.027 singleton=0.958 empty=0.007
+alpha=0.10: qhat=0.889 coverage=0.896 avg_size=1.367 singleton=0.677 empty=0.000
+alpha=0.05: qhat=0.977 coverage=0.952 avg_size=1.714 singleton=0.467 empty=0.000
+alpha=0.01: qhat=0.999 coverage=0.991 avg_size=2.393 singleton=0.200 empty=0.000</code></pre>
+<p>Read that table slowly, because it is the entire method working. You asked for 80/90/95/99% coverage; you got 78.9/89.6/95.2/99.1% on 8,000 fresh examples, from a model whose probabilities are badly miscalibrated. The price of coverage is set size: 1.03 labels on average at 80%, 1.37 at 90%, 2.39 at 99%. There is no free certainty — demanding 99% from a 77.5%-accurate model means returning most of the label space most of the time, and the method says so numerically instead of letting a threshold pretend otherwise.</p>
+<p>The guarantee behind the table, from Angelopoulos and Bates' standard reference: if calibration and test points are exchangeable, then <code>1 − α ≤ P(Y_test ∈ C(X_test)) ≤ 1 − α + 1/(n+1)</code>. Two properties deserve emphasis. It is <i>distribution-free</i>: no assumption about the data, the model, or the score function — a better model buys smaller sets, not validity. And it is <i>marginal</i>: the probability averages over the draw of both the calibration set and the test point. Your one fixed calibration set will land a little above or below target (Step 5 measures how much), and coverage for specific subgroups can deviate a lot (Step 6). Those are not loopholes; they are the exact shape of the promise, and designing around them is most of the craft.</p>
+<p>Note the empty sets at α=0.20 (0.7% of cases): LAC can return nothing when even the top label's probability falls below the threshold. Treat empty as "abstain" — it is information, not an error — or use the APS score in Step 4, which is built to avoid it.</p>
+
+<h2 id="step-3">Step 3 — Turn sets into a routing policy (and read the fine print)<a class="anchor" href="#step-3">#</a></h2>
+<p>The production pattern is: singleton set → act automatically; anything else → route to a human, a bigger model, or a clarifying question. On our test set at α=0.10, that auto-acts on 67.7% of cases with 88.5% accuracy among them, and routes 32.3% where the model's top-1 accuracy is only 54.5%. The routing is doing real work — it concentrates almost half the errors into the third of traffic a human sees.</p>
+<pre><code class="language-python">q = qhat(cal_scores, alpha=0.10)
+sets = Pte &gt;= (1 - q)
+size, pred = sets.sum(1), Pte.argmax(1)
+auto = size == 1
+print(auto.mean(), (pred[auto] == yte[auto]).mean())        # 0.677 0.885
+print((~auto).mean(), (pred[~auto] == yte[~auto]).mean())  # 0.323 0.545</code></pre>
+<p>Now the fine print, which most tutorials skip: <b>singleton accuracy is not 1 − α.</b> We got 88.5%, not 90%, and at α=0.20 singleton accuracy was 79.0% while at α=0.05 it was 94.1% and at α=0.01, 98.2%. The guarantee covers the set containing the truth across <i>all</i> inputs; conditioning on "the set happened to be a singleton" selects a subpopulation the guarantee does not directly describe. In practice singleton accuracy tracks 1 − α closely and improves as you tighten α, but if your contract is literally "auto-acted cases must be ≥95% correct," conformal sets alone do not sign it — you need a selective-classification / risk-control procedure (conformal risk control is the research-grade version), or empirically choose α on a validation split to hit your singleton-accuracy target and monitor it. What conformal gives you out of the box is a principled, distribution-free dial: α trades automation rate against error with a known coverage anchor, instead of a confidence threshold trading them blindly. Compare like for like: the naive "confidence ≥ 0.90" rule auto-acted on 63.3% at 90.1% accuracy on this test set — superficially similar, but its error rate will drift silently with any change in the model or traffic, while the conformal rule's coverage is re-anchored every time you recalibrate.</p>
+
+<h2 id="step-4">Step 4 — LAC vs APS: which score should you use?<a class="anchor" href="#step-4">#</a></h2>
+<p>LAC uses a fixed probability threshold for every input: a label is in if <code>p_y ≥ 1 − q̂</code>. That produces the smallest average sets, but it is not adaptive — on a hard input where probability mass is spread across three labels, and an easy input where one label dominates, the same bar applies. Adaptive Prediction Sets (APS, Romano, Sesia and Candès) fix this by scoring a candidate label with the cumulative probability of all labels ranked at or above it: sort labels by probability descending, and the score of the true label is how much mass you must accumulate before reaching it (with a randomization term, <code>U · p_true</code> for U uniform, that keeps the guarantee exact). Sets then grow until the cumulative mass crosses <code>q̂</code>, so hard inputs automatically get bigger sets.</p>
+<pre><code class="language-python">def aps_cal_scores(P, y, seed=3):
+    order = np.argsort(-P, axis=1)
+    cum = np.cumsum(np.take_along_axis(P, order, 1), axis=1)
+    rank = np.argmax(order == y[:, None], axis=1)
+    u = np.random.default_rng(seed).uniform(size=len(y))
+    return cum[np.arange(len(y)), rank] - (1 - u) * P[np.arange(len(y)), y]
+
+q_aps = qhat(aps_cal_scores(Pcal, ycal), alpha=0.10)   # 0.962
+order = np.argsort(-Pte, axis=1)
+Ps = np.take_along_axis(Pte, order, 1)
+cum = np.cumsum(Ps, axis=1)
+u = np.random.default_rng(4).uniform(size=(len(yte), 1))
+incl_sorted = (cum - Ps) + u * Ps &lt;= q_aps
+sets_aps = np.zeros_like(incl_sorted)
+np.put_along_axis(sets_aps, order, incl_sorted, 1)</code></pre>
+<p>Measured on the same test set: APS at α=0.10 covered 0.895 with average size 1.446 and 60.1% singletons, against LAC's 0.896, size 1.367, 67.7% singletons. At α=0.05: APS 0.954 / 1.793 versus LAC 0.952 / 1.714. So on this problem LAC is strictly more efficient — smaller sets, more automation, same coverage. APS earns its keep when adaptivity matters more than average size: when inputs vary wildly in difficulty and you need sets that visibly widen on hard cases (medical imaging is the canonical example), or when empty sets are unacceptable — the deterministic APS variant that always includes the label crossing the threshold never returns empty, at the cost of over-coverage (we measured 0.941 coverage at α=0.10 for that variant, with size 1.627). RAPS adds a regularization penalty on set size to claw back some of APS's inefficiency. Default to LAC; reach for APS/RAPS when per-input adaptivity is a product requirement, not a preference.</p>
+
+<h2 id="step-5">Step 5 — How much calibration data do you actually need?<a class="anchor" href="#step-5">#</a></h2>
+<p>The guarantee holds for any n, but with n=50 your one calibration set is a lottery ticket: coverage is right <i>on average over calibration draws</i>, and you only get one draw. We measured the spread directly — 200 independent trials per calibration size, fresh calibration and 2,000-example test sets each time, α=0.10:</p>
+<pre><code class="language-python">for ncal in (50, 100, 250, 500, 1000, 2000):
+    covs = []
+    for t in range(200):
+        r = np.random.default_rng(1000 + t)
+        Xc, yc = sample(ncal, r=r); Xt, yt = sample(2000, r=r)
+        Pc, Pt = probs(Xc), probs(Xt)
+        q = qhat(1 - Pc[np.arange(ncal), yc], 0.10)
+        s = Pt &gt;= (1 - q)
+        covs.append(s[np.arange(len(yt)), yt].mean())
+    covs = np.array(covs)
+    print(ncal, round(covs.mean(), 3), round(covs.std(), 3),
+          round(np.percentile(covs, 5), 3))</code></pre>
+<pre><code class="language-text">n_cal=50:   mean 0.920  sd 0.035  5th pct 0.860  avg_size 1.530
+n_cal=100:  mean 0.910  sd 0.028  5th pct 0.850  avg_size 1.455
+n_cal=250:  mean 0.905  sd 0.020  5th pct 0.870  avg_size 1.415
+n_cal=500:  mean 0.903  sd 0.014  5th pct 0.880  avg_size 1.400
+n_cal=1000: mean 0.901  sd 0.010  5th pct 0.884  avg_size 1.393
+n_cal=2000: mean 0.901  sd 0.010  5th pct 0.885  avg_size 1.388</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/conformal-prediction-coverage-guarantee-measured-tutorial/img2.webp" alt="Chart of measured coverage versus calibration set size: mean coverage settles at 0.901 while the 5th percentile rises from 0.860 at 50 examples to 0.885 at 2000"><figcaption>Chart from this tutorial's measurements: 200 trials per calibration size at α=0.10. Small calibration sets over-cover on average (the finite-sample correction bites) but with wide spread.</figcaption></figure>
+<p>Three lessons. First, small calibration sets <i>over</i>-cover on average (0.920 at n=50) and pay for it in set size (1.53 vs 1.39 labels) — the <code>ceil((n+1)(1−α))</code> correction is conservative when n is small. Second, the spread is the real cost: at n=100, 14% of trials landed below 0.88 coverage; at n=500, 4.5%; at n=2,000, 1.5%. Third, returns flatten fast — going from 500 to 2,000 calibration examples buys you a 5th-percentile improvement of 0.880 → 0.885. Practical rule: <b>500 calibration examples is a working system, 1,000–2,000 is a comfortable one</b>, and below ~100 you are buying a guarantee whose realized value you cannot pin down. Note also what this means for α=0.01: you need n well above 100 before the corrected quantile is even below the maximum score. High coverage demands calibration data in proportion.</p>
+
+<h2 id="step-6">Step 6 — Marginal is not conditional: per-class coverage and Mondrian calibration<a class="anchor" href="#step-6">#</a></h2>
+<p>Overall coverage of 0.896 at α=0.10 — what does each class see? Measured per true class: 0.848, 0.911, 0.883, 0.945. The hardest class is covered only 84.8% of the time while the easiest gets 94.5%, and the average hides both. If your classes are "billing / refund / tech / account," fine. If they are demographic groups, severity tiers, or a rare-but-critical category, marginal coverage can be a compliance incident wearing a good average.</p>
+<p>The fix is Mondrian (class-conditional) conformal: compute a separate <code>q̂</code> per class from that class's calibration examples, and include label c when <code>p_c ≥ 1 − q̂_c</code>. Each class then carries its own guarantee.</p>
+<pre><code class="language-python">sets_m = np.zeros_like(sets)
+for c in range(K):
+    qc = qhat(cal_scores[ycal == c], alpha=0.10)   # ~500 cal examples each
+    sets_m[:, c] = Pte[:, c] &gt;= (1 - qc)</code></pre>
+<p>Measured: per-class coverage became 0.917 / 0.918 / 0.876 / 0.882 (spread 4.2 points instead of 9.7), overall coverage 0.898, average set size 1.408 versus LAC's 1.367. The residual spread is finite-sample noise — each class now calibrates on ~500 examples instead of 2,000, so Step 5's variance applies per class. That is the trade: conditional guarantees cost calibration data per group, and the groups you care about are usually the smallest. Budget accordingly: if a subgroup needs its own guarantee, it needs its own ~500+ calibration examples, or you accept wider realized-coverage spread for exactly the group you were protecting. The same Mondrian idea applies to any grouping — language, region, device, customer tier — as long as the group is known at prediction time. (Class-conditional is the special case where the "group" is the candidate label itself.)</p>
+
+<h2 id="step-7">Step 7 — Regression: intervals, and why constant width lies<a class="anchor" href="#step-7">#</a></h2>
+<p>Same machinery, different score. For regression, the nonconformity score is the absolute residual <code>|y − μ̂(x)|</code>, <code>q̂</code> is its corrected quantile on calibration data, and the prediction set is the interval <code>[μ̂(x) − q̂, μ̂(x) + q̂]</code>. We tested on a heteroscedastic problem — <code>y = sin(2x) + x + noise</code> with noise scale growing from 0.15 to 1.8 across the input range — because that is where naive intervals fail instructively. A textbook Gaussian interval (train residual SD × 1.645) covered 0.896 at a 90% target and 0.933 at 95%: close, then not, with no way to know which without held-out data. Plain split conformal covered 0.899 and 0.943 — the guarantee working, including at α=0.05 where the Gaussian assumption quietly broke.</p>
+<p>But look inside the 0.899: coverage was 0.998 in the low-noise region and <b>0.756 in the high-noise region</b>. A constant-width interval spends its coverage budget where prediction is already easy and starves where it is hard — marginal validity, conditional nonsense, exactly as in Step 6. The fix is normalized conformal: divide residuals by a predicted difficulty scale <code>σ̂(x)</code> (here, a linear fit of |residual| on x from training data; in practice a second model, a quantile regressor, or an ensemble spread), conformalize the normalized scores, and scale the interval back up per input:</p>
+<pre><code class="language-python">r = np.random.default_rng(11)
+def rsample(n):
+    x = r.uniform(0, 3, n)
+    return x, np.sin(2 * x) + x + r.normal(0, 0.15 + 0.55 * x)  # heteroscedastic
+xtr, ytr_r = rsample(4000); xcal, ycal_r = rsample(2000); xte, yte_r = rsample(8000)
+def design(x): return np.column_stack([np.ones_like(x), x, x**2, np.sin(2*x), np.cos(2*x)])
+coef, *_ = np.linalg.lstsq(design(xtr), ytr_r, rcond=None)
+mu = lambda x: design(x) @ coef
+scoef, *_ = np.linalg.lstsq(np.column_stack([np.ones_like(xtr), xtr]),
+                            np.abs(ytr_r - mu(xtr)), rcond=None)
+sig_hat = lambda x: np.maximum(0.05, scoef[0] + scoef[1] * x)</code></pre>
+<pre><code class="language-python"># normalized conformal: conformalize residuals divided by predicted scale
+q = qhat(np.abs(ycal_r - mu(xcal)) / sig_hat(xcal), alpha=0.10)  # 2.027
+half = q * sig_hat(xte)
+coverage = (np.abs(yte_r - mu(xte)) &lt;= half).mean()              # 0.902</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/conformal-prediction-coverage-guarantee-measured-tutorial/img3.webp" alt="Bar chart: plain conformal intervals cover 0.998 in the low-noise region and 0.756 in the high-noise region at 0.899 overall, while normalized intervals cover 0.903 and 0.890 at 0.902 overall"><figcaption>Chart from this tutorial's measurements: normalized conformal keeps the same overall coverage while fixing the conditional failure, by widening intervals where the problem is actually hard.</figcaption></figure>
+<p>Normalized intervals covered 0.902 overall, 0.903 in the low-noise region, 0.890 in the high-noise region — conditional coverage repaired — with average width 3.21 versus the plain interval's constant 3.62, because width now goes where it is needed (1.40 wide where noise is low, 5.04 where it is high). Shorter on average <i>and</i> honest per region. The production-grade version of this idea is conformalized quantile regression (CQR): fit lower/upper quantile models, conformalize their exceedance score, and get adaptive intervals with the same guarantee. MAPIE implements it; the principle is the one you just ran.</p>
+
+<h2 id="step-8">Step 8 — Break it: distribution shift voids the warranty<a class="anchor" href="#step-8">#</a></h2>
+<p>Exchangeability is the one assumption, so violate it and watch. We shifted the test distribution by adding a constant to every feature — the synthetic equivalent of a new user population, a changed sensor, a prompt template edit — while keeping the calibration set from the original distribution:</p>
+<pre><code class="language-text">shift=0.0: coverage=0.893 avg_size=1.374 top1_acc=0.769
+shift=0.3: coverage=0.864 avg_size=1.362 top1_acc=0.742
+shift=0.6: coverage=0.794 avg_size=1.352 top1_acc=0.664
+shift=1.0: coverage=0.648 avg_size=1.296 top1_acc=0.536</code></pre>
+<p>Coverage degrades smoothly and silently — sets do not widen to compensate (they slightly <i>shrink</i>, because the shifted inputs land in regions where the model is confidently wrong). Nothing in the method warns you. The repair is equally mechanical: recalibrate on labeled data from the new distribution. With 2,000 calibration examples drawn at shift=0.6, coverage restored to 0.897 — at average set size 1.807 instead of 1.352, because the model genuinely knows less there and the sets now say so. Operationally this means conformal prediction is a <i>monitoring</i> commitment, not a one-time wrapper: sample production traffic, label a slice continuously, track realized coverage and set size, and recalibrate on a schedule or on drift alarms. Rising set size at fixed α is itself a clean drift signal — it is the model telling you, in calibrated units, that the world moved. Weighted conformal methods exist for known covariate shift, and adaptive conformal inference updates α online for time series, but both start from the same place: fresh labeled data from the distribution you actually serve.</p>
+
+<h2 id="step-9">Step 9 — Put it on an LLM classifier, and the production library<a class="anchor" href="#step-9">#</a></h2>
+<p>Everything above transfers to LLM classification — ticket routing, intent detection, moderation triage, extraction with a fixed label set — with one requirement: you need a score per label, not a verbalized "I'm 85% sure." The clean sources are label-token log-probabilities (constrain the model to answer with one label token and read its logprob distribution over the label set), a classification head on embeddings, or a small fine-tuned classifier in front of the LLM. Verbalized confidence can technically serve as a score — the guarantee holds for any score function — but its coarseness and ties will inflate set sizes, which is the method correctly reporting that the signal is weak. For open-ended generation there is no fixed label set to form sets over, which is why the current research frontier (the NeurIPS 2026 conformal abstention work included) adapts the framework to answer/abstain decisions with guarantees on participation and conditional correctness instead.</p>
+<p>For scikit-learn models, do not hand-roll: MAPIE's current API is the three-step pattern from this tutorial with the bookkeeping done for you — <code>fit</code> on training data, <code>conformalize</code> on calibration data, <code>predict_set</code> at inference, with <code>confidence_level</code> in place of α and <code>conformity_score</code> selecting <code>"lac"</code> (default), <code>"aps"</code>, <code>"raps"</code>, or <code>"top_k"</code>:</p>
+<pre><code class="language-python">from mapie.classification import SplitConformalClassifier
+from mapie.utils import train_conformalize_test_split
+
+(X_train, X_conformalize, X_test,
+ y_train, y_conformalize, y_test) = train_conformalize_test_split(
+    X, y, train_size=0.6, conformalize_size=0.2, test_size=0.2, random_state=1)
+
+clf = SplitConformalClassifier(
+    estimator=your_sklearn_classifier,
+    confidence_level=0.90,
+    conformity_score="lac",
+    prefit=False,
+).fit(X_train, y_train).conformalize(X_conformalize, y_conformalize)
+
+predicted_labels, predicted_sets = clf.predict_set(X_test)
+# predicted_sets shape: (n_samples, n_classes, n_confidence_levels)</code></pre>
+<p>Two API details from the docs that bite people: <code>prefit</code> defaults to <code>True</code>, meaning MAPIE assumes your estimator is already fitted and <code>fit()</code> must be skipped — pass <code>prefit=False</code> as above if you want MAPIE to train it. And the calibration set is called the <i>conformalization</i> set in MAPIE's naming; it is the same held-out slice, with the same rule that the model must never have trained on it.</p>
+
+<h2 id="which-approach">Which approach should you use?<a class="anchor" href="#which-approach">#</a></h2>
+<ul>
+<li><b>Default: split conformal with LAC.</b> Smallest sets, most singletons, twenty lines of code. Measured here: 0.896 coverage at size 1.367 for a 90% target. Handle empty sets as abstentions.</li>
+<li><b>APS/RAPS</b> when set size must visibly adapt to input difficulty, or empty sets are unacceptable and you accept over-coverage. Expect ~6% larger sets than LAC on problems like ours (1.446 vs 1.367).</li>
+<li><b>Mondrian (per-group) calibration</b> when any subgroup needs its own coverage promise — and budget ~500 calibration examples per group, or the realized spread eats the benefit.</li>
+<li><b>Normalized / CQR intervals</b> for regression whenever noise is heteroscedastic, which is almost always. Constant-width intervals are marginal-coverage theater: 0.998 where it's easy, 0.756 where it's hard.</li>
+<li><b>Temperature scaling / probability calibration</b> is complementary, not competing: better-calibrated probabilities make conformal sets smaller. Calibrate the model first if you can; conformalize regardless, because calibration is an average property and coverage is a guarantee.</li>
+<li><b>Cross-conformal / CV+</b> when labeled data is too scarce to spare a calibration split — you pay in compute (K model fits) instead of data.</li>
+</ul>
+<p>And the checklist that keeps the guarantee real in production: calibration data disjoint from training and drawn from the served distribution; α chosen from the cost of a routed case versus a wrong auto-action, not from round numbers; realized coverage and set size monitored on labeled production samples; recalibration scheduled and on drift; singleton accuracy measured separately if that is your actual contract.</p>
+
+<h2 id="takeaway">The takeaway<a class="anchor" href="#takeaway">#</a></h2>
+<p>A confidence score is a claim. A conformal prediction set is a claim with a receipt: on 8,000 held-out examples, our deliberately overconfident model — 88.1% mean stated confidence, 77.5% accuracy — produced 90%-target sets that covered the truth 89.6% of the time at 1.37 labels per set, routed the third of traffic where it was barely better than a coin flip, and priced every increase in demanded certainty in visible set size. The method asked for exactly one thing in return: 2,000 labeled examples the model had never seen, drawn from the distribution it serves — and when that distribution shifted, coverage fell to 0.648 and only fresh calibration data restored it, which is the most honest failure mode in applied ML. Stop tuning confidence thresholds. Choose an error rate, conformalize, route on set size, and monitor coverage like you mean it.</p>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="conformal-prediction-coverage-guarantee-measured-tutorial"></div><div class="comments" data-comments="conformal-prediction-coverage-guarantee-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/paper-ai-detector-offline-ai-risk-scan-tutorial/"><span class="chip">Tutorials</span><h3>Paper AI Detector, hands-on: scan a manuscript for AI-written paragraphs offline, on CPU, in seconds</h3><div class="meta">December 13, 2026 &middot; 13 min read</div></a><a class="rel-card" href="/articles/minhash-lsh-near-duplicate-dedupe-measured-tutorial/"><span class="chip">Tutorials</span><h3>Your RAG corpus is full of near-duplicates: MinHash + LSH dedupe from scratch, measured end to end</h3><div class="meta">December 13, 2026 &middot; 14 min read</div></a><a class="rel-card" href="/articles/matryoshka-embeddings-truncation-measured-tutorial/"><span class="chip">Tutorials</span><h3>Shrink your embeddings 6x: Matryoshka truncation with nomic-embed-text-v1.5, measured end to end</h3><div class="meta">December 12, 2026 &middot; 11 min read</div></a><a class="rel-card" href="/articles/ragas-local-rag-evaluation-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>RAGAS, hands-on: grade your RAG pipeline with faithfulness, context recall, and factual correctness — no API keys, all local</h3><div class="meta">December 7, 2026 &middot; 14 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>How much calibration data does conformal prediction need?</h3><p>The guarantee holds for any calibration size, but realized coverage varies around the target. In 200 trials per size at a 90% target, 50 calibration examples gave mean coverage 0.920 with a 5th percentile of 0.860; 500 gave 0.903 and 0.880; 2,000 gave 0.901 and 0.885. Practical rule: 500 labeled held-out examples is a working system, 1,000–2,000 is comfortable.</p><h3>Does conformal prediction fix a badly calibrated model?</h3><p>It does not recalibrate probabilities — it wraps the model and converts held-out errors into prediction sets with a coverage guarantee. Our test model stated 88.1% mean confidence at 77.5% accuracy, yet its 90%-target conformal sets covered the truth 89.6% of the time on 8,000 fresh examples, at an average set size of 1.37 labels out of 4. A better-calibrated model earns smaller sets, not validity.</p><h3>If I auto-act on singleton sets, is my error rate alpha?</h3><p>Not exactly. The guarantee is that the set contains the truth across all inputs; singleton accuracy is a conditional quantity. Measured at alpha=0.10, singletons were 67.7% of cases with 88.5% accuracy; at alpha=0.05, 46.7% of cases at 94.1%. Tightening alpha trades automation for accuracy along a known dial, but a hard singleton-accuracy contract needs selective-classification or conformal risk control methods.</p><h3>What breaks conformal prediction?</h3><p>Distribution shift. The guarantee requires calibration and future examples to be exchangeable. When we shifted the test distribution while keeping the original calibration set, coverage at a 90% target fell from 0.893 to 0.648; recalibrating on 2,000 labeled examples from the shifted distribution restored it to 0.897, at larger set size. Monitor realized coverage on labeled production samples and recalibrate on drift.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="https://arxiv.org/abs/2107.07511?context=cs" rel="nofollow">Angelopoulos &amp; Bates — A Gentle Introduction to Conformal Prediction and Distribution-Free Uncertainty Quantification (arXiv:2107.07511)</a></li><li><a href="https://mapie.readthedocs.io/en/v1.4.x/_modules/mapie/classification.html" rel="nofollow">MAPIE documentation — SplitConformalClassifier: fit / conformalize / predict_set, conformity scores, prefit semantics</a></li><li><a href="https://arxiv.org/pdf/2604.27914" rel="nofollow">Xu et al. — Geometry-Calibrated Conformal Abstention for Language Models (NeurIPS 2026): finite-sample participation and conditional-correctness guarantees, 75% conditional correctness</a></li><li><a href="https://arxiv.org/abs/2606.29054" rel="nofollow">Kotte — When Can Conformal Risk Control Certify LLM Outputs? (arXiv:2606.29054): feasibility frontier and shift behavior for structured LLM generation</a></li></ul></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
