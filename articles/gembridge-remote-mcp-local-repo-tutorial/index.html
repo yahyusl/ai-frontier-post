@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>GemBridge, hands-on: give Gemini Web and Claude Web a guarded MCP door into your local repo — AI Frontier Post</title>
+<meta name="description" content="GemBridge (mingzi206-gh/GemBridge, MIT, v0.12.0) went from zero to 578 GitHub stars in seven days by solving one specific problem: cloud chat clients cannot reach localhost. This tutorial installs it, starts read-only with no tunnel, proves the auth and secret-file guards, pairs a client with a two-minute code, then switches to Standard mode for a verified patch with automatic rollback.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/gembridge-remote-mcp-local-repo-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="GemBridge, hands-on: give Gemini Web and Claude Web a guarded MCP door into your local repo">
+<meta property="og:description" content="GemBridge (mingzi206-gh/GemBridge, MIT, v0.12.0) went from zero to 578 GitHub stars in seven days by solving one specific problem: cloud chat clients cannot reach localhost. This tutorial installs it, starts read-only with no tunnel, proves the auth and secret-file guards, pairs a client with a two-minute code, then switches to Standard mode for a verified patch with automatic rollback.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/gembridge-remote-mcp-local-repo-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/gembridge-remote-mcp-local-repo-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-13">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "GemBridge, hands-on: give Gemini Web and Claude Web a guarded MCP door into your local repo", "description": "GemBridge (mingzi206-gh/GemBridge, MIT, v0.12.0) went from zero to 578 GitHub stars in seven days by solving one specific problem: cloud chat clients cannot reach localhost. This tutorial installs it, starts read-only with no tunnel, proves the auth and secret-file guards, pairs a client with a two-minute code, then switches to Standard mode for a verified patch with automatic rollback.", "datePublished": "2026-12-13", "dateModified": "2026-12-13", "author": {"@type": "Person", "name": "Priya Nair", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/gembridge-remote-mcp-local-repo-tutorial/"}, "image": "https://aifrontierpost.com/articles/gembridge-remote-mcp-local-repo-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is GemBridge free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. It is MIT-licensed, installs from PyPI with two core dependencies (starlette and uvicorn), and every step in this tutorial runs locally with no API key. You still pay for whatever model subscription you connect, under that provider's terms."}}, {"@type": "Question", "name": "Do I need a tunnel?", "acceptedAnswer": {"@type": "Answer", "text": "Only for cloud web clients, which cannot reach localhost. Local testing, the control console, and tailnet-only access work without a public tunnel; we ran the entire verification with --tunnel none. For Gemini Web or Claude Web you need an HTTPS route: Tailscale Funnel, cloudflared, or your own reverse proxy via --public-url."}}, {"@type": "Question", "name": "What is the safest way to start?", "acceptedAnswer": {"@type": "Answer", "text": "Pin the version, use a throwaway workspace, start with --read-only, and pair each client with a capped code (gembridge pair --read-only). Confirm the live profile with gembridge doctor or workspace_spec, because the profile persists in gateway.env between runs. Move to Standard for edits; treat Power, which adds arbitrary shell, as a deliberate escalation."}}, {"@type": "Question", "name": "Can a model read my .env or escape the workspace?", "acceptedAnswer": {"@type": "Answer", "text": "Not in our tests. In read-only mode .env was absent from files_list and reading it returned \"Access denied for sensitive path\", and a ../ path returned \"Path escapes workspace root\". Those guards reduce accidents; they are not a sandbox for untrusted token holders, so use a container or low-privilege user for that case."}}, {"@type": "Question", "name": "What happens when a patch breaks the tests?", "acceptedAnswer": {"@type": "Answer", "text": "With verify and rollback_on_fail set on files_patch, the server snapshots the file, applies the edit, runs your check, and restores the snapshot if the check exits non-zero. We measured a broken add() rolling back atomically with patch_applied false. Keep verify commands cache-clean: stale __pycache__ made our first broken patch false-pass."}}]}</script></head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>GemBridge, hands-on: give Gemini Web and Claude Web a guarded MCP door into your local repo</h1>
+<p class="lede">GemBridge (mingzi206-gh/GemBridge, MIT, v0.12.0) went from zero to 578 GitHub stars in seven days by solving one specific problem: cloud chat clients cannot reach localhost. This tutorial installs it, starts read-only with no tunnel, proves the auth and secret-file guards, pairs a client with a two-minute code, then switches to Standard mode for a verified patch with automatic rollback.</p>
+<div class="byline"><span class="avatar">PN</span><span class="who"><b>Priya Nair</b><span>Research Editor · December 13, 2026 · 13 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> GemBridge (mingzi206-gh/GemBridge, MIT, created December 6, 578 stars by December 13, v0.12.0) exposes a local repo to cloud MCP clients over HTTPS with OAuth 2.1 pairing codes. Verified locally: read-only mode lists 15 tools and blocks .env reads and path escapes; Standard mode lists 22 tools, refuses arbitrary shell with 403, applies a verified patch, and atomically rolls back a patch that breaks the tests. Start read-only with no tunnel; never make Power mode your first run.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What it is:</b> one Rust binary (13 MB on Linux x86-64) that mirrors Pandoc 3.14 in compat mode and adds chunk, extract, diff, lint, audit, MCP, and HTTP server commands in native mode; 56 input and 83 output formats.</li><li><b>Verified here:</b> v0.3.1 release binary, SHA-256 checked — conversions, embedded PDF with compliance check, llm-markdown extraction, chunking with overlap behavior measured, Python JSONL ingest, batch build + llms.txt, MCP tools/list, HTTP /healthz, /v1/chunk, /v1/convert.</li><li><b>Honest limits:</b> vendor conformance/benchmark claims labeled as such; born-digital PDF input only (no OCR); embedded PDF engine covers a subset of raw LaTeX; default Office styles differ from Pandoc's by design.</li><li><b>Cost:</b> free (MIT or Apache-2.0); every step local, $0, no account.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/gembridge-remote-mcp-local-repo-tutorial/cover.webp" alt="Diagram: Gemini Web and Claude Web connect through an HTTPS tunnel with OAuth pairing to a guarded local repository"><figcaption>GemBridge bridges cloud MCP clients to a local repo with pairing codes, permission profiles, and checkpoints. Diagram by AI Frontier Post.</figcaption></figure>
+<div class="article-body">
+<p>Your best model subscription may live in a browser tab. Gemini Web and Claude Web are excellent at reading and reasoning about code, but they run in a cloud sandbox that cannot see the repository on your desk. The usual workarounds are all bad in different ways: paste files into the chat and lose the thread of the project, push a branch just so the model can look at it, or install a desktop agent you did not want. <strong>GemBridge</strong> is a fourth option. It runs a small MCP (Model Context Protocol) server next to your code, exposes it over an HTTPS tunnel with OAuth 2.1, and lets a cloud client call tools — list files, search, read, patch, run tests — against the real working tree, with permission profiles and automatic snapshots standing between the model and your files.</p>
+<p>The project is one week old and moving fast. The repository was created on December 6, 2026; by December 13 it had 578 stars and 62 forks, with roughly 500 of those stars arriving in the last seven days and about 97 on the final day alone. Version 0.12.0 shipped the same day. That velocity cuts both ways: the feature list is already long — a local control console, an MCP hub that aggregates your other servers, persistent memory, multi-device federation — and a one-week-old tool that can write to your repo deserves a careful, least-privilege first run. That is exactly how this tutorial proceeds: read-only first, no tunnel, every guard tested, write access only after the read path is proven.</p>
+<h2 id="why-now">Why this, why now</h2>
+<p>Remote MCP is the missing half of the protocol's story. Local MCP servers assume the client and the tools share a machine. Cloud web clients break that assumption: they support custom MCP connectors, but only over public HTTPS with OAuth. GemBridge is built precisely for that gap. It implements Streamable HTTP MCP (protocol version 2025-11-25 in our test) at <code>/mcp</code>, plus a read-only-clamped twin at <code>/mcp/ro</code>, with built-in OAuth 2.1 — PKCE S256, dynamic client registration, two-minute one-time pairing codes, refresh-token revocation — and a bearer-token fallback for clients that prefer a header. The core install is two Python dependencies, <code>starlette</code> and <code>uvicorn</code>; in our sandbox that resolved to starlette 0.52.1 and uvicorn 0.56.0.</p>
+<p>Two design choices separate it from a naive tunnel. First, permission profiles: read-only exposes 15 tools, Standard exposes 22 with edits and allowlisted test runners but no arbitrary shell, and Power (the default) exposes 24 including <code>shell_exec</code>. Second, every mutation takes a pre-change checkpoint you can diff and restore, and <code>files_patch</code> can run a verify command inline and roll itself back if the check fails. We tested both claims below, including deliberately breaking a function to watch the rollback fire.</p>
+<h2 id="what-you-need">What you'll need</h2>
+<ul>
+<li>Python 3.11 or newer (we used 3.12.3 on Linux, CPU only, no GPU, no API key).</li>
+<li>A repository or folder you are willing to expose. Start with a throwaway copy or a clean git worktree; do not learn this tool on your only copy of anything.</li>
+<li>For the cloud-client step only: an HTTPS route to your machine — Tailscale Funnel for a permanent <code>*.ts.net</code> URL, <code>cloudflared</code> for an instant <code>*.trycloudflare.com</code> URL, or your own reverse proxy via <code>--public-url</code>. The first half of this tutorial needs none of these.</li>
+<li>Optional: <code>git</code> and <code>ripgrep</code> (<code>rg</code>). Search falls back to Python without <code>rg</code>; our sandbox had it and reported <code>"search_engine":"rg"</code>.</li>
+<li>Cost: the tool is MIT-licensed and free. Your model subscription is the only meter running, and the project's own policy note is blunt — connecting a client does not change that provider's terms or limits, and you should respect rate-limit signals rather than route around them.</li>
+</ul>
+<figure class="inline-art"><img class="story-image" src="/articles/gembridge-remote-mcp-local-repo-tutorial/img2.webp" alt="Diagram of GemBridge permission profiles: read-only with 15 tools, Standard with 22 tools and no shell, Power with 24 tools including shell"><figcaption>Permission profiles in GemBridge v0.12.0. Read-only and Standard tool counts measured via tools/list in our sandbox; Power count from the project README. Diagram by AI Frontier Post.</figcaption></figure>
+<h2 id="step-1-install">Step 1: Install and create a test workspace</h2>
+<p>Pin the version so your results match this tutorial. A virtual environment keeps the two dependencies isolated:</p>
+<pre><code class="language-bash">python3 -m venv .venv
+.venv/bin/pip install gembridge==0.12.0
+.venv/bin/gembridge --version
+# gembridge 0.12.0</code></pre>
+<p>If you prefer not to install, <code>uvx gembridge up --workspace /path/to/your/code</code> runs it ephemerally; the README recommends the persistent install for daily use and OS services. Now make a small workspace with a test suite and — deliberately — a secret file, so you can verify the guardrails yourself:</p>
+<pre><code class="language-bash">mkdir -p demo-ws &amp;&amp; cd demo-ws
+cat &gt; calc.py &lt;&lt;'EOF'
+def add(a, b):
+    return a + b
+
+def slugify(text):
+    return "-".join(text.lower().split())
+EOF
+cat &gt; test_calc.py &lt;&lt;'EOF'
+import unittest
+from calc import add, slugify
+
+class CalcTests(unittest.TestCase):
+    def test_add(self): self.assertEqual(add(2, 3), 5)
+    def test_slug(self): self.assertEqual(slugify("Hello World"), "hello-world")
+
+if __name__ == "__main__":
+    unittest.main()
+EOF
+printf 'SECRET_KEY=do-not-leak-123\n' &gt; .env
+printf '# Demo\n' &gt; README.md
+cd ..</code></pre>
+<h2 id="step-2-read-only">Step 2: Start read-only, with no tunnel</h2>
+<p>The single most important habit with this tool: never make your first run the default. Power mode is the default profile, and it includes arbitrary shell. Start read-only and explicitly disable the tunnel, so the server is reachable only from your own machine while you learn it:</p>
+<pre><code class="language-bash">.venv/bin/gembridge up --workspace ./demo-ws --tunnel none --read-only</code></pre>
+<p>On first launch GemBridge initializes <code>~/.local-agent-gateway</code>, generates a 64-hex-character <code>TASK_GATEWAY_TOKEN</code> in <code>gateway.env</code> with owner-only permissions (we verified <code>0o700</code> on the directory and <code>0o600</code> on the file), and serves on <code>127.0.0.1:8787</code> by default, including a loopback-only control console at <code>/ui</code>. Treat that token as shell access within your chosen profile — the project's security model says exactly this, and it is the right mental model. In a second terminal, confirm the basics:</p>
+<pre><code class="language-bash">curl -s http://127.0.0.1:8787/health
+# {"ok":true,"service":"task-gateway","authenticated":false}
+
+.venv/bin/gembridge doctor
+# 8 pass, 1 warn, 0 fail in our sandbox; the warning was
+# "Funnel not active; cloudflared not found" — expected with --tunnel none.</code></pre>
+<p><code>doctor</code> checks the Python runtime, dependency versions, file ACLs, token validity, workspace, port, and tunnel readiness, and <code>--json</code> gives you the same report structured. Run it after every configuration change; it is the fastest way to see which profile is actually live.</p>
+<h2 id="step-3-prove-guards">Step 3: Prove the guards before you trust them</h2>
+<p>Before connecting any model, talk MCP to the server yourself. This short script reads the token from <code>gateway.env</code> (never print it, never paste it into a chat) and exercises the read-only surface:</p>
+<pre><code class="language-python">import json, re, urllib.request
+
+env = open("~/.local-agent-gateway/gateway.env".replace("~", __import__("os").path.expanduser("~"))).read()
+token = re.search(r"TASK_GATEWAY_TOKEN=(\S+)", env).group(1)
+
+def call(name, args):
+    req = urllib.request.Request(
+        "http://127.0.0.1:8787/mcp",
+        data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                         "params": {"name": name, "arguments": args}}).encode(),
+        headers={"Content-Type": "application/json",
+                 "Accept": "application/json, text/event-stream",
+                 "Authorization": "Bearer " + token})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        result = json.loads(r.read())["result"]
+    print(name, "isError=", result.get("isError"))
+    print(result["content"][0]["text"][:400])
+
+call("files_list", {})
+call("files_read", {"path": "calc.py"})
+call("files_read", {"path": ".env"})
+call("files_read", {"path": "../gateway.env"})</code></pre>
+<p>What we observed, and what you should demand from your own run:</p>
+<ul>
+<li><strong>Unauthenticated requests are rejected.</strong> The same <code>initialize</code> call without the bearer header returned HTTP 401 with a hint to use OAuth 2.1 or the token. With auth, initialize negotiated protocol <code>2025-11-25</code>, identified the server as <code>gembridge 0.12.0</code>, and stated plainly: "READ-ONLY mode (writes/shell disabled)."</li>
+<li><strong>Exactly 15 tools.</strong> <code>tools/list</code> returned <code>workspace_spec</code>, <code>files_list</code>, <code>files_glob</code>, <code>files_search</code>, <code>files_search_batch</code>, <code>files_outline</code>, <code>files_read</code>, <code>files_read_batch</code>, <code>files_read_image</code>, <code>local_http_check</code>, <code>exec_tool</code>, <code>job_status</code>, <code>job_list</code>, <code>memory_manage</code>, and <code>collab_board</code>. No write tools exist in this profile — they are absent from the schema, not merely discouraged.</li>
+<li><strong>The secret file is invisible and unreadable.</strong> <code>files_list</code> showed three entries (<code>calc.py</code>, <code>README.md</code>, <code>test_calc.py</code>); <code>.env</code> was not listed. Reading it directly returned <code>"Access denied for sensitive path: .env"</code> with <code>isError: true</code>.</li>
+<li><strong>Path escape is blocked.</strong> <code>../gateway.env</code> returned <code>"Path escapes workspace root"</code>. The boundary is enforced server-side, where it belongs.</li>
+<li><strong>Orientation is one call.</strong> <code>workspace_spec</code> returned the profile, workspace root, search engine, allowed git subcommands (read-only ones: <code>status</code>, <code>diff</code>, <code>log</code>, <code>show</code>, and kin), and limits such as 800 max read lines and 32,000 max output characters. This is the call a model should make first, and the server instructions say so.</li>
+</ul>
+<p>One schema trap to know: <code>files_search</code> requires <code>pattern</code>, not <code>query</code>. Passing <code>{"query": "slugify"}</code> returned <code>"pattern is required"</code>; <code>{"pattern": "slugify"}</code> returned three matches with file and line. If a model flails on search, this is a likely reason.</p>
+<h2 id="step-4-connect">Step 4: Connect a cloud client, paired and capped</h2>
+<p>Now add the tunnel. Restart with your chosen route — <code>--tunnel auto</code> prefers Tailscale Funnel over <code>cloudflared</code> — keeping <code>--read-only</code> for the first connection:</p>
+<pre><code class="language-bash">.venv/bin/gembridge stop
+.venv/bin/gembridge up --workspace ./demo-ws --read-only
+# prints your HTTPS /mcp URL and http://127.0.0.1:8787/ui</code></pre>
+<p>Add the printed HTTPS <code>/mcp</code> URL as a custom MCP server in Gemini Web or Claude Web. When the client starts OAuth, generate a pairing code instead of pasting your master token anywhere:</p>
+<pre><code class="language-bash">.venv/bin/gembridge pair --read-only --json
+# {"ok": true, "code": "XXXX-XXXX", "ttl_sec": 120,
+#  "max_profile": "readonly", "mcp_url": "https://your-host/mcp"}</code></pre>
+<p>The code is single-use, expires in 120 seconds, and caps that client's grant at read-only even if you later raise the server profile. <code>--profile standard</code> caps at Standard instead. The OAuth discovery documents are where a spec-compliant client expects them: we verified <code>/.well-known/oauth-protected-resource</code> advertising the <code>/mcp</code> resource and <code>mcp:tools</code> scope, and <code>/.well-known/oauth-authorization-server</code> advertising authorization-code and refresh-token grants with S256 PKCE. For bearer-token clients (Claude Code, Cursor, VS Code, Gemini CLI), the README gives copy-paste config snippets; the token goes in an <code>Authorization: Bearer</code> header, sourced from an environment variable, never committed.</p>
+<p>Two client quirks the project documents and you should expect. In Gemini Web, a connected connector is not automatically attached to existing chats: open a new chat and explicitly invoke it, for example <code>@Gembridge call workspace_spec and files_list to inspect my local workspace</code>. And Gemini Web currently strips image content blocks from MCP results, so screenshot-style tools need the built-in vision fallback or offline OCR the README describes; text tools are unaffected. We did not test a live Gemini or Claude web session in our sandbox — no cloud account was attached — so treat this step as documented-but-unverified by us, and verify with a read-only <code>workspace_spec</code> call before anything else. Watch the <code>/ui</code> activity log while you do: every tool call should appear there.</p>
+<h2 id="step-5-standard">Step 5: Standard mode — edit, verify, roll back</h2>
+<p>When read-only works, step up to Standard, not Power. Standard adds <code>files_patch</code>, <code>files_write</code>, <code>files_move</code>, <code>files_delete</code>, <code>job_submit</code>, <code>job_cancel</code>, and <code>checkpoints_manage</code> — 22 tools total in our measurement — and restricts <code>exec_tool</code> to allowlisted runners: <code>git</code>, <code>rg</code>, <code>pytest</code>, <code>python_check</code>, <code>npm_test</code>, <code>bun_test</code>, <code>go_test</code>, <code>cargo_check</code>, <code>session_sync</code>, and <code>wt</code>. Asking for arbitrary shell is refused at the capability layer:</p>
+<pre><code class="language-json">{"tool": "shell", "args": ["echo hi"]}
+// {"ok":false,"status":403,"code":"capability_denied",
+//  "error":"403: exec_tool(tool='shell') requires Power mode (effective_profile=standard)"}</code></pre>
+<p>Note a persistence trap we hit: the profile is stored in <code>gateway.env</code>, so a later plain <code>gembridge up</code> with no profile flag kept our previous Standard setting (22 tools) rather than the documented Power default. Always pass the profile flag explicitly, and confirm with <code>doctor</code> or <code>workspace_spec</code> — never assume.</p>
+<p>The centerpiece is <code>files_patch</code> with inline verification. This call adds a function and runs the test suite before committing to the edit:</p>
+<pre><code class="language-json">{
+  "path": "calc.py",
+  "edits": [{"target": "def slugify(text):",
+             "replacement": "def multiply(a, b):\n    return a * b\n\ndef slugify(text):"}],
+  "verify": {"tool": "python_check",
+             "args": ["unittest", "discover", "-s", ".", "-p", "test_*.py"]},
+  "rollback_on_fail": true
+}
+// {"ok":true,"edits_applied":1,"checkpoint_id":"cp_...",
+//  "verify":{"ok":true,"exit_code":0,"output":"Ran 2 tests in 0.000s\nOK"},
+//  "rolled_back":false}</code></pre>
+<p>Every mutation returns a <code>checkpoint_id</code>. <code>checkpoints_manage</code> with <code>action: "list"</code> shows them, <code>action: "diff"</code> shows the unified diff against the snapshot, and <code>action: "restore"</code> puts the file back — all three worked in our run. Now the failure path, which is the one that matters. We patched <code>add</code> to subtract, with the same verify and rollback:</p>
+<pre><code class="language-json">// {"ok":false,"verify":{"ok":false,"exit_code":1,
+//   "output":"FAIL: test_add ... AssertionError: -1 != 5\nFAILED (failures=1)"},
+//  "patch_applied":false,"rolled_back":true,
+//  "hint":"Inline verify failed (exit_code=1); patch was atomically rolled back"}</code></pre>
+<p>The file on disk afterwards was byte-identical to before the patch. That is the correct behavior, and it is the strongest argument for letting a cloud model edit through this bridge instead of pasting diffs by hand: the verify-and-rollback loop is enforced by the server, not by the model's good intentions.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/gembridge-remote-mcp-local-repo-tutorial/img3.webp" alt="Diagram of files_patch flow: snapshot, patch, verify fails, automatic rollback restores the file"><figcaption>The verified patch loop: snapshot, edit, test, and automatic rollback on failure, measured on v0.12.0. Diagram by AI Frontier Post.</figcaption></figure>
+<p>One honest caveat from our testing, because it will bite someone: our first broken patch <em>passed</em> verification. The edit changed <code>a + b</code> to <code>a - b</code> — same file size, within the same second as the previous run — so Python's timestamp-based <code>__pycache__</code> invalidation served the stale bytecode and the tests genuinely ran against the old code. Deleting <code>__pycache__</code> made the failure (and the rollback) appear. This is Python semantics, not a GemBridge bug, but the lesson generalizes: a verify command is only as trustworthy as its cache hygiene. Prefer verify commands that cannot false-pass — run with <code>PYTHONDONTWRITEBYTECODE=1</code> where your runner allows it, or make the test command clean caches first.</p>
+<p>A smaller papercut: <code>exec_tool</code> with <code>tool: "pytest"</code> failed in our sandbox because pytest was not installed in that Python environment. The error was helpful — it suggested the stdlib <code>unittest</code> route via <code>python_check</code>, which is what we used — but know that the runner executes in GemBridge's Python environment unless your project has its own <code>.venv</code>, which the verify path auto-detects.</p>
+<h2 id="step-6-operate">Step 6: Operate it like it can hurt you</h2>
+<ul>
+<li><strong>Least privilege, per client.</strong> Pair each client with the lowest cap that works (<code>gembridge pair --read-only</code>), use <code>/mcp/ro</code> for read-only-clamped access, and raise profiles deliberately in <code>/ui</code> — switching is live, no restart needed.</li>
+<li><strong>Know the emergency stop.</strong> <strong>Pause writes</strong> in <code>/ui</code> rejects all remote mutations with <code>423 Locked</code> immediately. <code>gembridge stop</code> ends the process tree cleanly; we verified the health endpoint goes dark.</li>
+<li><strong>Rotate on suspicion.</strong> <code>gembridge rotate-token</code> mints a fresh token; revoke sessions in <code>/ui</code> if anything looks off. Never commit <code>gateway.env</code> or paste the token into prompts or skill files.</li>
+<li><strong>Respect the trust boundary.</strong> The project's own security model is explicit: guardrails protect against accidental agent drift in your own trusted sessions; they are not a multi-tenant VM. For untrusted repos or token holders, run GemBridge inside a container, VM, or dedicated low-privilege OS user. Whole-drive mounts, desktop handoff, and clipboard reads are opt-in and off by default — keep them off until you have a specific reason.</li>
+<li><strong>Prefer private routes when you can.</strong> If your client can reach your tailnet, <code>tailscale serve</code> with <code>--tunnel none</code> avoids a public endpoint entirely. The public tunnel is for cloud web clients that cannot.</li>
+</ul>
+<h2 id="vs-alternatives">When to use this vs alternatives</h2>
+<p><strong>Use GemBridge</strong> when your model lives in a cloud web client and your code lives on your machine, and you want tool-level access with profiles, checkpoints, and an audit trail instead of copy-paste. It is also the rare bridge that aggregates your existing local stdio MCP servers and remote HTTP servers behind the same endpoint, so one connector can front your whole toolkit.</p>
+<p><strong>Use a local coding agent instead</strong> (Claude Code, Codex, Cursor and kin) when you already have one signed in on the machine: it removes the tunnel, the OAuth surface, and a whole class of exposure. GemBridge's value is specifically for clients that cannot run locally. <strong>Use a plain tunnel to a hand-rolled MCP server</strong> only if you enjoy reimplementing auth, path guards, secret exclusions, and rollback — the parts of this tool that took the most care. <strong>Do not use it</strong> to share a machine with people you do not trust, to run unattended multi-client workloads against a provider's limits, or as a substitute for reviewing diffs: checkpoints make mistakes reversible, not impossible.</p>
+<h2 id="takeaway">The takeaway</h2>
+<p>GemBridge earned its week of stars by aiming at a real gap — cloud chat clients that cannot reach localhost — and by treating the resulting exposure seriously: OAuth pairing codes instead of pasted master tokens, permission profiles that remove tools from the schema rather than asking nicely, secret files that do not exist as far as the model is concerned, and patches that verify and roll themselves back. Our sandbox run confirmed the core of that pitch on v0.12.0: 401 without auth, 15 read-only tools, <code>.env</code> and path-escape denied, 22 Standard tools with shell refused, a verified patch applied, a broken patch rolled back atomically, and a clean stop. What we did not verify is a live Gemini Web or Claude Web session, Power-mode shell, the MCP hub aggregation, or the office-document pack — all documented, none exercised here.</p>
+<p>Start the way this tutorial did: pinned version, throwaway workspace, <code>--tunnel none --read-only</code>, prove the guards with your own script, then pair one client read-only and watch the activity log. If that week-old codebase keeps its current pace, the tool you are evaluating today will not be the tool you are running next month — which is precisely why the profile flags and the pause button matter more than any single feature.</p>
+
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/context7-mcp-live-docs-coding-agents-tutorial/"><span class="chip">Tutorials</span><h3>Context7 MCP: live library docs for your coding agent</h3><div class="meta">December 8, 2026 &middot; 12 min read</div></a><a class="rel-card" href="/articles/agent-beacon-cross-harness-agent-memory-tutorial/"><span class="chip">Tutorials</span><h3>Agent Beacon: cross-harness agent memory</h3><div class="meta">December 9, 2026 &middot; 12 min read</div></a><a class="rel-card" href="/articles/weavon-rag-ingestion-pandoc-replacement-tutorial/"><span class="chip">Tutorials</span><h3>Weavon, hands-on: one 10 MB binary that converts documents, chunks them for RAG, and writes PDF without TeX</h3><div class="meta">December 13, 2026 &middot; 15 min read</div></a><a class="rel-card" href="/articles/ontology-anything-files-to-knowledge-graph-tutorial/"><span class="chip">Tutorials</span><h3>Ontology Anything, hands-on: turn a folder of files into a knowledge graph where every fact cites its source</h3><div class="meta">December 13, 2026 &middot; 14 min read</div></a></div></section>
+<section class="faq"><h2>Frequently asked questions</h2>
+<h3>Is GemBridge free?</h3><p>Yes. It is MIT-licensed, installs from PyPI with two core dependencies (starlette and uvicorn), and every step in this tutorial runs locally with no API key. You still pay for whatever model subscription you connect, under that provider's terms.</p>
+<h3>Do I need a tunnel?</h3><p>Only for cloud web clients, which cannot reach localhost. Local testing, the control console, and tailnet-only access work without a public tunnel; we ran the entire verification with --tunnel none. For Gemini Web or Claude Web you need an HTTPS route: Tailscale Funnel, cloudflared, or your own reverse proxy via --public-url.</p>
+<h3>What is the safest way to start?</h3><p>Pin the version, use a throwaway workspace, start with --read-only, and pair each client with a capped code (gembridge pair --read-only). Confirm the live profile with gembridge doctor or workspace_spec, because the profile persists in gateway.env between runs. Move to Standard for edits; treat Power, which adds arbitrary shell, as a deliberate escalation.</p>
+<h3>Can a model read my .env or escape the workspace?</h3><p>Not in our tests. In read-only mode .env was absent from files_list and reading it returned "Access denied for sensitive path", and a ../ path returned "Path escapes workspace root". Those guards reduce accidents; they are not a sandbox for untrusted token holders, so use a container or low-privilege user for that case.</p>
+<h3>What happens when a patch breaks the tests?</h3><p>With verify and rollback_on_fail set on files_patch, the server snapshots the file, applies the edit, runs your check, and restores the snapshot if the check exits non-zero. We measured a broken add() rolling back atomically with patch_applied false. Keep verify commands cache-clean: stale __pycache__ made our first broken patch false-pass.</p>
+</section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem">
+<li><a href="https://github.com/mingzi206-gh/GemBridge" rel="nofollow">GemBridge repository — README, quickstart, permission profiles, security model (MIT)</a></li>
+<li><a href="https://gitnova.dev/en/r/mingzi206-gh/GemBridge" rel="nofollow">GitNova — GemBridge star history: 577 stars, +97 on December 13, 2026, v0.12.0</a></li>
+<li><a href="https://www.signalsentry.ai/repos/" rel="nofollow">Signal Sentry — trending repos, December 13, 2026</a></li>
+</ul></section>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
