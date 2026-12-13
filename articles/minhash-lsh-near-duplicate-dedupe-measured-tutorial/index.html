@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Your RAG corpus is full of near-duplicates: MinHash + LSH dedupe from scratch, measured end to end — AI Frontier Post</title>
+<meta name="description" content="Exact hashing misses every edited copy, and comparing every pair costs O(n²). We built MinHash + LSH deduplication from scratch in Python and NumPy and measured it against ground truth: 100 candidates out of 179,700 pairs, precision 1.000 after exact verification, and recall swinging from 1.000 to 0.143 on banding choice alone.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/minhash-lsh-near-duplicate-dedupe-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Your RAG corpus is full of near-duplicates: MinHash + LSH dedupe from scratch, measured end to end">
+<meta property="og:description" content="Exact hashing misses every edited copy, and comparing every pair costs O(n²). We built MinHash + LSH deduplication from scratch in Python and NumPy and measured it against ground truth: 100 candidates out of 179,700 pairs, precision 1.000 after exact verification, and recall swinging from 1.000 to 0.143 on banding choice alone.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/minhash-lsh-near-duplicate-dedupe-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/minhash-lsh-near-duplicate-dedupe-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-13">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Your RAG corpus is full of near-duplicates: MinHash + LSH dedupe from scratch, measured end to end", "description": "Exact hashing misses every edited copy, and comparing every pair costs O(n\u00b2). We built MinHash + LSH deduplication from scratch in Python and NumPy and measured it against ground truth: 100 candidates out of 179,700 pairs, precision 1.000 after exact verification, and recall swinging from 1.000 to 0.143 on banding choice alone.", "datePublished": "2026-12-13", "dateModified": "2026-12-13", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/minhash-lsh-near-duplicate-dedupe-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/minhash-lsh-near-duplicate-dedupe-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Do I need a library to deduplicate a corpus with MinHash?", "acceptedAnswer": {"@type": "Answer", "text": "No. The from-scratch version in this tutorial is about 60 lines of Python with NumPy as the only dependency, and it signed and banded a 600-document corpus in under half a second. Reach for datasketch when you need a maintained index with incremental inserts, query-by-example, index merging, or Redis/Cassandra-backed storage."}}, {"@type": "Question", "name": "How many MinHash permutations should I use?", "acceptedAnswer": {"@type": "Answer", "text": "128 is the standard default and measured a mean absolute Jaccard-estimate error of 0.030 in our test (300 pairs per setting). 64 permutations measured 0.042 and halves signature size to 256 bytes per document; 256 measured 0.020. Because candidates are verified exactly, estimate error rarely decides anything \u2014 spend the budget on generous banding instead."}}, {"@type": "Question", "name": "Why did recall collapse when I changed the banding?", "acceptedAnswer": {"@type": "Answer", "text": "Banding sets the similarity level where candidate probability turns from near 0 to near 1, approximately (1/b)^(1/r). On identical data with exact verification at Jaccard 0.5, b=32/r=4 (threshold about 0.42) recalled 1.000 of planted duplicates, b=16/r=8 (about 0.71) recalled 0.633, and b=8/r=16 (about 0.88) recalled 0.143. Precision stayed 1.000 throughout because verification is exact \u2014 so band generously and verify strictly."}}, {"@type": "Question", "name": "Does MinHash catch paraphrases?", "acceptedAnswer": {"@type": "Answer", "text": "No. MinHash measures shared word sequences, so a paraphrase with no shared phrasing looks unrelated. That is the right behavior for removing copies with edits, which is what pollutes RAG and training corpora. For semantic duplicates, use embeddings and vector search \u2014 ideally after MinHash has already removed the cheap copies."}}]}</script></head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Your RAG corpus is full of near-duplicates: MinHash + LSH dedupe from scratch, measured end to end</h1>
+<p class="lede">Exact hashing misses every edited copy, and comparing every pair costs O(n²). We built MinHash + LSH deduplication from scratch in Python and NumPy and measured it against ground truth: 100 candidates out of 179,700 pairs, precision 1.000 after exact verification, and recall swinging from 1.000 to 0.143 on banding choice alone.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 13, 2026 · 14 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Build MinHash + LSH near-duplicate detection from scratch in Python/NumPy — shingle, sign, band, verify exactly, cluster. Measured on 600 documents with 100 planted near-duplicates: banding cut 179,700 possible pairs to 100 candidates (0.06%), exact verification held precision at 1.000, and recall depended entirely on banding (1.000 at b=32/r=4, 0.633 at b=16/r=8, 0.143 at b=8/r=16). Estimate error at 128 permutations: 0.030 mean absolute. Band generously, verify strictly.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> a complete corpus deduplication pipeline — word shingles, MinHash signatures, LSH banding, exact Jaccard verification, union-find clustering — in about 60 lines.</li><li><b>Verified here:</b> every code block run on Python 3.12.3 / NumPy 1.26.4; estimate error swept over 32–256 permutations; recall/precision measured against planted ground truth; datasketch API checked against its 2.0.0 documentation.</li><li><b>Honest limits:</b> MinHash catches copies with edits, not paraphrases; containment (short doc inside a long one) needs extra handling; the measured corpus is synthetic, so thresholds must be re-chosen on a labeled sample of your own data.</li><li><b>Cost:</b> free. No API key, no GPU.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/minhash-lsh-near-duplicate-dedupe-measured-tutorial/cover.webp" alt="Diagram of three document signatures split into 16 bands: an edited copy shares most bands with the original, an unrelated document shares none"><figcaption>Diagram created for this tutorial: MinHash signatures split into bands; one matching band makes a candidate pair.</figcaption></figure>
+<div class="article-body">
+<p>Every RAG corpus, training set, and scraped knowledge base has the same quiet defect: the same document, over and over, with a date changed, a paragraph moved, a header reworded. Exact-hash deduplication catches none of it — change one word and the hash is unrecognizable. Comparing every pair of documents catches all of it, at a cost that grows with the square of your corpus: 600 documents is 179,700 pairs, a million documents is roughly 500 billion. You need something in between, and for thirty years the answer has been MinHash with locality-sensitive hashing (LSH): compress each document to a short signature, bucket signatures so that only likely duplicates ever meet, then verify those candidates exactly.</p>
+<p>This tutorial builds that pipeline from scratch in Python with NumPy — no other dependencies — and measures every knob against ground truth. The headline results, all from code you can run below: on a 600-document corpus with 100 planted near-duplicates, LSH banding reduced 179,700 possible pairs to 100 candidates (0.06%), exact verification kept precision at 1.000, and recall swung from 1.000 to 0.143 depending only on how the signature was sliced into bands. That last number is the whole lesson: in MinHash dedupe, precision is free and recall is a design decision.</p>
+
+<h2 id="what-you-need">What you'll need<a class="anchor" href="#what-you-need">#</a></h2>
+<ul>
+<li><b>Python 3.10+</b> and <b>NumPy</b> (<code>pip install numpy</code>). That is the entire dependency list for the from-scratch version. We ran everything here on Python 3.12.3 with NumPy 1.26.4.</li>
+<li><b>No API key, no GPU, no account.</b> Deduplication is a CPU hashing problem; the full measured corpus below signed and banded in under half a second.</li>
+<li><b>Optional:</b> <code>datasketch</code> (<code>pip install datasketch</code>) for the production library equivalent in Step 7. Its current documentation (version 2.0.0) is the primary source for the API shown there.</li>
+<li><b>Time:</b> about 30 minutes to run and understand; an afternoon to adapt to your own corpus honestly, most of it spent choosing thresholds on a labeled sample.</li>
+</ul>
+<p>One framing note before the code. MinHash measures <i>lexical</i> overlap — shared word sequences — not meaning. Two paraphrases of the same policy with no shared phrasing will look unrelated, and two different documents sharing a long boilerplate footer will look like twins. That is a feature for corpus hygiene (you want to remove copies, not merge ideas), but know which problem you are solving. Semantic near-duplicates are an embedding problem; copies with edits are a MinHash problem, and copies with edits are what actually pollutes corpora.</p>
+
+<h2 id="step-1">Step 1 — Turn documents into sets of shingles<a class="anchor" href="#step-1">#</a></h2>
+<p>MinHash works on sets, so first turn each document into a set. The standard move, going back to Andrei Broder's 1997 work on near-duplicate web pages for AltaVista, is <i>shingling</i>: normalize the text, then take every run of <i>k</i> consecutive words as one set element. Similarity between documents is then the Jaccard similarity of their shingle sets — the size of the intersection divided by the size of the union.</p>
+<pre><code class="language-python">import hashlib, re
+import numpy as np
+
+def shingles(text, k=5):
+    words = re.findall(r"[a-z0-9]+", text.lower())
+    if len(words) &lt; k:
+        return {" ".join(words)} if words else set()
+    return {" ".join(words[i:i+k]) for i in range(len(words) - k + 1)}
+
+def exact_jaccard(a, b):
+    if not a and not b:
+        return 1.0
+    return len(a &amp; b) / len(a | b)</code></pre>
+<p>Three details in those ten lines matter more than they look. First, normalization: lowercasing and keeping only alphanumeric tokens means punctuation, casing, and formatting changes — the most common cosmetic edits — cost nothing. If your corpus has meaningful numbers, dates, or code identifiers, widen the regex deliberately rather than by accident. Second, the short-document fallback: a document with fewer than <i>k</i> words produces zero shingles and would silently vanish from every later step, so it becomes a single shingle of itself. Third, shingles are a <i>set</i>: repeated boilerplate inside one document counts once, which is what you want.</p>
+<p>Shingle size <i>k</i> is your first real decision, because it changes what "similar" means before any hashing happens. A single edited word destroys every shingle containing it — <i>k</i> shingles — so larger <i>k</i> punishes edits harder. We measured this on 100 planted near-duplicates (Step 5's corpus, roughly 4% of words replaced): the median exact Jaccard of the same pairs was 0.931 at <i>k</i>=1 (plain word sets), 0.864 at <i>k</i>=2, 0.805 at <i>k</i>=3, 0.704 at <i>k</i>=5, and 0.587 at <i>k</i>=8. Nothing about the documents changed; only the ruler did. Word unigrams (<i>k</i>=1) also make unrelated documents on the same topic look similar, because they share vocabulary. For prose corpora, <i>k</i>=5 is a sane default; for short texts — tickets, chat messages, product titles — drop to 2 or 3, or your sets will be too small to estimate anything.</p>
+
+<h2 id="step-2">Step 2 — Compress each set to a MinHash signature<a class="anchor" href="#step-2">#</a></h2>
+<p>Here is the one mathematical fact the whole pipeline rests on. Take a random hash function and record the smallest hash value in each set. The probability that two sets produce the same minimum equals their Jaccard similarity — because the minimum over the union is equally likely to be any element of the union, and the two minima agree exactly when that element lies in the intersection. Repeat with 128 independent hash functions and the fraction of agreeing positions estimates Jaccard similarity, with standard error at most 1/(2√128) ≈ 0.044. Each document becomes 128 integers, whether it was a paragraph or a book.</p>
+<p>In practice nobody stores 128 hash functions; you store 128 pairs of random coefficients and apply universal hashing, <code>(a·x + b) mod p</code>, to a single hash <code>x</code> of each shingle. We use the Mersenne prime <code>p = 2^31 − 1</code> so that <code>a·x</code> fits in a 64-bit integer and NumPy can vectorize the whole signature at once:</p>
+<pre><code class="language-python">PRIME = (1 &lt;&lt; 31) - 1  # Mersenne prime; a*x fits in uint64
+
+def hash_shingle(s):
+    digest = hashlib.blake2b(s.encode(), digest_size=4).digest()
+    return int.from_bytes(digest, "little") &amp; 0x7fffffff
+
+class MinHasher:
+    def __init__(self, num_perm=128, seed=42):
+        rng = np.random.default_rng(seed)
+        self.num_perm = num_perm
+        self.a = rng.integers(1, PRIME, size=num_perm, dtype=np.uint64)
+        self.b = rng.integers(0, PRIME, size=num_perm, dtype=np.uint64)
+
+    def signature(self, shingle_set):
+        if not shingle_set:
+            return np.full(self.num_perm, PRIME, dtype=np.uint64)
+        x = np.array([hash_shingle(s) for s in shingle_set], dtype=np.uint64)
+        # (num_perm, n_shingles) universal hashes, min over shingles
+        return ((self.a[:, None] * x[None, :] + self.b[:, None]) % PRIME).min(axis=1)
+
+    @staticmethod
+    def estimate(sig_a, sig_b):
+        return float(np.mean(sig_a == sig_b))</code></pre>
+<p>Run it on three sentences — two near-identical, one unrelated:</p>
+<pre><code class="language-python">a = "The quick brown fox jumps over the lazy dog near the river bank every morning"
+b = "The quick brown fox jumps over the lazy dog near the river bank every evening"
+c = "Quarterly revenue rose as cloud subscriptions offset weaker hardware sales this year"
+h = MinHasher(128)
+sa, sb, sc = (shingles(t) for t in (a, b, c))
+print(len(sa), len(sb), len(sc))                       # 11 11 8
+print(exact_jaccard(sa, sb), exact_jaccard(sa, sc))   # 0.833 0.0
+print(h.estimate(h.signature(sa), h.signature(sb)))   # 0.820
+print(h.estimate(h.signature(sa), h.signature(sc)))   # 0.0</code></pre>
+<p>The estimate lands at 0.820 against an exact 0.833 from eleven shingles. Two operational rules hide in this step. The seed and coefficients are part of your index format: signatures computed with different coefficients are incomparable, so persist them (or the seed) alongside the signatures, and never change them without re-signing the corpus. And signature size is a real budget: 128 permutations stored as 32-bit integers is 512 bytes per document, so a million documents is 512 MB of signatures before any index structure. That is cheap next to the documents themselves, but it is not free, which is why the next step's accuracy measurement matters.</p>
+
+<h2 id="step-3">Step 3 — Measure the estimate error before trusting it<a class="anchor" href="#step-3">#</a></h2>
+<p>How many permutations do you actually need? We measured it instead of guessing: 300 pairs of 200-element sets per configuration, with exact Jaccard spread across 0.1, 0.3, 0.5, 0.7, and 0.9, comparing the MinHash estimate against the exact value.</p>
+<pre><code class="language-python">import random
+rng = random.Random(7)
+for num_perm in (32, 64, 128, 256):
+    hh = MinHasher(num_perm)
+    errs = []
+    for trial in range(300):
+        target = rng.choice([0.1, 0.3, 0.5, 0.7, 0.9])
+        m = round(400 * target / (1 + target))  # intersection size for |A|=|B|=200
+        shared = {f"s{trial}_{i}" for i in range(m)}
+        A = shared | {f"a{trial}_{i}" for i in range(200 - m)}
+        B = shared | {f"b{trial}_{i}" for i in range(200 - m)}
+        errs.append(abs(hh.estimate(hh.signature(A), hh.signature(B))
+                        - exact_jaccard(A, B)))
+    print(num_perm, round(float(np.mean(errs)), 4),
+          round(float(np.percentile(errs, 95)), 4))</code></pre>
+<p>Measured mean absolute error: <b>0.053 at 32 permutations, 0.042 at 64, 0.030 at 128, 0.020 at 256</b>, with 95th-percentile errors of 0.123, 0.111, 0.064, and 0.049 respectively. Error shrinks like 1/√<i>n</i>, so halving it costs four times the signature. The practical reading: 128 permutations — the default in datasketch and most implementations — estimates similarity to about ±0.03 on average, which is plenty to separate "copy with edits" (0.7+) from "same topic" (0.2). Drop to 64 if memory dominates; go to 256 only if your decisions live in a narrow band, such as distinguishing 0.80 from 0.85, and even then the exact verification in Step 5 is the better tool.</p>
+
+<h2 id="step-4">Step 4 — Band the signatures so duplicates find each other<a class="anchor" href="#step-4">#</a></h2>
+<p>Signatures make each comparison cheap, but a million documents still means ~500 billion comparisons. LSH banding removes the comparisons themselves. Split each 128-value signature into <i>b</i> bands of <i>r</i> rows (<i>b·r</i> ≤ 128), hash each band, and put documents into buckets by band hash. Two documents become a <i>candidate pair</i> if they land in the same bucket for at least one band — that is, if all <i>r</i> values of some band agree exactly.</p>
+<pre><code class="language-python">from collections import defaultdict
+
+def candidate_pairs(sigs, bands=16, rows=8):
+    assert bands * rows &lt;= len(next(iter(sigs.values())))
+    buckets = defaultdict(list)
+    for doc_id, sig in sigs.items():
+        for band in range(bands):
+            key = (band, sig[band*rows:(band+1)*rows].tobytes())
+            buckets[key].append(doc_id)
+    pairs = set()
+    for ids in buckets.values():
+        for i in range(len(ids)):
+            for j in range(i + 1, len(ids)):
+                pairs.add(tuple(sorted((ids[i], ids[j]))))
+    return pairs</code></pre>
+<p>The probability that a pair with true similarity <i>s</i> becomes a candidate is <code>P(s) = 1 − (1 − s^r)^b</code>: a band matches with probability <code>s^r</code>, and you get <i>b</i> independent chances. That function is an S-curve, and <i>b</i> and <i>r</i> decide where it turns. The approximate threshold — the similarity where the curve crosses its steep middle — is <code>(1/b)^(1/r)</code>.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/minhash-lsh-near-duplicate-dedupe-measured-tutorial/img2.webp" alt="S-curves showing candidate probability versus true Jaccard similarity for three banding choices: 32 bands of 4, 16 bands of 8, and 8 bands of 16"><figcaption>Diagram created for this tutorial from the formula P(s) = 1 − (1 − s^r)^b. More, shorter bands (teal) catch looser duplicates; fewer, longer bands (pink) demand near-identity.</figcaption></figure>
+<p>Read the three curves as three different definitions of "duplicate." With <i>b</i>=32, <i>r</i>=4 (threshold ≈ 0.42), a pair at similarity 0.5 becomes a candidate with probability 0.873 and a pair at 0.8 essentially always. With <i>b</i>=16, <i>r</i>=8 (threshold ≈ 0.71), those probabilities are 0.061 and 0.947. With <i>b</i>=8, <i>r</i>=16 (threshold ≈ 0.88), even a 0.8 pair is found only 20.4% of the time. None of these is "correct" — the right curve depends on where your duplicates actually sit, which is why Step 5 measures a corpus instead of asserting a default. Note also what banding does <i>not</i> do: it never decides. It only nominates candidates, including some false ones. The decision is Step 5, and it is exact.</p>
+
+<h2 id="step-5">Step 5 — Verify candidates exactly, then cluster<a class="anchor" href="#step-5">#</a></h2>
+<p>Now the full pipeline on a corpus with known ground truth: 500 random 220-word documents plus 100 planted near-duplicates, each made by replacing about 4% of a document's words. At <i>k</i>=5 those planted pairs have exact Jaccard from 0.469 to 0.912, median 0.704 — realistic "same document, lightly edited" territory, and deliberately straddling the interesting thresholds.</p>
+<pre><code class="language-python">rng = random.Random(11)
+vocab = [f"w{i}" for i in range(4000)]
+docs = {f"doc{d}": " ".join(rng.choice(vocab) for _ in range(220))
+        for d in range(500)}
+planted = []
+for d in range(100):
+    words = docs[f"doc{d}"].split()
+    edited = [rng.choice(vocab) if rng.random() &lt; 0.04 else w for w in words]
+    docs[f"dup{d}"] = " ".join(edited)
+    planted.append((f"doc{d}", f"dup{d}"))
+
+shingle_sets = {k: shingles(v) for k, v in docs.items()}
+sigs = {k: h.signature(v) for k, v in shingle_sets.items()}
+cand = candidate_pairs(sigs, bands=32, rows=4)
+verified = {(x, y) for x, y in cand
+            if exact_jaccard(shingle_sets[x], shingle_sets[y]) &gt;= 0.5}
+print(len(docs), len(cand), len(verified))</code></pre>
+<p>Shingling and signing all 600 documents took 0.36 seconds; banding took 0.028 seconds. Then the trade-off, measured at a verification threshold of exact Jaccard ≥ 0.5, where 98 of the 100 planted pairs qualify as true duplicates:</p>
+<ul>
+<li><b><i>b</i>=32, <i>r</i>=4:</b> 100 candidates out of 179,700 possible pairs (0.06%), precision <b>1.000</b>, recall <b>1.000</b>. Every qualifying duplicate found, nothing false kept.</li>
+<li><b><i>b</i>=16, <i>r</i>=8:</b> 63 candidates, precision <b>1.000</b>, recall <b>0.633</b>. The stricter curve silently dropped 36 real duplicates.</li>
+<li><b><i>b</i>=8, <i>r</i>=16:</b> 14 candidates, precision <b>1.000</b>, recall <b>0.143</b>. A near-identity detector being asked to find edited copies.</li>
+</ul>
+<figure class="inline-art"><img class="story-image" src="/articles/minhash-lsh-near-duplicate-dedupe-measured-tutorial/img3.webp" alt="Bar chart of measured recall by banding choice: 1.000 for 32 bands of 4, 0.633 for 16 bands of 8, 0.143 for 8 bands of 16, with precision 1.000 in all cases"><figcaption>Chart created for this tutorial from the Step 5 run: 600 documents, 100 planted near-duplicates, exact verification at Jaccard ≥ 0.5.</figcaption></figure>
+<p>Precision is 1.000 in every row because verification is exact — a false candidate costs one Jaccard computation and is then discarded. That asymmetry should drive your tuning: <b>band generously, verify strictly.</b> The only price of a looser curve is more candidate pairs to check, and checking is cheap and exact. The price of a stricter curve is duplicates you never see. The one regime where this flips is a corpus where <i>everything</i> is similar — say, 100,000 versions of the same template — where loose banding produces enormous buckets and candidate pairs explode combinatorially. Guard for it by capping bucket size and logging when you hit the cap; a giant bucket is itself a finding about your corpus.</p>
+<p>Verified pairs are not yet a deduped corpus; duplicates form clusters (A≈B, B≈C), and you want one survivor per cluster. Union-find over the verified pairs does this in a few lines, and then your keep policy decides the survivor — longest document, most recent, highest source priority, or the one already embedded in your index:</p>
+<pre><code class="language-python">parent = {d: d for d in docs}
+def find(x):
+    while parent[x] != x:
+        parent[x] = parent[parent[x]]
+        x = parent[x]
+    return x
+for x, y in verified:
+    parent[find(x)] = find(y)
+
+clusters = defaultdict(list)
+for d in docs:
+    clusters[find(d)].append(d)
+keep = [max(members, key=lambda d: len(docs[d]))
+        for members in clusters.values()]
+print(len(clusters), "clusters;", len(docs) - len(keep), "documents removed")</code></pre>
+<p>One warning on clustering: union-find chains. If A≈B at 0.51 and B≈C at 0.51, A and C land in one cluster even if their direct similarity is 0.3. For copy detection that is usually right — they are versions of one thing — but at loose thresholds chaining can merge distinct documents through a bridge of intermediates. If that bites, raise the verification threshold before reaching for fancier clustering; the threshold is the honest knob.</p>
+
+<h2 id="step-6">Step 6 — Handle the cases that break naive dedupe<a class="anchor" href="#step-6">#</a></h2>
+<p><b>Exact duplicates first.</b> Run a plain hash (SHA-256 of normalized text) before MinHash and collapse exact copies for free. It is faster, exact, and shrinks the corpus MinHash has to sign.</p>
+<p><b>Boilerplate.</b> Shared headers, footers, navigation, and legal text inflate every pair's similarity and can push unrelated documents over your threshold — worse, they make buckets giant. Strip known boilerplate before shingling. A cheap data-driven alternative: compute document frequency of shingles and drop shingles appearing in more than, say, 10% of documents. They carry no discriminating signal.</p>
+<p><b>Containment.</b> Jaccard punishes size differences: a 200-word summary quoted verbatim inside a 5,000-word report has low Jaccard with the report, even though it is entirely contained. If your corpus has that shape — excerpts, chunks inside parents, quoted tickets — compute containment alongside Jaccard during verification, <code>|A ∩ B| / min(|A|, |B|)</code>, and decide on both. Note the asymmetry: containment is a verification-time fix; banding still nominates candidates by Jaccard-like behavior, so heavily contained pairs may never be nominated. That is the known hard case for this family of methods, and libraries address it with separate structures (datasketch's LSH Ensemble, for instance).</p>
+<p><b>Short and empty documents.</b> A document with three shingles has a signature, but its estimate variance is dominated by the tiny set, not by <code>num_perm</code>. Route very short documents to exact or containment checks instead of trusting the pipeline. Empty documents should be dropped or handled explicitly — our signature function returns all-<code>PRIME</code> for them, which would make every empty document a perfect match for every other; make sure that is a decision, not an accident.</p>
+<p><b>Choose thresholds on labeled data, not vibes.</b> Sample a few hundred candidate pairs across the similarity range, label them by eye, and look at where your duplicates actually sit before fixing <i>b</i>, <i>r</i>, and the verification threshold. The Step 5 corpus is synthetic — random words, uniform edits — so its numbers calibrate the method, not your corpus. Real text has topical overlap that raises the background similarity between unrelated documents, which is exactly what the labeled sample reveals.</p>
+
+<h2 id="step-7">Step 7 — Graduate to datasketch for production<a class="anchor" href="#step-7">#</a></h2>
+<p>The from-scratch version is the right way to learn and often enough to run — it is ~60 lines with one dependency. Reach for <code>datasketch</code> when you need a maintained index: query-by-example against a stored collection, merging indexes built in parallel, or Redis/Cassandra-backed storage for corpora that outgrow one machine's memory. Its API mirrors the concepts above; note that it optimizes the banding for you from a target threshold, and its documentation is explicit that the threshold is soft — candidates below it can be returned and qualifying sets can be missed — which is precisely why you keep the exact-verification step:</p>
+<pre><code class="language-python">from datasketch import MinHash, MinHashLSH
+
+def to_minhash(shingle_set, num_perm=128):
+    m = MinHash(num_perm=num_perm)
+    for s in shingle_set:
+        m.update(s.encode("utf8"))
+    return m
+
+lsh = MinHashLSH(threshold=0.5, num_perm=128)
+for doc_id, shingle_set in shingle_sets.items():
+    lsh.insert(doc_id, to_minhash(shingle_set))
+
+# Candidates for one document, then verify exactly as in Step 5
+candidates = lsh.query(to_minhash(shingle_sets["doc0"]))</code></pre>
+<p>Two compatibility rules from the datasketch documentation are worth internalizing. The threshold and <code>num_perm</code> are fixed at index creation and cannot be changed afterwards — changing your mind means rebuilding the index, so the labeled-sample work in Step 6 comes first. And every signature in an index must share the same <code>num_perm</code> and configuration; mixing signatures from different settings produces silent garbage rather than errors. The same rule applies to the from-scratch version: seed and coefficients are index format.</p>
+
+<h2 id="which-approach">Which approach should you use?<a class="anchor" href="#which-approach">#</a></h2>
+<ul>
+<li><b>Exact hashing only</b> if your duplicates are byte-identical re-ingests. It will miss every edited copy, so confirm that is really your corpus before stopping here.</li>
+<li><b>From-scratch MinHash + LSH (this tutorial)</b> for batch dedupe of a corpus you control, up to millions of documents on one machine, where you want zero dependencies beyond NumPy and full control over banding and verification.</li>
+<li><b>datasketch</b> when dedupe is a service rather than a batch job: incremental inserts, query-by-example, parallel index merges, or external storage.</li>
+<li><b>Embeddings + vector search</b> when the duplicates are paraphrases rather than copies — different words, same meaning. That is a different tool for a different defect, and it costs a model call per document. Many production pipelines run MinHash first (cheap, removes copies) and embeddings second (expensive, catches the rest on a smaller corpus).</li>
+</ul>
+
+<h2 id="takeaway">The takeaway<a class="anchor" href="#takeaway">#</a></h2>
+<p>Near-duplicate detection is not a modeling problem; it is a thirty-year-old hashing trick with one exact verification step, and its failure modes are all in the tuning. Shingle size decides what similarity means — measured here, the same edited pairs scored 0.931 at <i>k</i>=1 and 0.587 at <i>k</i>=8. Signature length decides estimate error — 0.030 mean absolute error at the standard 128 permutations. Banding decides recall — 1.000 versus 0.143 on identical data, purely from how the signature was sliced. And exact verification makes precision a non-issue, which is why the correct posture is to nominate generously and decide strictly. Dedupe before you embed, before you fine-tune, and before you index: every duplicate you remove is storage, tokens, and retrieval noise you never pay for again.</p>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="minhash-lsh-near-duplicate-dedupe-measured-tutorial"></div><div class="comments" data-comments="minhash-lsh-near-duplicate-dedupe-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/product-quantization-embeddings-32x-smaller-measured-tutorial/"><span class="chip">Tutorials</span><h3>Shrink your embedding index 32x: product quantization from scratch, measured end to end</h3><div class="meta">December 13, 2026 &middot; 13 min read</div></a><a class="rel-card" href="/articles/hnsw-index-tuning-recall-latency-measured-tutorial/"><span class="chip">Tutorials</span><h3>Your vector search is silently missing results: tune HNSW recall, latency, and memory, measured end to end</h3><div class="meta">December 12, 2026 &middot; 15 min read</div></a><a class="rel-card" href="/articles/leann-private-rag-smallest-vector-index-tutorial/"><span class="chip">Tutorials</span><h3>LEANN: private RAG on your laptop with a vector index 97% smaller than the usual setup</h3><div class="meta">December 11, 2026 &middot; 15 min read</div></a><a class="rel-card" href="/articles/sft-dataset-from-your-own-documents-tutorial/"><span class="chip">Tutorials</span><h3>Your fine-tune is only as good as its data: build a clean SFT dataset from your own documents</h3><div class="meta">October 30, 2026 &middot; 18 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Do I need a library to deduplicate a corpus with MinHash?</h3><p>No. The from-scratch version in this tutorial is about 60 lines of Python with NumPy as the only dependency, and it signed and banded a 600-document corpus in under half a second. Reach for datasketch when you need a maintained index with incremental inserts, query-by-example, index merging, or Redis/Cassandra-backed storage.</p><h3>How many MinHash permutations should I use?</h3><p>128 is the standard default and measured a mean absolute Jaccard-estimate error of 0.030 in our test (300 pairs per setting). 64 permutations measured 0.042 and halves signature size to 256 bytes per document; 256 measured 0.020. Because candidates are verified exactly, estimate error rarely decides anything — spend the budget on generous banding instead.</p><h3>Why did recall collapse when I changed the banding?</h3><p>Banding sets the similarity level where candidate probability turns from near 0 to near 1, approximately (1/b)^(1/r). On identical data with exact verification at Jaccard 0.5, b=32/r=4 (threshold about 0.42) recalled 1.000 of planted duplicates, b=16/r=8 (about 0.71) recalled 0.633, and b=8/r=16 (about 0.88) recalled 0.143. Precision stayed 1.000 throughout because verification is exact — so band generously and verify strictly.</p><h3>Does MinHash catch paraphrases?</h3><p>No. MinHash measures shared word sequences, so a paraphrase with no shared phrasing looks unrelated. That is the right behavior for removing copies with edits, which is what pollutes RAG and training corpora. For semantic duplicates, use embeddings and vector search — ideally after MinHash has already removed the cheap copies.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="https://ekzhu.com/datasketch/lsh.html" rel="nofollow">datasketch documentation — MinHash LSH, banding probability, threshold behavior (v2.0.0)</a></li></ul></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
