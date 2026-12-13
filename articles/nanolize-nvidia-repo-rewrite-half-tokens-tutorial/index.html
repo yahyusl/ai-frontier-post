@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>nanolize, hands-on: NVIDIA&#x27;s harness rewrites your repo at half the tokens — with the tests frozen first — AI Frontier Post</title>
+<meta name="description" content="NVIDIA Labs open-sourced nanolize on December 4, 2026: a harness that has your coding agent rewrite a repository from scratch at roughly half the tokens, while a verifier holds the new code to behavior checks frozen on the original. This tutorial installs v1.0, freezes and verifies a sample repo end to end, breaks it to watch the verifier fail, and measures a published nano rewrite against its original.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/nanolize-nvidia-repo-rewrite-half-tokens-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="nanolize, hands-on: NVIDIA&#x27;s harness rewrites your repo at half the tokens — with the tests frozen first">
+<meta property="og:description" content="NVIDIA Labs open-sourced nanolize on December 4, 2026: a harness that has your coding agent rewrite a repository from scratch at roughly half the tokens, while a verifier holds the new code to behavior checks frozen on the original. This tutorial installs v1.0, freezes and verifies a sample repo end to end, breaks it to watch the verifier fail, and measures a published nano rewrite against its original.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/nanolize-nvidia-repo-rewrite-half-tokens-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/nanolize-nvidia-repo-rewrite-half-tokens-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-12">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "nanolize, hands-on: NVIDIA's harness rewrites your repo at half the tokens \u2014 with the tests frozen first", "description": "NVIDIA Labs open-sourced nanolize on December 4, 2026: a harness that has your coding agent rewrite a repository from scratch at roughly half the tokens, while a verifier holds the new code to behavior checks frozen on the original. This tutorial installs v1.0, freezes and verifies a sample repo end to end, breaks it to watch the verifier fail, and measures a published nano rewrite against its original.", "datePublished": "2026-12-12", "dateModified": "2026-12-12", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/nanolize-nvidia-repo-rewrite-half-tokens-tutorial/"}, "image": "https://aifrontierpost.com/articles/nanolize-nvidia-repo-rewrite-half-tokens-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is nanolize free?", "acceptedAnswer": {"@type": "Answer", "text": "The tool is free and Apache-2.0, but a rewrite run spends your coding agent's model budget. The published tomli rewrite records $34.70 and 30 minutes of wall time on a frontier model with scope=all, unattended, pair, and parallel enabled. The deterministic commands \u2014 count-tokens, inspect, discover, baseline, verify \u2014 cost nothing."}}, {"@type": "Question", "name": "Do I need Claude Code to use nanolize?", "acceptedAnswer": {"@type": "Answer", "text": "No. The plugin supports Claude Code, Codex, Antigravity CLI, and Pi, and nanolize serve exposes the same 51 operations over MCP to any MCP client. The deterministic CLI (count-tokens, inspect, baseline, verify, doctor, stop) needs no agent at all. A full rewrite run does need one logged-in agent, whose sessions do the rewriting."}}, {"@type": "Question", "name": "Will the nano edition behave exactly like the original?", "acceptedAnswer": {"@type": "Answer", "text": "It is held to behavior checks frozen on the original before rewriting, including tests designed for uncovered capabilities, and the author never sees those tests. Passing is evidence for the exercised cases, not proof of equivalence: behavior no check covers can drift, unrun checks are reported as gaps, and a delivery can end as completed_with_gaps or delivered_with_failures. Read the report's status and gaps before adopting a nano edition."}}, {"@type": "Question", "name": "Does nanolize modify my repository or branch?", "acceptedAnswer": {"@type": "Answer", "text": "No. The target must be a clean Git checkout, work stays in nanolize-runs/ on separate branches, and delivery is a result branch plus a timestamped local copy and a report. nanolize never merges and uploads nothing unless you ask it to create a private GitHub repository from the local copy."}}]}</script></head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>nanolize, hands-on: NVIDIA&#x27;s harness rewrites your repo at half the tokens — with the tests frozen first</h1>
+<p class="lede">NVIDIA Labs open-sourced nanolize on December 4, 2026: a harness that has your coding agent rewrite a repository from scratch at roughly half the tokens, while a verifier holds the new code to behavior checks frozen on the original. This tutorial installs v1.0, freezes and verifies a sample repo end to end, breaks it to watch the verifier fail, and measures a published nano rewrite against its original.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials & Reviews Lead · December 12, 2026 · 16 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> nanolize (NVlabs/nanolize, Apache-2.0, 1,011 stars on December 12, 2026) has your coding agent rewrite a repository from scratch at roughly half the tokens, while a verifier holds the rewrite to behavior checks frozen on the original — the author never sees a test. This tutorial installs v1.0, freezes a baseline on a sample repo, verifies a 343 → 159 token rewrite, breaks it to watch the verifier fail with exit code 1, and measures the published tomli-nano against its original. The full agent-driven run needs a logged-in Claude Code, Codex, Antigravity, or Pi session and real model budget — the published tomli run cost $34.70.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What it is:</b> an NVIDIA Labs harness (Python runtime + agent plugin + MCP server, 51 tools) that rewrites a repo into a smaller "nano" edition under a frozen behavior contract. Created December 4, 2026; 1,011 stars / 61 forks on December 12.</li><li><b>Published evidence:</b> 23 nano repositories, 1,318/1,318 frozen checks passing; nine full Python rewrites average −45.3% tokens, 14 multi-language rewrites −58.8%.</li><li><b>Verified here:</b> install (v1.0), count-tokens, inspect, discover, doctor, baseline capture, verify pass and regressed-fail, MCP tools/list, stop --dry-run, tomli vs tomli-nano size and parse behavior. Ubuntu, Python 3.12, 2-core CPU, no GPU.</li><li><b>Not verified here:</b> the agent-driven rewrite stage — our sandbox has no logged-in coding agent. Step 4 follows the official documentation and says so.</li><li><b>Cost:</b> tool free; agent sessions billed to your budget. tomli-nano run: $34.70, 30 minutes, frontier model.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/nanolize-nvidia-repo-rewrite-half-tokens-tutorial/cover.webp" alt="Illustration of a tall cluttered tower of code files on the left, a glowing frozen checkpoint gate in the middle, and a compact half-height stack rebuilt on the right by a small robot author facing away from the gate"><figcaption>AI-generated illustration for AI Frontier Post</figcaption></figure>
+<div class="article-body">
+<p>Every coding agent you run pays rent on your codebase. Each time it reads, edits, or runs your code, the tokens it spends scale with everything that has accumulated in the repository: optional features, compatibility layers, defensive branches, and abstractions nobody remembers adding. <strong>nanolize</strong>, open-sourced by NVIDIA Labs on December 4, 2026 under Apache-2.0, attacks that rent directly. It does not trim your code or compress the agent's context. It has the coding agent you already use rewrite the repository from scratch into a smaller one — a "nano" edition — and holds the rewrite to behavior checks that were frozen on the original before any new code existed. The repository passed 1,000 stars on December 12 (1,011 stars, 61 forks when we checked), and the project page lists 23 published nano rewrites, from Detectron2 to llama.cpp to React, passing 1,318 of 1,318 frozen checks.</p>
+<p>This tutorial installs nanolize 1.0, measures a sample repository with its own token counter, freezes a behavior baseline, swaps in a compact rewrite, and verifies it — then deliberately breaks the rewrite to watch the verifier catch it. It also measures one of the published nano repositories against its original, and walks through the full agent-driven run: scope selection, the options that matter, what gets delivered, and what it costs. One limit stated plainly up front: our sandbox has no logged-in Claude Code, Codex, Antigravity, or Pi session, so the agent-driven rewrite stage itself was not executed here. Everything deterministic around it — installation, token counting, inspection, discovery, baseline capture, verification, the MCP server, and a published nano rewrite — was run and is quoted from real output. The agent invocation steps follow the project's official documentation, and Step 4 says exactly where that boundary sits.</p>
+
+<h2 id="why-nanolize-why-now">Why nanolize, why now<a class="anchor" href="#why-nanolize-why-now" aria-label="Link to section">#</a></h2>
+<p>Asking an agent to "simplify this codebase" in place is a request with no referee. The agent edits the code, edits or weakens the tests if they get in the way, and reports success. nanolize's design is built around removing that conflict of interest. A run splits into four roles that are kept apart by what each is allowed to see. The <strong>controller</strong> decides what runs next and never sees source code or tests. The <strong>author</strong> writes the nano implementation from a behavioral specification in an empty workspace and never sees any test. The <strong>test designer</strong> writes tests for capabilities the existing suite does not cover, reading only the original. The <strong>verifier</strong> is plain code, not a model: it runs the frozen checks, measures the size, and decides what passes. When a check fails, the author is told what a failed assertion compared — and nothing else about the test.</p>
+<p>The stages follow from that split: discover the repository's capabilities, let you select which ones to keep, freeze the contract by running and recording the original's checks (designing new ones where coverage is missing), rewrite from the specification, verify and repair against the frozen checks, then deliver. Three rules are worth knowing before you run anything. Functionality comes before compression: a repair may make the code grow, and once every check passes the job delivers rather than shrinking further. The scope is fixed when you submit it: a missed size target never removes a capability. And an unrun check is never counted as passed — it is reported as a gap.</p>
+<p>The published numbers give the idea its weight. Across nine full Python rewrites (Detectron2, Accelerate, requests, click, packaging, tqdm, and others) the nano editions average 45.3% fewer source and configuration tokens; across 14 more repositories in Python, C, C++, Rust, Go, JavaScript, and TypeScript the average reduction is 58.8%, with selected-scope rewrites such as llama.cpp at −94.8% because unselected features are excluded from the nano edition entirely. Read those figures the way the project states them: tokens exclude tests, non-code, and files carried over unchanged, and the checks are the project's own frozen contract — which is precisely the mechanism this tutorial tests below.</p>
+
+<h2 id="what-you-will-need">What you'll need<a class="anchor" href="#what-you-will-need" aria-label="Link to section">#</a></h2>
+<ul>
+<li><strong>Python 3.11 or later and Git.</strong> The nanolize runtime is a Python package (version 1.0, dependencies: the <code>mcp</code> SDK and a pinned <code>tiktoken</code> 0.12.0). The repository you rewrite can be in another language and environment.</li>
+<li><strong>A logged-in coding agent</strong> for the full rewrite run: Claude Code, Codex, Antigravity CLI, or Pi. Its sessions do the rewriting, so a run spends that agent's model budget. Steps 1–3 and 6 of this tutorial need no agent at all.</li>
+<li><strong><code>bwrap</code> (bubblewrap) on Linux</strong> when the job's agents are Claude Code, Antigravity, or Pi sessions. Where bubblewrap is installed, checks also run inside a sandbox; Step 3 shows the warning you get when the sandbox cannot be created.</li>
+<li><strong>A clean Git checkout</strong> of the repository you want rewritten — nothing uncommitted. A repository without tests is acceptable: the job designs tests for the capabilities you select. Your checkout and branch are never modified; work lands on separate branches under <code>nanolize-runs/</code>.</li>
+<li><strong>Budget for the run, in money and time.</strong> nanolize itself is free, but the agent sessions are not. The published tomli rewrite (Step 6) records a run cost of $34.70 and 30 minutes of wall time on a frontier model. Treat a first run on a small repository as a paid experiment, not a free refactor.</li>
+<li><strong>No GPU.</strong> Everything verified here ran on a 2-core Ubuntu virtual machine with Python 3.12.</li>
+</ul>
+
+<h2 id="step-1-install">Step 1 — Install the runtime and the plugin<a class="anchor" href="#step-1-install" aria-label="Link to section">#</a></h2>
+<p>nanolize has two parts: the runtime, which provides the <code>nanolize</code> command and an MCP server, and a plugin that gives your agent three skills and connects it to that server. Install the runtime first. The README's one-liner uses <code>uv</code>:</p>
+<pre><code class="language-bash">uv tool install --python 3.12 git+https://github.com/NVlabs/nanolize.git
+nanolize --version
+# 1.0</code></pre>
+<p>Without <code>uv</code>, use <code>pipx install git+https://github.com/NVlabs/nanolize.git</code>, or the plain virtual-environment route — this is the one verified for this tutorial, installing from a local checkout of the same code:</p>
+<pre><code class="language-bash">git clone https://github.com/NVlabs/nanolize.git
+python3 -m venv ~/.local/share/nanolize/venv
+~/.local/share/nanolize/venv/bin/pip install ./nanolize
+mkdir -p ~/.local/bin
+ln -sf ~/.local/share/nanolize/venv/bin/nanolize ~/.local/bin/nanolize
+
+nanolize --version
+# 1.0</code></pre>
+<p>Two details matter. The <code>nanolize</code> command must be on the <code>PATH</code> your agent starts with, not just your interactive shell's, and the runtime and plugin must be the same version — the plugin refuses to start a runtime of another version, which is the usual cause when the MCP server fails to connect. Now add the plugin to your agent. The repository is its own plugin marketplace:</p>
+<pre><code class="language-bash"># Claude Code
+claude plugin marketplace add https://github.com/NVlabs/nanolize.git
+claude plugin install nanolize@nanolize
+
+# Codex
+codex plugin marketplace add https://github.com/NVlabs/nanolize.git
+codex plugin add nanolize@nanolize
+
+# Gemini (Antigravity CLI)
+agy plugin install https://github.com/NVlabs/nanolize.git</code></pre>
+<p>Pi reads the package from a local clone instead. For Claude Code, confirm the installation before going further:</p>
+<pre><code class="language-bash">claude plugin list   # nanolize@nanolize ... Status: enabled
+claude mcp list      # plugin:nanolize:nanolize ... Connected</code></pre>
+<p>A conversation that was already open picks the plugin up with <code>/reload-plugins</code>. If you use another MCP client, skip the plugin and start the server directly with <code>nanolize serve</code>; Step 7 inspects what that server exposes. Run <code>nanolize --help</code> once and scan the subcommands — there are more than sixty, from <code>inspect</code> and <code>count-tokens</code> to <code>baseline</code>, <code>verify</code>, <code>doctor</code>, and <code>stop</code>. The next two steps use the deterministic core of that list, which is also the machinery the agent-driven job relies on.</p>
+
+<h2 id="step-2-measure">Step 2 — Measure the repository before you touch it<a class="anchor" href="#step-2-measure" aria-label="Link to section">#</a></h2>
+<p>Start with a repository small enough to reason about. The sample below is a deliberately verbose text-helpers module with a test suite — the shape of legacy code nanolize is aimed at, at toy scale. Create it, commit it, and measure it:</p>
+<pre><code class="language-bash">mkdir -p textkit-demo/textkit textkit-demo/tests
+cd textkit-demo
+cat &gt; textkit/__init__.py &lt;&lt; 'PY'
+"""Text helpers with deliberately verbose, legacy-style implementation."""
+
+import re
+import unicodedata
+
+
+def slugify(title):
+    """Convert a title into a URL slug.
+
+    The implementation walks the string character by character, folding
+    accents, lowercasing, and collapsing every run of non-alphanumeric
+    characters into a single hyphen. Leading and trailing hyphens are
+    removed. An empty result becomes the literal string "untitled".
+    """
+    folded = unicodedata.normalize("NFKD", title)
+    ascii_only = folded.encode("ascii", "ignore").decode("ascii")
+    lowered = ascii_only.lower()
+    pieces = []
+    current = []
+    for ch in lowered:
+        if ch.isalnum():
+            current.append(ch)
+        else:
+            if current:
+                pieces.append("".join(current))
+                current = []
+    if current:
+        pieces.append("".join(current))
+    slug = "-".join(pieces)
+    if slug == "":
+        return "untitled"
+    return slug
+
+
+def word_count(text):
+    """Count words, where a word is a run of letters, digits or apostrophes."""
+    if text is None:
+        raise TypeError("text must be a string")
+    return len(re.findall(r"[A-Za-z0-9']+", text))
+
+
+def truncate(text, limit, ellipsis="..."):
+    """Truncate text to at most limit characters, ellipsis included."""
+    if limit &lt; len(ellipsis):
+        raise ValueError("limit is smaller than the ellipsis")
+    if len(text) &lt;= limit:
+        return text
+    return text[: limit - len(ellipsis)].rstrip() + ellipsis
+PY</code></pre>
+<p>Add tests that pin the behavior — including the accent folding and the empty-slug fallback, because whatever the tests do not pin is behavior a rewrite is free to change:</p>
+<pre><code class="language-bash">cat &gt; tests/test_textkit.py &lt;&lt; 'PY'
+import unittest
+from textkit import slugify, truncate, word_count
+
+
+class TextkitTests(unittest.TestCase):
+    def test_slugify_basic(self):
+        self.assertEqual(slugify("Hello, World!"), "hello-world")
+
+    def test_slugify_accents_and_runs(self):
+        self.assertEqual(slugify("  Café   déjà--vu  "), "cafe-deja-vu")
+
+    def test_slugify_empty(self):
+        self.assertEqual(slugify("!!!"), "untitled")
+
+    def test_word_count(self):
+        self.assertEqual(word_count("it's a test-case, really"), 5)
+
+    def test_truncate(self):
+        self.assertEqual(truncate("the quick brown fox", 12), "the quick...")
+        self.assertEqual(truncate("short", 12), "short")
+
+
+if __name__ == "__main__":
+    unittest.main()
+PY
+git init -q &amp;&amp; git add -A &amp;&amp; git commit -qm "textkit demo"
+python3 -m unittest discover -s tests   # 5 tests, OK</code></pre>
+<p>Now measure it the way a nanolize job measures size. <code>count-tokens</code> reads only, runs nothing, and needs no network; it counts source and configuration tokens with the pinned tokenizer (tiktoken 0.12.0, <code>cl100k_base</code>) that ships with nanolize:</p>
+<pre><code class="language-bash">nanolize count-tokens .
+# 539 tokens in 3 files of .../textkit-demo: source 516, configuration 23
+# 343  textkit/__init__.py
+# 173  tests/test_textkit.py
+#  23  checks.json  (configuration)</code></pre>
+<p>(The <code>checks.json</code> in that listing is the file Step 3 creates; your count before creating it will be two files and 516 tokens.) The number that matters for the rewrite target is the module itself: <strong>343 tokens</strong>. The advisory target a job works toward is half the original's source and configuration tokens — advisory, because functionality outranks size and the delivered size is measured, not promised. Two read-only companions are worth running on a real repository before a run. <code>nanolize inspect .</code> reports source files, lines, and static review candidates without executing target code — on the sample: 1 source file, 48 source lines, 0 review candidates, with explicit limits printed about what static candidates do not establish. <code>nanolize discover .</code> collects the static evidence a host agent turns into the capability map: on the sample it found the three public functions with their docstrings, the two imports, and the test file, and marked the result <code>"requires_agent_mapping": true</code> — discovery gathers evidence, the agent still has to describe the capabilities. And <code>nanolize doctor .</code> checks prerequisites without running target code; on the sample it returned <code>"status": "ready_for_authorized_execution"</code> with the source inventory and local executor ready.</p>
+
+<h2 id="step-3-freeze">Step 3 — Freeze the contract, rewrite, and verify<a class="anchor" href="#step-3-freeze" aria-label="Link to section">#</a></h2>
+<p>This step exercises the verifier core directly, without an agent: freeze the sample's behavior as a baseline, replace the implementation with a compact rewrite, and check the rewrite against the frozen baseline. In a full run, the job does this with checks it designs and strengthens; the commands below are the same capture-and-compare machinery, driven by hand.</p>
+<p>Checks are declared explicitly, as a JSON list of named argument vectors. Note the format — a bare list of commands is rejected with <code>each check needs name/argv and only supported check fields</code>:</p>
+<pre><code class="language-bash">cat &gt; checks.json &lt;&lt; 'JSON'
+[{"name": "unit-tests",
+  "argv": ["python3", "-m", "unittest", "discover", "-s", "tests"],
+  "compare": "exit", "timeout": 60}]
+JSON
+git add checks.json &amp;&amp; git commit -qm "checks"
+
+nanolize baseline . --checks checks.json --output baseline.json --allow-execution</code></pre>
+<p><code>--allow-execution</code> is required and means what it says: you are authorizing nanolize to run those exact commands, and it is not a sandbox. On our virtual machine the run printed a warning worth understanding — <code>nanolize: /usr/bin/bwrap cannot make a sandbox on this machine; checks run as the account, with what it reaches</code> — because bubblewrap could not create a sandbox there. On a machine where it can, checks run sandboxed; where it cannot, they run with your account's reach, so only freeze checks you would run yourself. The baseline capture returned:</p>
+<pre><code class="language-json">{
+  "status": "baseline_captured",
+  "verification_status": "ready",
+  "checks": [
+    { "name": "unit-tests", "exit_code": 0, "status": "passed", "tests_ran": 5 }
+  ]
+}</code></pre>
+<p>The full <code>baseline.json</code> (22 KB here) records far more than pass/fail: the check definitions, output hashes, the environment, the interpreter, and a limitations list that states plainly that passing checks are evidence for the exercised cases, not proof of behavioral equivalence. Python checks run with <code>PYTHONHASHSEED=0</code> unless a check sets its own, so hash-ordering differences do not masquerade as regressions. Now replace the module with a compact rewrite — the same three functions, written from the behavior the tests pin:</p>
+<pre><code class="language-bash">cat &gt; textkit/__init__.py &lt;&lt; 'PY'
+import re
+import unicodedata
+
+
+def slugify(title):
+    folded = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "-", folded.lower()).strip("-") or "untitled"
+
+
+def word_count(text):
+    if text is None:
+        raise TypeError("text must be a string")
+    return len(re.findall(r"[A-Za-z0-9']+", text))
+
+
+def truncate(text, limit, ellipsis="..."):
+    if limit &lt; len(ellipsis):
+        raise ValueError("limit is smaller than the ellipsis")
+    if len(text) &lt;= limit:
+        return text
+    return text[: limit - len(ellipsis)].rstrip() + ellipsis
+PY
+nanolize count-tokens textkit/__init__.py
+# 159 tokens in 1 file: source 159, configuration 0</code></pre>
+<p>343 tokens down to 159 — a 53.6% reduction, past the advisory half. Verify the rewrite against the frozen baseline. <code>--no-repair</code> matters: without it, <code>verify</code> defaults to invoking a repair agent (Codex) when checks fail; with it, verify records evidence only:</p>
+<pre><code class="language-bash">nanolize verify . --baseline baseline.json --allow-execution --no-repair
+echo $?
+# 0</code></pre>
+<p>The report's status was <code>checks_passed</code>, with the change metrics the verifier computed itself: source lines 48 → 21, branch count 8 → 4, function count unchanged at 3. Now prove the verifier has teeth. Change one character of behavior — hyphens to underscores in <code>slugify</code> — and verify again:</p>
+<pre><code class="language-bash">sed -i 's/"-", folded/"_", folded/' textkit/__init__.py
+nanolize verify . --baseline baseline.json --allow-execution --no-repair --json &gt; verify.json
+echo $?
+# 1
+python3 -c "import json; d=json.load(open('verify.json')); print(d['status'])"
+# regressed</code></pre>
+<p>Exit code 1, status <code>regressed</code>, the failing check named. Restore the hyphen and verification passes again. That loop — freeze on the original, rewrite blind, compare by code — is the whole trust argument of nanolize, and it works exactly as documented at this scale. What it cannot do is protect behavior no check exercises: if the accent-folding test had not existed, a rewrite that dropped accent handling would have passed. In a full run, the test-designer role exists to close exactly that hole before the author writes anything.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/nanolize-nvidia-repo-rewrite-half-tokens-tutorial/img2.webp" alt="Terminal card showing nanolize 1.0: count-tokens reporting 343 tokens for the original module, baseline captured with 5 tests passed, verify reporting checks_passed after the rewrite to 159 tokens, then regressed with exit code 1 after slugify was broken"><figcaption>Real output from this tutorial's verification run (nanolize 1.0, Ubuntu, Python 3.12), rendered as a terminal card.</figcaption></figure>
+
+<h2 id="step-4-full-run">Step 4 — The full run: let your agent rewrite a repository<a class="anchor" href="#step-4-full-run" aria-label="Link to section">#</a></h2>
+<p>With the plugin installed (Step 1) and a clean checkout ready, start a conversation with your agent next to the repository — in its parent folder, for example — and name the repository folder. Each agent has its own invocation; the folder and options after it are the same everywhere:</p>
+<pre><code class="language-text">/nanolize:nanolize path/to/repo        # Claude Code
+$nanolize path/to/repo                 # Codex
+/nanolize path/to/repo                 # Antigravity CLI
+/skill:nanolize path/to/repo           # Pi</code></pre>
+<p>Naming the folder authorizes the run to install the repository's dependencies into <code>nanolize-runs/&lt;repo&gt;/</code> beside it, execute its checks, and start the agent sessions that do the rewrite. Your checkout and branch are not changed; anything the run commits goes to branches of its own. The first run also downloads one tool for nanolize itself — codegraph, into <code>~/.cache/nanolize/tools/</code> — to build a structure index of the code; nothing is added to your <code>PATH</code> or the repository.</p>
+<p>The agent maps the repository's capabilities and gives you a link to a local page. When the map is complete, the page shows a capability tree with a tick box on every capability. <strong>Core features</strong> (the usable core plus what it depends on, selected by default) and <strong>All features</strong> are presets; you can tick optional capabilities individually, a lock marks one that has to stay, and a bar shows how much of the code your selection keeps. Press <strong>Submit &amp; start</strong> — there is no second confirmation — and a background job takes over: freeze contract, rewrite, verify and repair, deliver. The run page draws each capability as a star that lights up as the job reaches it, with a detailed page listing every step, agent, and check.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/nanolize-nvidia-repo-rewrite-half-tokens-tutorial/img3.webp" alt="Screenshot of the nanolize capability planner: a capability tree with Core features and All features presets, capabilities kept, retained check groups, and a note that passing behavior takes priority over code size"><figcaption>The nanolize capability planner, from the project's documentation (NVlabs/nanolize, Apache-2.0). Selection and verification are separate: retained check groups are eligible, not yet passed.</figcaption></figure>
+<p>Options follow the folder as <code>key=value</code> pairs, every one with a default, so the folder alone is enough. The ones that change a first run:</p>
+<ul>
+<li><code>scope=all</code> — start from every capability instead of the core preset. Use it when the nano edition must remain a drop-in replacement, as in the tomli run in Step 6.</li>
+<li><code>unattended=on</code> — the agent submits the selection you named and works around errors by itself, recording them in <code>issues.md</code>. Nobody answers permission prompts either, so start the conversation in a permission mode that does not ask, or allow the plugin's tools in <code>.claude/settings.json</code> with <code>{ "permissions": { "allow": ["mcp__plugin_nanolize_nanolize__*"] } }</code>, together with the shell and file tools discovery uses.</li>
+<li><code>parallel=on</code> — up to eight authors write at once, repairs can run side by side, more checks run at a time. Faster, and spends budget faster.</li>
+<li><code>pair=on</code> — freeze and rewrite run as two jobs at the same time, on opposite sides of the firewall.</li>
+<li><code>carry=auto</code> or <code>carry=&lt;paths&gt;</code> — files that stay byte-for-byte as the original's; <code>auto</code> keeps device kernel code such as CUDA sources.</li>
+<li><code>untested=keep|rewrite|drop</code> — what becomes of a capability that cannot be verified on this machine. The default is <code>keep</code>; <code>rewrite</code> produces a gap in the report, by design.</li>
+<li><code>performance=on</code> — the rewrite is also held to what the project itself declares about its performance. Off by default, so a nano edition is not promised to be as fast.</li>
+<li><code>agent=</code>, <code>model=</code>, <code>effort=</code> — which agent's sessions do the work (default: the kind you started from), with which model and reasoning effort (<code>high</code> by default; refused for Codex sessions, which keep your Codex configuration).</li>
+</ul>
+<p>An option the run does not know stops it, with the list of supported options — a small mercy that prevents a typo from silently changing a paid run. Two further options deserve a warning rather than a recommendation: <code>public=on</code> gives the selection page a public link with a working Submit (it needs <code>cloudflared</code> or a configured public address), and the Slurm options (<code>account=</code>, <code>partition=</code>, and friends) submit checks to a cluster. Leave both alone for a first run.</p>
+<p>Here is the honest boundary of this tutorial's verification, again: the invocation, selection page, and job stages above are documented by the project and consistent with the deterministic commands verified in Steps 1–3, but no agent-driven rewrite was executed in our sandbox because it holds no logged-in agent session. Budget accordingly — the tomli data point in Step 6 ($34.70, 30 minutes, frontier model, <code>scope=all unattended=on pair=on parallel=on</code>) is the realistic scale for a small, well-tested library, and a large repository will cost more.</p>
+
+<h2 id="step-5-delivery">Step 5 — Read the delivery, then stop what is left running<a class="anchor" href="#step-5-delivery" aria-label="Link to section">#</a></h2>
+<p>A finished run delivers three things. A <strong>result branch</strong> in your repository, named after the agent that wrote it (<code>claude/nanolize-&lt;job id&gt;</code>, <code>codex/nanolize-&lt;job id&gt;</code>, and so on) — nanolize never merges it. A <strong>local copy</strong> beside the repository, <code>&lt;repo&gt;-nanolized-&lt;YYYYmmdd-HHMMSS&gt;</code>, as a standalone one-commit repository. And a <strong>report</strong>: every check, the size before and after, the repairs, and per-capability detail. Nothing is uploaded unless you ask; the detailed page's <strong>Upload to GitHub</strong> creates a private repository from the local copy using the GitHub CLI's login.</p>
+<p>Read the status before the size. <strong>Succeeded</strong> means every frozen check passes and nothing is left unverified. <strong>Completed with gaps</strong> means every check that ran passes and something could not be verified — the report names each gap, such as a capability rewritten under <code>untested=rewrite</code>, a check that does not run on this machine, or no installation check having been configured. <strong>Delivered with failures</strong> means repair stopped before every check passed; the version with the fewest failures is delivered with its failing tests listed, the job cannot be resumed, and trying again means a new run. Also check what the delivery lacks against the original: because the author starts from an empty workspace, the nano edition holds what the authors wrote, what was carried over, and the tests (designed tests live under <code>tests/nanolize_contracts/</code>) — README, licence, examples, and data files are typically absent and must be copied from your original branch before the nano edition is publishable. The report keeps the reduction from your selection apart from the reduction from the rewrite; the two percentages have different denominators and are not to be added.</p>
+<p>Finally, clean up. A run page stops by itself an hour after its job finishes and its last visitor leaves, but to end everything at once:</p>
+<pre><code class="language-bash">nanolize stop --dry-run   # list run pages, review services, running jobs
+nanolize stop             # stop them</code></pre>
+<p>On an idle machine the dry run answers <code>Dry run: no nanolize processes found</code>, as it did here. To remove nanolize entirely, delete <code>~/.local/share/nanolize</code>, the <code>~/.local/bin/nanolize</code> link, and the cache at <code>~/.cache/nanolize</code>, and uninstall the plugin from your agent.</p>
+
+<h2 id="step-6-tomli">Step 6 — Inspect a published nano rewrite: tomli<a class="anchor" href="#step-6-tomli" aria-label="Link to section">#</a></h2>
+<p>Before paying for a run on your own code, inspect one the project already paid for. All 23 nano repositories are published under <code>github.com/nanolize</code>, each with a <code>README_NANO.md</code> recording scope, size, checks, cost, and gaps. tomli — the TOML parser whose design became Python's <code>tomllib</code> — is a good specimen: small, standards-bound, and unforgiving of behavior drift. Its nano edition records 13,185 → 7,026 rewritten tokens (−46.7%), all 9 of 9 capabilities kept under <code>scope=all</code>, 17 of 17 frozen behavior checks passing across 237 test cases, 3 of 3 installation checks, and the $34.70 / 30-minute run cost quoted earlier.</p>
+<p>Verify the two claims you can check in a minute: size and behavior. Download both repositories and count the package source with nanolize's own counter:</p>
+<pre><code class="language-bash">curl -sL https://codeload.github.com/hukkin/tomli/tar.gz/refs/heads/master | tar xz
+curl -sL https://codeload.github.com/nanolize/tomli-nano/tar.gz/refs/heads/main | tar xz
+
+nanolize count-tokens tomli-master/src/tomli
+# 7958 tokens in 5 files: source 7949, configuration 9
+nanolize count-tokens tomli-nano-main/src/tomli
+# 5005 tokens in 5 files: source 4996, configuration 9</code></pre>
+<p>Package source alone is 37.1% smaller; the −46.7% headline covers the wider rewritten set including configuration files, which is why the denominators matter. Then run the same parse against both:</p>
+<pre><code class="language-bash">for d in tomli-master tomli-nano-main; do
+  PYTHONPATH=$d/src python3 -c "
+import tomli, json
+doc = 'title = \"demo\"\n[server]\nhost = \"127.0.0.1\"\nports = [8000, 8001]\n'
+print(json.dumps(tomli.loads(doc), sort_keys=True))
+"
+done
+# {"server": {"host": "127.0.0.1", "ports": [8000, 8001]}, "title": "demo"}
+# {"server": {"host": "127.0.0.1", "ports": [8000, 8001]}, "title": "demo"}</code></pre>
+<p>Identical output, and a malformed document raised the same <code>TOMLDecodeError</code> with the same message from both. That is one document, not proof — the frozen 237-case contract is the project's evidence, and the <code>tests/nanolize_contracts/</code> directory in the nano repository lets you read exactly what was pinned. Spend ten minutes there before your first run: it teaches you what a good contract looks like, which is the skill that decides whether your own nano edition is trustworthy.</p>
+
+<h2 id="step-7-mcp">Step 7 — Drive it from any MCP client<a class="anchor" href="#step-7-mcp" aria-label="Link to section">#</a></h2>
+<p>The plugin is a convenience, not a requirement. <code>nanolize serve</code> runs the MCP server on stdio for any MCP client, exposing the same operations the job uses. We probed it with a raw JSON-RPC handshake — initialize, then <code>tools/list</code> — and it answered with <strong>51 tools</strong>, including <code>inspect_repository</code>, <code>discover_capabilities</code>, <code>plan_capabilities</code>, <code>capture_baseline</code>, <code>verify_repository</code>, <code>design_leaf_tests</code>, <code>start_execution_review</code>, <code>submit_execution_review</code>, <code>task_doctor</code>, and the job-control family (<code>execution_job_status</code>, <code>cancel_execution_job</code>, <code>hold_execution_job</code>, and friends). <code>nanolize identity --json</code> reports the operation contract digest and count (51 operations, version 1.0) for clients that pin what they talk to.</p>
+<p>Two cautions follow from that surface. First, these tools can start jobs that spend model budget and execute repository checks, so wire the server only into clients and permission modes you trust with shell access — the same judgment as Step 4's unattended permissions. Second, the server's initialize response carries workflow instructions for the connecting agent; that is the product working as designed, but it means connecting an agent to nanolize changes how that agent behaves around simplification tasks. Connect it deliberately, per project, rather than globally by default.</p>
+
+<h2 id="when-to-use">When to use this vs alternatives<a class="anchor" href="#when-to-use" aria-label="Link to section">#</a></h2>
+<p><strong>Choose nanolize</strong> when a repository's size itself is the recurring cost — agents read it every day — and the behavior you care about can be pinned by checks: a library with a real test suite, a vendored component you want a lean edition of, or a codebase where you want to drop whole capabilities (<code>scope=core</code>) and keep the remainder verified. The frozen-contract design is the differentiator; no other tool in this space separates author, test designer, and verifier this rigorously. <strong>Choose context compression instead</strong> — tools such as <a href="/articles/context-mode-mcp-context-window-tutorial/">Context Mode</a> or <a href="/articles/headroom-agent-context-compression-tutorial/">Headroom</a> — when the code is fine and only the agent's working memory is bloated; they cut token spend per session without rewriting anything, at a fraction of the cost and risk. <strong>Choose a manual or agent-assisted refactor in place</strong> when the goal is human readability, architecture, or features the checks do not cover: nanolize optimizes for token size under a behavior contract, explicitly not for elegance, and a repair that grows the code to pass a check is working as intended. <strong>Skip it</strong> for repositories with no testable behavior and no appetite to design checks, for code whose performance characteristics are the product (unless you run <code>performance=on</code> and read the gaps), and for anything where a $30-plus, half-hour experiment per attempt is not yet justified — measure first with <code>count-tokens</code> and <code>inspect</code>, which are free.</p>
+
+<h2 id="gotchas">Gotchas worth knowing<a class="anchor" href="#gotchas" aria-label="Link to section">#</a></h2>
+<ul>
+<li><strong>The contract is the ceiling.</strong> Behavior no check exercises can drift silently. Strengthen tests first, or rely on the test-designer stage and read the designed tests in <code>tests/nanolize_contracts/</code> before trusting a delivery.</li>
+<li><strong>Clean checkout, separate branches.</strong> Uncommitted changes block a run; results land on <code>nanolize-runs/</code> branches and a timestamped local copy, never merged or uploaded for you. README, licence, and examples usually need copying back by hand.</li>
+<li><strong>Runtime and plugin versions must match</strong>, and <code>nanolize</code> must be on the <code>PATH</code> your agent starts with. A plugin that cannot find its runtime is the commonest connection failure.</li>
+<li><strong>Checks execute your code.</strong> <code>--allow-execution</code> is an authorization, not a sandbox; where bubblewrap cannot create a sandbox you get a warning and checks run with your account's reach. First runs also download codegraph into nanolize's cache and install the target repository's dependencies into the run folder.</li>
+<li><strong>Cost is real and front-loaded.</strong> The agent sessions are billed to your agent's budget; the published tomli run was $34.70 and 30 minutes. <code>parallel=on</code> and <code>pair=on</code> trade money for wall time.</li>
+<li><strong>Size percentages have denominators.</strong> Selection reduction and rewrite reduction are reported separately; selected-scope figures like llama.cpp's −94.8% exclude unselected features. Compare like with like, as Step 6 does.</li>
+<li><strong>Performance is off by default.</strong> A nano edition that passes every behavior check may still be slower. Use <code>performance=on</code> where the project declares performance claims, and read the gaps either way.</li>
+<li><strong>Delivered with failures is final.</strong> The job cannot be resumed; a retry is a new run and a new bill. Scope the first attempt small.</li>
+</ul>
+
+<h2 id="the-takeaway">The takeaway<a class="anchor" href="#the-takeaway" aria-label="Link to section">#</a></h2>
+<p>nanolize is the first tool in the token-economy wave that treats a smaller codebase as an evidence problem rather than a prompting problem. Its answer — freeze the behavior contract on the original, let a fresh author rewrite blind, let plain code decide — survived every test we could run without an agent login: installation, measurement, baseline capture, verification of a 53.6% smaller rewrite, and a regression it caught with exit code 1. The published nano repositories, tomli included, show the same machinery producing real reductions at real cost. Start free: <code>count-tokens</code> and <code>inspect</code> on the repository your agents read most, freeze a baseline by hand as in Step 3, and only then decide whether a paid agent run is worth it. If the number that comes back is large and the test suite is honest, nanolize is how you collect that rent back — with receipts.</p>
+
+</div>
+</article>
+<div class="post-engage"><div class="reactions" data-reactions="nanolize-nvidia-repo-rewrite-half-tokens-tutorial"></div><div class="comments" data-comments="nanolize-nvidia-repo-rewrite-half-tokens-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/lumo-code-proton-private-coding-agent-tutorial/"><span class="chip">Tutorials</span><h3>Lumo Code, hands-on: Proton&#x27;s private terminal coding agent with a local model and no account</h3><div class="meta">December 12, 2026 &middot; 12 min read</div></a><a class="rel-card" href="/articles/sleepytoken-overnight-coding-agents-tutorial/"><span class="chip">Tutorials</span><h3>sleepytoken: spend your leftover AI subscription quota on overnight coding-agent work</h3><div class="meta">December 12, 2026 &middot; 12 min read</div></a><a class="rel-card" href="/articles/crush-v1-terminal-coding-agent-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>Crush v1.0, hands-on: the terminal coding agent that runs any model — real terminals, saved plans, and smarter compaction</h3><div class="meta">December 11, 2026 &middot; 15 min read</div></a><a class="rel-card" href="/articles/context-mode-mcp-context-window-tutorial/"><span class="chip">Tutorials</span><h3>Context Mode: stop your coding agent from burning its context window — hands-on</h3><div class="meta">October 1, 2026 &middot; 12 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Is nanolize free?</h3><p>The tool is free and Apache-2.0, but a rewrite run spends your coding agent&#x27;s model budget. The published tomli rewrite records $34.70 and 30 minutes of wall time on a frontier model with scope=all, unattended, pair, and parallel enabled. The deterministic commands — count-tokens, inspect, discover, baseline, verify — cost nothing.</p><h3>Do I need Claude Code to use nanolize?</h3><p>No. The plugin supports Claude Code, Codex, Antigravity CLI, and Pi, and nanolize serve exposes the same 51 operations over MCP to any MCP client. The deterministic CLI (count-tokens, inspect, baseline, verify, doctor, stop) needs no agent at all. A full rewrite run does need one logged-in agent, whose sessions do the rewriting.</p><h3>Will the nano edition behave exactly like the original?</h3><p>It is held to behavior checks frozen on the original before rewriting, including tests designed for uncovered capabilities, and the author never sees those tests. Passing is evidence for the exercised cases, not proof of equivalence: behavior no check covers can drift, unrun checks are reported as gaps, and a delivery can end as completed_with_gaps or delivered_with_failures. Read the report&#x27;s status and gaps before adopting a nano edition.</p><h3>Does nanolize modify my repository or branch?</h3><p>No. The target must be a clean Git checkout, work stays in nanolize-runs/ on separate branches, and delivery is a result branch plus a timestamped local copy and a report. nanolize never merges and uploads nothing unless you ask it to create a private GitHub repository from the local copy.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="https://github.com/NVlabs/nanolize" rel="nofollow">https://github.com/NVlabs/nanolize</a></li><li><a href="https://nvlabs.github.io/nanolize/doc/" rel="nofollow">https://nvlabs.github.io/nanolize/doc/</a></li><li><a href="https://nvlabs.github.io/nanolize/doc/getting-started/quick-start/" rel="nofollow">https://nvlabs.github.io/nanolize/doc/getting-started/quick-start/</a></li><li><a href="https://nvlabs.github.io/nanolize/doc/reference/options/" rel="nofollow">https://nvlabs.github.io/nanolize/doc/reference/options/</a></li><li><a href="https://github.com/nanolize/tomli-nano" rel="nofollow">https://github.com/nanolize/tomli-nano</a></li></ul></section>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
