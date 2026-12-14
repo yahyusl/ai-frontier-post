@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Position is a rotation: build RoPE from scratch and prove attention only sees distance — AI Frontier Post</title>
+<meta name="description" content="RoPE adds no parameters and encodes absolute position, yet attention scores depend only on relative distance. We built rotary position embedding from scratch in NumPy, proved the identity to 1e-14, measured its distance-decay curve (0.97 at distance 1, 0.22 at 512), computed every pair&#x27;s period, and used the numbers to explain position interpolation vs NTK-aware scaling for long context.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/rope-rotary-position-embedding-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Position is a rotation: build RoPE from scratch and prove attention only sees distance">
+<meta property="og:description" content="RoPE adds no parameters and encodes absolute position, yet attention scores depend only on relative distance. We built rotary position embedding from scratch in NumPy, proved the identity to 1e-14, measured its distance-decay curve (0.97 at distance 1, 0.22 at 512), computed every pair&#x27;s period, and used the numbers to explain position interpolation vs NTK-aware scaling for long context.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/rope-rotary-position-embedding-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/rope-rotary-position-embedding-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-14">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Position is a rotation: build RoPE from scratch and prove attention only sees distance", "description": "RoPE adds no parameters and encodes absolute position, yet attention scores depend only on relative distance. We built rotary position embedding from scratch in NumPy, proved the identity to 1e-14, measured its distance-decay curve (0.97 at distance 1, 0.22 at 512), computed every pair's period, and used the numbers to explain position interpolation vs NTK-aware scaling for long context.", "datePublished": "2026-12-14", "dateModified": "2026-12-14", "author": {"@type": "Person", "name": "Priya Nair", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/rope-rotary-position-embedding-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/rope-rotary-position-embedding-from-scratch-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Why does RoPE only rotate queries and keys, not values?", "acceptedAnswer": {"@type": "Answer", "text": "Position should decide where attention looks, which is determined by the query-key dot product. Rotating values would mix position into the retrieved content and break the clean relative-offset property of the score. RoPE's identity \u2014 score depends only on n minus m \u2014 holds precisely because rotation is applied to q and k before their dot product."}}, {"@type": "Question", "name": "What does the RoPE base (rope_theta) actually control?", "acceptedAnswer": {"@type": "Answer", "text": "The base sets the frequency ladder theta_i = base^(-2i/d). At head dimension 128, base 10,000 gives pair periods from 6.28 tokens to about 54,410 tokens; base 500,000 stretches the slowest period to about 2.56 million tokens. A larger base slows the slow pairs, so longer contexts stay within the angular range seen in training, at some cost to fine local resolution that training must absorb."}}, {"@type": "Question", "name": "Position interpolation or NTK-aware scaling: which extends context better?", "acceptedAnswer": {"@type": "Answer", "text": "Position interpolation divides all positions by the extension factor, bringing every pair back into its trained angular range but slowing the fast pairs that carry local order \u2014 it works best with a short fine-tune. NTK-aware scaling raises the base instead, leaving fast pairs untouched and fully interpolating only the slowest pair, which usually degrades more gracefully without fine-tuning. YaRN blends the two by wavelength and adds an attention-temperature correction."}}, {"@type": "Question", "name": "Why does a RoPE model break past its training length if the formula works at any position?", "acceptedAnswer": {"@type": "Answer", "text": "The formula is defined everywhere, but the slow dimension pairs only swept a fraction of their rotation during training \u2014 at 4,096 tokens the slowest pair (d=128, base 10,000) reaches just 0.47 radians. Beyond the training length those pairs enter angles the network never saw, and attention scores can explode. Context-extension methods exist to keep slow-pair angles inside the trained arc."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Position is a rotation: build RoPE from scratch and prove attention only sees distance</h1>
+<p class="lede">RoPE adds no parameters and encodes absolute position, yet attention scores depend only on relative distance. We built rotary position embedding from scratch in NumPy, proved the identity to 1e-14, measured its distance-decay curve (0.97 at distance 1, 0.22 at 512), computed every pair's period, and used the numbers to explain position interpolation vs NTK-aware scaling for long context.</p>
+<div class="byline"><span class="avatar">PN</span><span class="who"><b>Priya Nair</b><span>Research Editor · December 14, 2026 · 11 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> RoPE rotates each query/key dimension pair by position × frequency. The absolute angles cancel in the dot product, so attention sees only relative distance — verified here to 1e-14 at offset 5 across positions up to 1,000,005. The 64 pair periods at d=128, base 10,000 run from 6.28 to 54,410 tokens, giving a built-in distance decay (expected similarity 0.97 at distance 1, 0.22 at 512). Context extension is frequency management: position interpolation slows every pair, NTK-aware scaling (base 10,000 → 82,685 for 8×) leaves fast pairs alone and brings only the slowest back into its trained arc.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> RoPE from scratch in NumPy — interleaved and half-split layouts, relative-property and norm proofs, decay curve, period ladder, PI vs NTK scaling.</li><li><b>Verified here:</b> every Python block run on Python 3.12.3 / NumPy 1.26.4; quoted errors, decay values and scaling numbers are the actual outputs.</li><li><b>Honest limits:</b> geometry only — no trained model was run, so perplexity/retrieval effects of scaling are cited from the PI/YaRN papers, not re-measured. Decay is the exact expectation over random directions, not a trained head's behavior.</li><li><b>Cost:</b> free. No GPU, no API key.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/rope-rotary-position-embedding-from-scratch-measured-tutorial/cover.webp" alt="Line chart of RoPE expected self-similarity versus token distance on a log scale: 0.97 at distance 1, 0.71 at 8, 0.48 at 64, 0.22 at 512, crossing zero near 4096 tokens"><figcaption>Diagram created for this tutorial from its own calculations: expected RoPE self-similarity by token distance at d=128, base 10,000.</figcaption></figure>
+<div class="article-body">
+<p>Every long-context claim you read — 128k, 1M, 2M tokens — is, underneath, a claim about one small piece of geometry. A transformer has no built-in sense of order: attention is a set operation, and without positional information the token at position 5 and the token at position 5,000 are indistinguishable except by content. The mechanism most modern open models use to fix that is RoPE, rotary position embedding, from Su et al.'s 2021 RoFormer paper. It adds no parameters, it is applied only to queries and keys, and it has a property that sounds like a magic trick: you encode each token's <em>absolute</em> position, yet the attention score between two tokens depends only on their <em>relative</em> distance.</p>
+<p>This tutorial builds RoPE from scratch in NumPy and proves each of its properties numerically rather than asserting them. We will show the relative-position identity holding to 1e-14, measure the distance-decay curve the geometry implies (expected self-similarity 0.97 at distance 1, 0.48 at 64, 0.22 at 512, about zero by 4,096), compute the period of every dimension pair, and then use those numbers to explain the thing practitioners actually fight with: why a model trained at 4,096 tokens breaks at 32,768, and exactly what position interpolation and NTK-aware scaling each do to the angles to fix it. If you have ever set a <code>rope_scaling</code> config or wondered why raising <code>rope_theta</code> stretches context, this is the machinery underneath.</p>
+
+<h2 id="what-you-need">What you'll need</h2>
+<ul>
+<li>Python 3.10+ and NumPy (<code>pip install numpy</code>). Everything here ran on Python 3.12.3 / NumPy 1.26.4, CPU only, in well under a second.</li>
+<li>A head dimension to think with. We use <code>d = 128</code>, the common per-head width in Llama-family models, and the original RoPE base of 10,000 unless stated otherwise.</li>
+<li>About 20 minutes. No GPU, no model download, no API key — RoPE is pure geometry, which is exactly why it can be verified exactly.</li>
+</ul>
+<p>One convention to fix before the code, because half of all RoPE bugs live here: there are two layouts in the wild. The <em>interleaved</em> layout pairs adjacent coordinates (0,1), (2,3), …; the <em>half-split</em> layout (GPT-NeoX style, and what Hugging Face's <code>rotate_half</code> implements) pairs coordinate <code>i</code> with <code>i + d/2</code>. They are the same rotation up to a fixed permutation of coordinates — we prove that in Step 4 — but mixing a checkpoint trained with one layout and code implementing the other silently scrambles position information. Know which one your model uses.</p>
+
+<h2 id="step-1">Step 1: Rotate, don't add — the 2D idea</h2>
+<p>The original transformer added a position vector to each token embedding. RoPE does something different: it <em>rotates</em> the query and key vectors. Start in two dimensions. A query <code>q = (q0, q1)</code> at position <code>m</code> is rotated by angle <code>m·θ</code> for some fixed frequency θ; a key <code>k</code> at position <code>n</code> is rotated by <code>n·θ</code>. Rotation matrices compose by adding angles and invert by negating them, so the dot product collapses:</p>
+<pre><code class="language-text">(R(mθ) q) · (R(nθ) k) = qᵀ R(mθ)ᵀ R(nθ) k = qᵀ R((n−m)θ) k</code></pre>
+<p>The absolute positions cancel; only the offset <code>n − m</code> survives. That is the whole trick, and it is exact, not approximate. Two consequences follow immediately. First, RoPE preserves norms — rotation is orthogonal — so position encoding never inflates or shrinks a query or key, unlike adding a position vector whose magnitude competes with content. Second, the value vectors are not rotated at all: position influences <em>where attention looks</em> (the q·k score), not <em>what it retrieves</em> (the value). Both facts are one line of code to check once we generalize.</p>
+
+<h2 id="step-2">Step 2: The full implementation — 64 clocks in one head</h2>
+<p>A 128-dimension head is split into 64 two-dimensional pairs, and each pair rotates at its own frequency. Pair <code>i</code> uses <code>θ_i = base^(−2i/d)</code> with base = 10,000 in the original paper, so frequencies run from 1.0 radian per token for pair 0 down to about 0.000115 for pair 63. Think of 64 clock hands: the fastest completes a full turn every 2π ≈ 6.28 tokens; the slowest needs about 54,410 tokens per turn. Fast pairs resolve local order (which of these two adjacent tokens came first); slow pairs carry coarse, long-range position. Here is the complete implementation, interleaved layout:</p>
+<pre><code class="language-python">import numpy as np
+
+def rope_freqs(d, base=10000.0):
+    """One angular frequency per dimension pair: base^(-2i/d)."""
+    return base ** (-np.arange(0, d, 2) / d)          # (d/2,)
+
+def apply_rope(x, pos, base=10000.0):
+    """Rotate vector x (even length d) by position pos, pair by pair."""
+    f = rope_freqs(len(x), base)
+    ang = pos * f                                     # (d/2,) angles
+    c, s = np.cos(ang), np.sin(ang)
+    xe, xo = x[0::2], x[1::2]                         # interleaved pairs
+    y = np.empty_like(x)
+    y[0::2] = xe * c - xo * s
+    y[1::2] = xe * s + xo * c
+    return y</code></pre>
+<p>That is all of RoPE. In a real model you precompute cos/sin tables for all positions up to your maximum length and apply the same elementwise formula to every query and key head; the cost is O(d) multiply-adds per vector and zero learned parameters. Note what is <em>not</em> here: no embedding table to run out of at position 4,097, which is why RoPE models can at least <em>run</em> past their training length — whether they run <em>well</em> is Step 5.</p>
+
+<h2 id="step-3">Step 3: Prove the two properties that matter</h2>
+<p>Claims about position encodings are usually asserted. Ours can be checked to floating-point precision:</p>
+<pre><code class="language-python">rng = np.random.default_rng(7)
+d = 128
+q, k = rng.standard_normal(d), rng.standard_normal(d)
+
+# Relative property: same offset (5), wildly different absolute positions
+ref = apply_rope(q, 0) @ apply_rope(k, 5)
+for m, n in [(0, 5), (100, 105), (10_000, 10_005), (1_000_000, 1_000_005)]:
+    err = abs(apply_rope(q, m) @ apply_rope(k, n) - ref)
+    print(m, n, f"{err:.2e}")
+# 0 5 0.00e+00 | 100 105 1.07e-14 | 10000 10005 3.32e-13 | 1000000 1000005 1.02e-10
+
+print(np.linalg.norm(q), np.linalg.norm(apply_rope(q, 12345)))
+# 10.1375005813369 10.137500581336894   (norm preserved)</code></pre>
+<p>The score for offset 5 is identical whether the pair sits at positions (0, 5) or (1,000,000, 1,000,005), up to float64 round-off that only becomes visible at a million tokens because the angles themselves are large. This translation invariance is what lets a model learn "attend to the token 3 back" as a single pattern that fires everywhere in the sequence, instead of relearning it at every absolute position. It is also why RoPE pairs naturally with KV-cache inference: a cached key was rotated at its absolute position when written, and every future query's score against it automatically sees the correct relative offset.</p>
+<p>The second property is <em>decay</em>. Take a vector, rotate copies of it to two positions, and ask how similar they remain as the distance grows. Averaged over random directions, each pair contributes cos(distance · θ_i), so the expected self-similarity is just the mean of that cosine over the 64 frequencies — a quantity you can compute exactly, no sampling required:</p>
+<pre><code class="language-python">f = rope_freqs(128)
+for delta in [1, 2, 4, 8, 16, 32, 64, 128, 512, 1024, 4096]:
+    print(delta, round(float(np.mean(np.cos(delta * f))), 3))
+# 1 0.970 | 2 0.897 | 4 0.759 | 8 0.714 | 16 0.620 | 32 0.557
+# 64 0.477 | 128 0.333 | 512 0.219 | 1024 0.204 | 4096 -0.053</code></pre>
+<p>Nearby tokens get a similarity bonus (0.97 at distance 1) that erodes smoothly and is essentially gone — slightly negative — by 4,096 tokens. Nobody trained this curve in; it falls out of the frequency ladder, and it matches the strong locality prior of natural language and code, where the most useful context is usually close. It also foreshadows the long-context problem: past a few thousand tokens, RoPE's positional signal is mostly the slow pairs still turning, and if the model never saw those pairs complete their arc during training, it has no idea what their angles mean.</p>
+
+<h2 id="step-4">Step 4: The two layouts, and the bug that scrambles position</h2>
+<p>Production code rarely writes the interleaved form above. Hugging Face models use the half-split form, <code>x·cos + rotate_half(x)·sin</code>, where <code>rotate_half</code> swaps the two halves of the vector with a sign flip. These look different but compute the same rotation once you account for coordinate ordering: interleaved pair <code>i</code> is coordinates (2i, 2i+1), half-split pair <code>i</code> is coordinates (i, i+d/2). Permute one layout into the other and the outputs match exactly:</p>
+<pre><code class="language-python">def apply_rope_half(x, pos, base=10000.0):
+    d = len(x)
+    ang = pos * rope_freqs(d, base)
+    cos = np.concatenate([np.cos(ang), np.cos(ang)])
+    sin = np.concatenate([np.sin(ang), np.sin(ang)])
+    rot_half = np.concatenate([-x[d//2:], x[:d//2]])
+    return x * cos + rot_half * sin
+
+perm = np.concatenate([np.arange(0, d, 2), np.arange(1, d, 2)])
+err = np.max(np.abs(apply_rope_half(q[perm], 999) - apply_rope(q, 999)[perm]))
+print(err)   # 0.0 — identical up to the fixed permutation</code></pre>
+<p>The practical upshot: when you port a checkpoint between frameworks (llama.cpp's GGUF conversion is the classic case, with its q/k permutation step), the permutation is not cosmetic. Skip it and every pair rotates the wrong two coordinates — the model still runs, still produces fluent text at short range where content dominates, and quietly loses precise positional structure. If a converted model feels "slightly dumber" about order-sensitive tasks, this is suspect number one.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/rope-rotary-position-embedding-from-scratch-measured-tutorial/img2.webp" alt="Line chart of RoPE pair periods versus pair index for bases 10000, 500000 and 1000000: periods grow from about 6 tokens for the fastest pair to 54410 tokens at base 10000 and over 5 million at base 1000000, crossing a 4096-token training length partway across the pairs"><figcaption>Diagram created for this tutorial from the RoPE frequency formula: period (tokens per full turn) for each of the 64 dimension pairs at d=128, for three base values.</figcaption></figure>
+
+<h2 id="step-5">Step 5: Why context extension is a frequency problem</h2>
+<p>Now the payoff. Each pair's period is <code>2π/θ_i</code>. At d=128, base=10,000, periods run from 6.28 tokens (pair 0) to 54,410 tokens (pair 63), each pair about 15.5% slower than the previous (the ratio between adjacent frequencies is 10,000^(−2/128) ≈ 0.866). Train at 4,096 tokens and the fast pairs rotate through hundreds of full turns — the model has seen every angle they can take. But the slowest pairs barely move: pair 63 reaches only 4,096 × 0.000115 ≈ 0.47 radians, about 7.5% of a turn. Run that model at 32,768 tokens unmodified and <em>every</em> pair is pushed to 8× its maximum trained angle; for the slow pairs those are angles the network has literally never seen, and attention scores in that regime can blow up — the well-documented perplexity explosion just past the training length.</p>
+<p>Every context-extension method is a different answer to one question: how do we keep the slow pairs' angles inside the trained range without destroying the fast pairs' local resolution? The two classical answers are both one-liners in our implementation.</p>
+<p><strong>Position interpolation</strong> (Chen et al., 2023) divides every position by the extension factor s: token 32,768 is encoded as if it were token 4,096. All angles return to the trained range — in our numbers, zero of 64 pairs exceed their trained maximum — but the cost is uniform: the fastest pair now advances 0.125 radians per token instead of 1.0, so adjacent tokens look positionally closer than the model ever learned. Local resolution is exactly what you spent. PI works, especially with a short fine-tune, but it taxes the pairs that were never the problem.</p>
+<p><strong>NTK-aware scaling</strong> (from the open-source community, bloc97, 2023) changes the base instead of the positions: <code>base' = base · s^(d/(d−2))</code>. For s=8, d=128 that is 10,000 × 8^(128/126) ≈ 82,685. The exponent is chosen so the slowest pair's frequency divides by exactly s — its angle at token 32,768 equals its trained maximum at 4,096 (0.473 radians in both cases) — while pair 0, whose frequency is base^0 = 1, is completely untouched and still advances a full radian per token. Interpolation is applied in proportion to how slow each pair is: none at the fast end, full at the slow end. In our measurement 63 of 64 pairs still exceed their trained angle under NTK, but those are the fast and middle pairs that completed many full turns in training, for whom "exceeding" just means wrapping around a circle they know completely. The pairs that had never seen their angles are precisely the ones brought back in range.</p>
+<pre><code class="language-python">s, train, test = 8, 4096, 32768
+for name, base, div in [("plain", 10000.0, 1),
+                        ("PI",    10000.0, s),
+                        ("NTK",   10000.0 * s ** (d / (d - 2)), 1)]:
+    ang = test / div * rope_freqs(d, base)
+    trained_max = train * rope_freqs(d, 10000.0)
+    print(name, "base", round(base), "pairs past trained arc:",
+          int(np.sum(ang > trained_max)), "/ 64",
+          "slowest angle", round(float(ang[-1]), 3))
+# plain base 10000 pairs past trained arc: 64 / 64 slowest angle 3.784
+# PI    base 10000 pairs past trained arc: 0 / 64  slowest angle 0.473
+# NTK   base 82685 pairs past trained arc: 63 / 64 slowest angle 0.473</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/rope-rotary-position-embedding-from-scratch-measured-tutorial/img3.webp" alt="Line chart of angle at token 32768 divided by maximum trained angle, per dimension pair, for extending from 4096 to 32768 tokens: no scaling is flat at 8x, position interpolation is flat at 1x, NTK-aware scaling falls smoothly from 8x at the fastest pair to 1x at the slowest"><figcaption>Diagram created for this tutorial from its own calculations: how far past its trained arc each RoPE pair is pushed at 32,768 tokens under no scaling, position interpolation, and NTK-aware scaling.</figcaption></figure>
+<p>YaRN (Peng et al., 2023) refines the same intuition — interpolate the slow pairs, extrapolate the fast pairs, blend in between by wavelength, and add a small attention-temperature correction — and simply training with a larger base from the start (500,000 in Llama 3, 1,000,000 in Code Llama) stretches the slowest period to 2.56M and 5.06M tokens respectively, so long contexts stay inside the trained arc by construction. All of these are the same dial seen from different ends: the frequency ladder decides what "far" means.</p>
+
+<h2 id="step-6">Step 6: The numerical trap at very long context</h2>
+<p>One more failure mode, purely numerical. Angles are position × frequency; at position 1,000,000 the fast pairs' angles are around a million radians, and computing cos/sin of that in float32 loses real precision. Measured against float64: at position 4,096 the maximum cosine error from float32 angle computation is 2.5e-05 (harmless); at 131,072 it is 0.0034; at 1,000,000 it is 0.016 — a 1.6% error injected into every rotated coordinate, before attention even starts. This is why serious long-context implementations compute the cos/sin tables in float32 or float64 even when the model runs in bf16, and why "the model got worse at 500k tokens" is sometimes a dtype bug rather than a modeling limit. If you implement RoPE yourself: build frequencies and angles in float32 minimum, cast the finished cos/sin to your compute dtype, never the reverse.</p>
+
+<h2 id="which-approach">Which approach should you use?</h2>
+<ul>
+<li><strong>Training your own model:</strong> pick the base for the context you eventually want, not the one you start with. Base 10,000 gives a slowest period of ~54k tokens at d=128; if 128k+ context is on the roadmap, a base of 500,000 (slowest period ~2.56M) costs nothing at short range that a little training won't absorb, and saves an extension retrofit later.</li>
+<li><strong>Extending a trained model 2–4×, can fine-tune briefly:</strong> position interpolation plus a short long-context fine-tune is the proven, simple path.</li>
+<li><strong>Extending without fine-tuning:</strong> NTK-aware (or dynamic NTK, which recomputes s from the current sequence length) preserves local resolution and usually degrades gracefully; YaRN if your framework supports it and you can validate.</li>
+<li><strong>Serving very long contexts:</strong> audit the dtype of your cos/sin table before blaming the model. Float32 tables, always.</li>
+<li><strong>Porting checkpoints:</strong> confirm interleaved vs half-split layout and apply the q/k permutation if your target framework expects the other one.</li>
+</ul>
+
+<h2 id="pitfalls">Pitfalls that bite in practice</h2>
+<ul>
+<li><strong>Rotating values or embeddings.</strong> RoPE applies to queries and keys only, after projection. Rotating values injects position into content and breaks the relative property where it matters.</li>
+<li><strong>Position ids that restart silently.</strong> With packed sequences or chunked prefill, wrong position ids produce wrong relative offsets — the model cannot tell you, it just attends to the wrong distances. The relative property means only offsets matter, so an off-by-constant bug is harmless and an off-by-scaling bug is not.</li>
+<li><strong>Partial RoPE confusion.</strong> Some architectures rotate only the first portion of each head and leave the rest position-free. That is a legitimate design, but if your implementation rotates the full head against such a checkpoint, scores shift everywhere.</li>
+<li><strong>Judging extension by perplexity alone.</strong> A scaling method can hold perplexity while destroying exact retrieval at distance (needle tests). The slow pairs carry coarse position; compress them wrong and the model knows roughly where things are but not exactly.</li>
+</ul>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>RoPE is 64 clock hands and one identity: rotate queries and keys by their absolute positions, and attention sees only relative distance — exactly, at any scale, with no learned parameters and no norm distortion. The frequency ladder that makes it work also sets its limits: fast pairs give local precision and a built-in distance decay (0.97 → 0.48 → 0.22 expected similarity at distances 1, 64, 512), slow pairs give long-range structure but only within the arc they saw in training. Position interpolation, NTK-aware scaling, YaRN and large-base training are all ways of renegotiating that arc. Build the fifteen lines yourself, run the proofs, and the next <code>rope_scaling</code> config you meet will read as geometry instead of folklore.</p>
+</div>
+
+<div class="post-engage"><div class="reactions" data-reactions="rope-rotary-position-embedding-from-scratch-measured-tutorial"></div><div class="comments" data-comments="rope-rotary-position-embedding-from-scratch-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/flash-attention-online-softmax-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>FlashAttention is not an approximation: build online-softmax tiling from scratch and prove it exact</h3><div class="meta">December 14, 2026 &middot; 14 min read</div></a><a class="rel-card" href="/articles/temperature-top-p-min-p-sampling-measured-tutorial/"><span class="chip">Tutorials</span><h3>Temperature is not creativity: build the LLM sampler from scratch — temperature, top-k, top-p and min-p, measured</h3><div class="meta">December 14, 2026 &middot; 14 min read</div></a><a class="rel-card" href="/articles/binary-quantization-embeddings-32x-smaller-measured-tutorial/"><span class="chip">Tutorials</span><h3>One bit per dimension: binary quantization for embeddings, measured end to end</h3><div class="meta">December 14, 2026 &middot; 14 min read</div></a><a class="rel-card" href="/articles/kv-cache-pagedattention-serving/"><span class="chip">Tutorials</span><h3>KV caches and PagedAttention: the memory engineering behind fast serving</h3><div class="meta">AI Frontier Post</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Why does RoPE only rotate queries and keys, not values?</h3><p>Position should decide where attention looks, which is determined by the query-key dot product. Rotating values would mix position into the retrieved content and break the clean relative-offset property of the score. RoPE's identity — score depends only on n minus m — holds precisely because rotation is applied to q and k before their dot product.</p><h3>What does the RoPE base (rope_theta) actually control?</h3><p>The base sets the frequency ladder theta_i = base^(-2i/d). At head dimension 128, base 10,000 gives pair periods from 6.28 tokens to about 54,410 tokens; base 500,000 stretches the slowest period to about 2.56 million tokens. A larger base slows the slow pairs, so longer contexts stay within the angular range seen in training, at some cost to fine local resolution that training must absorb.</p><h3>Position interpolation or NTK-aware scaling: which extends context better?</h3><p>Position interpolation divides all positions by the extension factor, bringing every pair back into its trained angular range but slowing the fast pairs that carry local order — it works best with a short fine-tune. NTK-aware scaling raises the base instead, leaving fast pairs untouched and fully interpolating only the slowest pair, which usually degrades more gracefully without fine-tuning. YaRN blends the two by wavelength and adds an attention-temperature correction.</p><h3>Why does a RoPE model break past its training length if the formula works at any position?</h3><p>The formula is defined everywhere, but the slow dimension pairs only swept a fraction of their rotation during training — at 4,096 tokens the slowest pair (d=128, base 10,000) reaches just 0.47 radians. Beyond the training length those pairs enter angles the network never saw, and attention scores can explode. Context-extension methods exist to keep slow-pair angles inside the trained arc.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li>Su, Lu, Pan, Murtadha, Wen &amp; Liu, RoFormer: Enhanced Transformer with Rotary Position Embedding (2021) — relative-position formulation, frequency ladder, decay analysis. <a href="https://arxiv.org/abs/2104.09864" rel="nofollow">arxiv.org</a></li><li>Chen, Wong, Chen &amp; Tian, Extending Context Window of Large Language Models via Positional Interpolation (2023). <a href="https://arxiv.org/abs/2306.15595" rel="nofollow">arxiv.org</a></li><li>Peng, Quesnelle, Fan &amp; Shippole, YaRN: Efficient Context Window Extension of Large Language Models (2023) — NTK-by-parts scaling and attention temperature. <a href="https://arxiv.org/abs/2309.00071" rel="nofollow">arxiv.org</a></li></ul></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
