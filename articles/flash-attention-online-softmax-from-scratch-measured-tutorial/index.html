@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>FlashAttention is not an approximation: build online-softmax tiling from scratch and prove it exact — AI Frontier Post</title>
+<meta name="description" content="At 256k context, naive attention writes a 137 GB score matrix per head. FlashAttention computes the identical function from 8.2 KB tiles. We built tiling plus online softmax from scratch in NumPy, proved exactness to 9.4e-16 across shapes and block sizes, stressed it where naive exponentials overflow, and measured a 2.6x CPU speedup from locality alone.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/flash-attention-online-softmax-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="FlashAttention is not an approximation: build online-softmax tiling from scratch and prove it exact">
+<meta property="og:description" content="At 256k context, naive attention writes a 137 GB score matrix per head. FlashAttention computes the identical function from 8.2 KB tiles. We built tiling plus online softmax from scratch in NumPy, proved exactness to 9.4e-16 across shapes and block sizes, stressed it where naive exponentials overflow, and measured a 2.6x CPU speedup from locality alone.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/flash-attention-online-softmax-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/flash-attention-online-softmax-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-14">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "FlashAttention is not an approximation: build online-softmax tiling from scratch and prove it exact", "description": "At 256k context, naive attention writes a 137 GB score matrix per head. FlashAttention computes the identical function from 8.2 KB tiles. We built tiling plus online softmax from scratch in NumPy, proved exactness to 9.4e-16 across shapes and block sizes, stressed it where naive exponentials overflow, and measured a 2.6x CPU speedup from locality alone.", "datePublished": "2026-12-14", "dateModified": "2026-12-14", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/flash-attention-online-softmax-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/flash-attention-online-softmax-from-scratch-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is FlashAttention an approximation?", "acceptedAnswer": {"@type": "Answer", "text": "No. FlashAttention (Dao et al., NeurIPS 2022) computes exact softmax attention; it changes the order of arithmetic and where intermediates live, not the function. In our from-scratch NumPy implementation, tiled attention matched naive attention to a maximum absolute error of 9.4e-16 across 32 combinations of shape, causal masking and block size \u2014 float64 rounding noise."}}, {"@type": "Question", "name": "Does FlashAttention make attention sub-quadratic?", "acceptedAnswer": {"@type": "Answer", "text": "No. Compute remains O(N^2 d) in sequence length N. What drops from O(N^2) to O(N) is memory: the N x N score matrix is never materialized. At N=262,144 that matrix is 137 GB per head in fp16, while a 64x64 tile is 8.2 KB. Speed gains come from avoiding memory traffic, not from fewer FLOPs."}}, {"@type": "Question", "name": "Why does my PyTorch SDPA run out of memory at long context?", "acceptedAnswer": {"@type": "Answer", "text": "Possibly a silent fallback to the math backend, which materializes the score matrix. Fused kernels have input limitations (dtype, masks, head dimension); an arbitrary attn_mask tensor can disqualify the Flash backend. Prefer is_causal=True over a materialized mask, use fp16/bf16 on CUDA, and wrap the call in sdpa_kernel(SDPBackend.FLASH_ATTENTION) during development so an ineligible input raises instead of falling back."}}, {"@type": "Question", "name": "What is online softmax?", "acceptedAnswer": {"@type": "Answer", "text": "A recurrence that computes exact softmax over blocks: maintain a running maximum m, a running sum l of exp(score-m), and an unnormalized output accumulator. When a new block raises the maximum to nm, rescale l and the accumulator by exp(m-nm) before adding the block. Divide by l at the end. Every exponential computed is of a number at most 0, so it is also the numerical-stability mechanism."}}]}</script></head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>FlashAttention is not an approximation: build online-softmax tiling from scratch and prove it exact</h1>
+<p class="lede">At 256k context, naive attention writes a 137 GB score matrix per head. FlashAttention computes the identical function from 8.2 KB tiles. We built tiling plus online softmax from scratch in NumPy, proved exactness to 9.4e-16 across shapes and block sizes, stressed it where naive exponentials overflow, and measured a 2.6x CPU speedup from locality alone.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 14, 2026 · 14 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> FlashAttention is exact attention with the N×N matrix deleted, not an approximation. Tiling plus online softmax (running max m, running sum l, rescale by exp(m−nm) when the max moves) computes the identical function in O(N) memory: a 64×64 tile is 8.2 KB where the full fp16 score matrix at 262k context is 137 GB per head. Our NumPy build matched naive attention to 9.4×10<sup>−16</sup> worst-case, stayed exact at score scales where naive exp overflows, and ran 2.6× faster than naive on CPU at N=2,048 from cache locality and causal tile-skipping alone. Compute stays O(N²d) — anyone claiming otherwise is wrong.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> naive attention, then tiled attention with the online-softmax recurrence (causal masking and tile-skipping included), in ~30 lines of NumPy.</li><li><b>Verified here:</b> every NumPy code block executed on Python 3.12.3 / NumPy 1.26.4; exactness checked over 32 shape/block-size/causal combinations; timings averaged over five calls.</li><li><b>Honest limits:</b> this is the algorithm, not the GPU kernel — no SRAM residency, fusion, or backward recomputation; the PyTorch SDPA snippet is quoted from the official docs, not executed here.</li><li><b>Cost:</b> free. No GPU, no API key; runs in seconds on CPU.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/flash-attention-online-softmax-from-scratch-measured-tutorial/cover.webp" alt="Log-scale chart of attention score-matrix memory versus sequence length: the naive N by N matrix reaches 137 GB per head at 262k tokens, while one 64 by 64 tile stays at 8.2 KB"><figcaption>Diagram created for this tutorial from its own measurements: the matrix FlashAttention never writes.</figcaption></figure>
+<div class="article-body">
+<p>Every long-context model you use — every 128k, 256k, million-token context window — is standing on one algorithmic trick, and it is widely misunderstood. FlashAttention is not an approximation. It does not prune attention heads, sparsify the matrix, or change the model's math in any way. It computes <em>exactly</em> the same softmax attention as the textbook formula, while never writing down the one object that makes textbook attention explode: the N×N score matrix. At a 262,144-token context, that matrix in fp16 is 137 GB <em>per attention head</em> — more than the memory of the GPU doing the work. A 64×64 tile of it is 8.2 KB. FlashAttention is the discipline of living entirely inside tiles like that one.</p>
+<p>This tutorial builds it from scratch in NumPy. You will write naive attention, watch its memory grow quadratically, then implement the tiled version with the online-softmax recurrence that makes tiling exact — running maximum, running sum, and a rescaling step that most explanations skip. Then you will prove exactness numerically (worst error across every shape and block size we tested: 9.4×10<sup>−16</sup>, which is float64 rounding noise), measure what tiling does to speed even on a CPU, and finish by calling the real thing through PyTorch's SDPA, including how to tell whether you actually got the Flash backend or silently fell back to the math path.</p>
+
+<h2 id="what-you-need">What you'll need</h2>
+<ul>
+<li>Python 3.10+ and NumPy (<code>pip install numpy</code>). Everything measured here was run on Python 3.12.3 with NumPy 1.26.4, on CPU, in seconds. No GPU, no model download, no API key.</li>
+<li>Optional, for the final step: PyTorch, to call <code>torch.nn.functional.scaled_dot_product_attention</code>. The parameter names there are quoted from the PyTorch documentation; the NumPy code is the part we executed and measured.</li>
+<li>About 20 minutes. You should be comfortable with matrix multiplication and softmax; everything else is derived.</li>
+</ul>
+<p>One honesty note: our NumPy implementation demonstrates the <em>algorithm</em> — tiling plus online softmax — not the GPU kernel. The production kernel's speed comes from keeping tiles in on-chip SRAM and fusing operations so intermediates never touch slow HBM memory. A CPU has caches instead of SRAM, so our timings show the same locality effect in miniature, not the paper's headline numbers. Dao et al. reported up to 3× faster attention and up to 20× less attention memory than their baselines, and 15% faster BERT-large training end to end; treat those as the paper's measurements on its hardware, and ours as a mechanism check.</p>
+
+<h2 id="step-1">Step 1: Naive attention, and where the memory goes</h2>
+<p>Scaled dot-product attention takes queries Q, keys K and values V, each of shape (N, d) for one head — N tokens, head dimension d — and computes softmax(QK<sup>T</sup>/√d)·V. The √d keeps dot products from growing with dimension and saturating the softmax. Written directly:</p>
+<pre><code class="language-python">import numpy as np
+
+def naive_attention(Q, K, V, causal=False):
+    d = Q.shape[1]
+    S = Q @ K.T / np.sqrt(d)                 # (N, N) scores
+    if causal:
+        mask = np.triu(np.ones(S.shape, bool), 1)
+        S = np.where(mask, -np.inf, S)       # no peeking ahead
+    m = S.max(axis=1, keepdims=True)
+    P = np.exp(S - m)                        # subtract max: no overflow
+    P /= P.sum(axis=1, keepdims=True)
+    return P @ V</code></pre>
+<p>Two things to notice. First, subtracting the row maximum before exponentiating is not optional decoration: <code>np.exp(1000)</code> is <code>inf</code>, and unshifted scores overflow float64 once they pass about 709. Second, and fatal at scale: <code>S</code> and <code>P</code> are both N×N. The compute is O(N²d) and the memory is O(N²), and memory is what kills you first, because it grows with the <em>square</em> of context while everything else in the model grows linearly.</p>
+<p>Put numbers on it. In fp16 (2 bytes per score), one head's score matrix is 2.1 MB at N=1,024 — nothing. At N=16,384 it is 537 MB. At N=65,536 it is 8.6 GB, at 131,072 it is 34.4 GB, and at 262,144 it is 137 GB — per head, before you count the probability matrix, the backward pass, or the other heads. Long context was never blocked by arithmetic. It was blocked by writing down intermediate matrices and hauling them back and forth through memory. That is the problem FlashAttention actually solves: it is an IO-aware algorithm, designed around the fact that on a GPU, on-chip SRAM is roughly an order of magnitude faster than HBM, and tiny.</p>
+
+<h2 id="step-2">Step 2: The obstacle — softmax wants the whole row</h2>
+<p>Tiling sounds trivial: cut Q into row blocks, cut K and V into column blocks, compute attention block by block. The obstacle is softmax. The probability of a score depends on the maximum and the sum of exponentials over the <em>entire</em> row. If you process K in blocks, you do not know the row maximum until you have seen the last block — and if a later block contains a bigger score, every exponential you already computed was scaled wrong.</p>
+<p>The fix is the online-softmax recurrence, and it is exact, not a heuristic. For each query row, maintain three pieces of running state as K/V blocks stream past:</p>
+<ul>
+<li><code>m</code> — the maximum score seen so far;</li>
+<li><code>l</code> — the sum of exp(score − m) over everything seen so far;</li>
+<li><code>acc</code> — the unnormalized output accumulator, Σ exp(score − m)·v over everything seen so far.</li>
+</ul>
+<p>When a new block arrives with its own maximum <code>bm</code>, the new running maximum is <code>nm = max(m, bm)</code>. If <code>nm &gt; m</code>, everything accumulated so far was computed relative to the old, smaller maximum, so it is too large by a factor of exp(nm − m). Multiply <code>l</code> and <code>acc</code> by exp(m − nm) — a number ≤ 1, so this rescaling can only shrink values, never overflow — and the state is exactly as if you had known <code>nm</code> from the start. Then add the new block's contribution, exponentiated relative to <code>nm</code>. At the end, divide <code>acc</code> by <code>l</code>. That division is the softmax normalization, deferred to the very end. Nothing is approximated at any point; you have merely reordered the arithmetic.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/flash-attention-online-softmax-from-scratch-measured-tutorial/img2.webp" alt="Diagram of tiled attention: one Q block on the left, K and V blocks streaming past it one tile at a time, feeding a running state of maximum m, sum l and accumulator that rescales when a new maximum appears"><figcaption>Diagram created for this tutorial: tiling with online softmax. Only the output and two per-row statistics survive each tile.</figcaption></figure>
+
+<h2 id="step-3">Step 3: Implement tiled attention</h2>
+<p>Here is the whole algorithm. It is about thirty lines, handles causal masking (including skipping tiles that lie entirely in the future — a free 2× on causal workloads), and works for any block sizes, including ones that do not divide N:</p>
+<pre><code class="language-python">def tiled_attention(Q, K, V, br=64, bc=64, causal=False):
+    N, d = Q.shape
+    O = np.zeros((N, d))
+    scale = 1.0 / np.sqrt(d)
+    for i in range(0, N, br):                    # Q row blocks
+        q = Q[i:i + br]
+        m = np.full((q.shape[0], 1), -np.inf)    # running max
+        l = np.zeros((q.shape[0], 1))            # running sum
+        acc = np.zeros((q.shape[0], d))          # unnormalized output
+        for j in range(0, N, bc):                # K, V column blocks
+            if causal and j &gt;= i + br:
+                break                            # tile is all future
+            S = q @ K[j:j + bc].T * scale        # (br, bc) tile only
+            if causal:
+                rows = np.arange(i, i + q.shape[0])[:, None]
+                cols = np.arange(j, j + S.shape[1])[None, :]
+                S = np.where(cols &gt; rows, -np.inf, S)
+            nm = np.maximum(m, S.max(axis=1, keepdims=True))
+            alpha = np.exp(np.where(np.isfinite(m), m - nm, 0.0))
+            P = np.where(np.isfinite(S), np.exp(S - nm), 0.0)
+            l = l * alpha + P.sum(axis=1, keepdims=True)
+            acc = acc * alpha + P @ V[j:j + bc]
+            m = nm
+        O[i:i + br] = acc / l                    # normalize once, at the end
+    return O</code></pre>
+<p>Read it against Step 2. <code>alpha = exp(m − nm)</code> is the rescaling factor; on the first block <code>m</code> is −inf, so we set alpha to 1 explicitly (the <code>np.where</code> guard) rather than letting exp(−inf) poison the state. Masked positions get P=0 exactly, via the second <code>np.where</code>, instead of relying on exp(−inf) arithmetic. The largest object ever allocated is one (br, bc) score tile plus the (br, d) accumulator — with 64×64 blocks, 8.2 KB of scores in fp16, independent of N. Memory drops from O(N²) to O(N) for the inputs and output plus O(br·bc) of tile. The FLOPs are unchanged: still O(N²d). FlashAttention does not make attention sub-quadratic in compute, and anyone who tells you otherwise is selling something. It makes the quadratic compute <em>fit</em>, and stops paying memory-bandwidth tax on intermediates.</p>
+
+<h2 id="step-4">Step 4: Prove it is exact — then stress it</h2>
+<p>Exactness is the entire claim, so test it like one: many shapes, causal and not, block sizes that divide N and block sizes that do not (7×13 against N=333 is a good torture case):</p>
+<pre><code class="language-python">rng = np.random.default_rng(7)
+for N, d in [(128, 64), (512, 64), (1024, 128), (333, 48)]:
+    for causal in [False, True]:
+        Q, K, V = [rng.standard_normal((N, d)) for _ in range(3)]
+        ref = naive_attention(Q, K, V, causal)
+        for br, bc in [(16, 16), (64, 64), (128, 32), (7, 13)]:
+            out = tiled_attention(Q, K, V, br, bc, causal)
+            print(N, d, causal, br, bc, np.abs(out - ref).max())</code></pre>
+<p>Every one of the 32 combinations agreed with naive attention to between 4.4×10<sup>−16</sup> and 9.4×10<sup>−16</sup> maximum absolute error — float64 machine epsilon territory (2.2×10<sup>−16</sup>), i.e. the two computations differ only in the order of floating-point additions. Block size is a pure performance knob; it cannot change the answer beyond rounding. That is the property that separates FlashAttention from the approximate-attention zoo (linear attention, sparse patterns, low-rank projections): those change the function the model computes, this one does not.</p>
+<p>Now stress the numerics. Scale Q up by 10, 100, 1000 so scores reach into the thousands — the regime where a naive exp overflows: the tiled version stayed finite and matched the (max-shifted) reference to 5.3×10<sup>−15</sup> or better at every scale, because every exponential it computes is of a number ≤ 0. The running maximum is doing double duty: it is both the tiling bookkeeping and the numerical-stability shift. One more measurement worth internalizing: rescaling is not rare. At N=1,024, d=128, causal, with 64×64 blocks, the running maximum increased — forcing a rescale of <code>l</code> and <code>acc</code> — in 119 of the 136 tiles processed. Any implementation that "optimizes away" the rescale, or only rescales sometimes, is wrong almost everywhere. (In the GPU kernel this is all fused into registers; the rescale is a handful of multiplies per row.)</p>
+<figure class="inline-art"><img class="story-image" src="/articles/flash-attention-online-softmax-from-scratch-measured-tutorial/img3.webp" alt="Left: bar chart of naive vs tiled attention time in NumPy at sequence lengths 512, 1024 and 2048 — tiled is faster at every length, 199 ms vs 524 ms at 2048. Right: worst exactness error per shape, all below 1e-15"><figcaption>Measurements from this tutorial's own runs: CPU timing (left) and exactness error vs naive attention (right).</figcaption></figure>
+
+<h2 id="step-5">Step 5: What tiling does to speed, honestly</h2>
+<p>On CPU, in NumPy, causal, d=64, averaged over five calls: at N=512, naive took 21.8 ms and tiled (64×64) 16.9 ms; at N=1,024, 128.5 ms vs 52.5 ms; at N=2,048, 523.7 ms vs 199.1 ms — a 2.6× speedup with no GPU and no fused kernel. Two effects compound: the causal tile-skip means roughly half the tiles are never computed (naive attention computes the full matrix and then masks it), and tiles stay in cache instead of streaming a multi-megabyte score matrix through memory twice. This is the same IO logic as the GPU kernel, with cache standing in for SRAM and RAM for HBM.</p>
+<p>Do not over-read the CPU numbers, though. The production story has three more ingredients our NumPy version lacks. First, fusion: the real kernel computes scores, softmax and the value-weighted sum in one pass over SRAM-resident tiles, so intermediates are never written to HBM at all. Second, the backward pass: instead of storing the N×N probability matrix for training, FlashAttention stores only the per-row statistics (m and l — the same two numbers you maintained) and <em>recomputes</em> tiles on the fly in the backward pass; recompute is cheaper than the memory traffic of storing. Third, work partitioning across GPU thread blocks, which FlashAttention-2 (Dao, 2023) substantially improved, and hardware-specific pipelining in FlashAttention-3 for Hopper GPUs. The algorithm you just wrote is the invariant core inside all of them.</p>
+
+<h2 id="step-6">Step 6: Use the real thing — PyTorch SDPA, and verify the backend</h2>
+<p>In production you will not hand-roll this; you will call PyTorch's scaled dot-product attention, which dispatches to a FlashAttention-2 kernel, a memory-efficient kernel, a cuDNN kernel, or a plain math implementation depending on your inputs. The trap is the silent fallback: pass an arbitrary attention mask, the wrong dtype, or an unsupported head dimension, and SDPA quietly runs the math path — correct, but materializing the matrix you were trying to avoid. The documented way to prevent that is the <code>sdpa_kernel</code> context manager, which restricts the allowed backends and raises instead of falling back:</p>
+<pre><code class="language-python">import torch
+import torch.nn.functional as F
+from torch.nn.attention import SDPBackend, sdpa_kernel
+
+# q, k, v: (batch, heads, seq_len, head_dim), fp16 or bf16 on CUDA
+with sdpa_kernel(SDPBackend.FLASH_ATTENTION):
+    out = F.scaled_dot_product_attention(q, k, v, is_causal=True)</code></pre>
+<p>Per the PyTorch documentation, <code>scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None, enable_gqa=False)</code> selects the most optimal enabled implementation automatically, each fused kernel has input limitations, and restricting via <code>sdpa_kernel</code> is the preferred mechanism when you require a specific one. Practical rules that follow: prefer <code>is_causal=True</code> over building a mask tensor (a materialized mask can disqualify the Flash backend and costs O(N²) memory by itself); use fp16/bf16 for the fused CUDA kernels; and if a long-context job OOMs or runs inexplicably slowly, check the backend before you check anything else — a silent math fallback at N=65,536 is trying to allocate that 8.6 GB-per-head matrix. (This snippet's signatures are from the PyTorch docs; our executed measurements are the NumPy ones above.)</p>
+
+<h2 id="which">Which approach should you use?</h2>
+<ul>
+<li><b>Training or serving a transformer:</b> SDPA with the Flash backend forced during development (so fallbacks fail loudly), relaxed in production only if you have verified the inputs always qualify. This is the default in every serious stack for a reason.</li>
+<li><b>Custom attention variants</b> (sliding window, attention sinks, soft-capping, exotic masks): you are modifying the score computation inside the tile. That is what FlexAttention and custom Triton kernels exist for — but notice they all keep the tiling + online-softmax skeleton you just built. Understanding the skeleton is what makes those tools legible.</li>
+<li><b>Truly sub-quadratic compute:</b> FlashAttention does not give you this. If N² FLOPs themselves are the wall, you need a different function — sparse patterns, state-space models, linear attention — and you should choose it knowing you are trading exactness for asymptotics, not because you think FlashAttention already did.</li>
+<li><b>Debugging:</b> keep the naive implementation. It is the reference every tiled, fused, or quantized variant must match, and at small N it is the easiest attention code to trust.</li>
+</ul>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>FlashAttention's insight was never a new attention formula; it was noticing that attention was memory-bound, not compute-bound, and that the N×N matrix was an artifact of how we wrote the code, not a requirement of the math. Tiling plus the online-softmax recurrence — running max, running sum, rescale by exp(m − nm) whenever the max moves — computes the identical function with O(N) memory instead of O(N²), which is the difference between a 137 GB score matrix and an 8.2 KB tile at 256k context. You have now implemented it, proven it exact to 9.4×10<sup>−16</sup> across shapes and block sizes, stressed it at score scales where naive exponentials overflow, and measured a 2.6× CPU speedup from locality and causal tile-skipping alone. The GPU kernel adds SRAM residency, fusion and backward recomputation on top of exactly this skeleton. When your next long-context job OOMs, you will know which matrix to blame — and how to check whether it was ever supposed to exist.</p>
+
+<h2 id="sources">Sources</h2>
+<ul>
+<li>Dao, Fu, Ermon, Rudra &amp; Ré, "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness", NeurIPS 2022 — tiling, online softmax, IO complexity, backward recomputation, reported speedups. <a href="https://arxiv.org/abs/2205.14135" rel="nofollow">arxiv.org/abs/2205.14135</a></li>
+<li>PyTorch documentation, <code>torch.nn.functional.scaled_dot_product_attention</code> — signature, backend selection, <code>sdpa_kernel</code> context manager, fused-kernel input limitations. <a href="https://docs.pytorch.org/docs/2.5/generated/torch.nn.functional.scaled_dot_product_attention.html" rel="nofollow">docs.pytorch.org</a></li>
+</ul>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="flash-attention-online-softmax-from-scratch-measured-tutorial"></div><div class="comments" data-comments="flash-attention-online-softmax-from-scratch-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/kv-cache-pagedattention-serving/"><span class="chip">Tutorials</span><h3>KV caches and PagedAttention: the memory engineering behind fast serving</h3><div class="meta">December 2026 &middot; 12 min read</div></a><a class="rel-card" href="/articles/speculative-decoding-llamacpp-tutorial/"><span class="chip">Tutorials</span><h3>Speculative decoding with llama.cpp: measured end-to-end on a CPU — when it helps, when it hurts</h3><div class="meta">December 2026 &middot; 12 min read</div></a><a class="rel-card" href="/articles/temperature-top-p-min-p-sampling-measured-tutorial/"><span class="chip">Tutorials</span><h3>Temperature is not creativity: build the LLM sampler from scratch — temperature, top-k, top-p and min-p, measured</h3><div class="meta">December 14, 2026 &middot; 14 min read</div></a><a class="rel-card" href="/articles/hnsw-index-tuning-recall-latency-measured-tutorial/"><span class="chip">Tutorials</span><h3>Your vector search is silently missing results: tune HNSW recall, latency, and memory, measured end to end</h3><div class="meta">December 12, 2026 &middot; 14 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Is FlashAttention an approximation?</h3><p>No. FlashAttention (Dao et al., NeurIPS 2022) computes exact softmax attention; it changes the order of arithmetic and where intermediates live, not the function. In our from-scratch NumPy implementation, tiled attention matched naive attention to a maximum absolute error of 9.4e-16 across 32 combinations of shape, causal masking and block size — float64 rounding noise.</p><h3>Does FlashAttention make attention sub-quadratic?</h3><p>No. Compute remains O(N^2 d) in sequence length N. What drops from O(N^2) to O(N) is memory: the N x N score matrix is never materialized. At N=262,144 that matrix is 137 GB per head in fp16, while a 64x64 tile is 8.2 KB. Speed gains come from avoiding memory traffic, not from fewer FLOPs.</p><h3>Why does my PyTorch SDPA run out of memory at long context?</h3><p>Possibly a silent fallback to the math backend, which materializes the score matrix. Fused kernels have input limitations (dtype, masks, head dimension); an arbitrary attn_mask tensor can disqualify the Flash backend. Prefer is_causal=True over a materialized mask, use fp16/bf16 on CUDA, and wrap the call in sdpa_kernel(SDPBackend.FLASH_ATTENTION) during development so an ineligible input raises instead of falling back.</p><h3>What is online softmax?</h3><p>A recurrence that computes exact softmax over blocks: maintain a running maximum m, a running sum l of exp(score-m), and an unnormalized output accumulator. When a new block raises the maximum to nm, rescale l and the accumulator by exp(m-nm) before adding the block. Divide by l at the end. Every exponential computed is of a number at most 0, so it is also the numerical-stability mechanism.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="https://arxiv.org/abs/2205.14135" rel="nofollow">Dao et al., FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness (NeurIPS 2022)</a></li><li><a href="https://docs.pytorch.org/docs/2.5/generated/torch.nn.functional.scaled_dot_product_attention.html" rel="nofollow">PyTorch documentation — scaled_dot_product_attention and backend selection</a></li></ul></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
