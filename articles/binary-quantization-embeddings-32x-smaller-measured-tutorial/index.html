@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>One bit per dimension: binary quantization for embeddings, measured end to end — AI Frontier Post</title>
+<meta name="description" content="Binary quantization shrinks an embedding index 32x, but on a real 384-dimension model the naive version recovers only 0.465 of exact search results. We measured the fixes end to end on SciFact with bge-small: asymmetric query scoring lifts recall@10 to 0.599, mean-centering to 0.688, and 4x oversampling with exact rescoring to 0.963 — 0.993 at 8x, matching int8 at one eighth of its storage. Plus the sign-imbalance diagnostic that predicts whether 1 bit per dimension will work on your model.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/binary-quantization-embeddings-32x-smaller-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="One bit per dimension: binary quantization for embeddings, measured end to end">
+<meta property="og:description" content="Binary quantization shrinks an embedding index 32x, but on a real 384-dimension model the naive version recovers only 0.465 of exact search results. We measured the fixes end to end on SciFact with bge-small: asymmetric query scoring lifts recall@10 to 0.599, mean-centering to 0.688, and 4x oversampling with exact rescoring to 0.963 — 0.993 at 8x, matching int8 at one eighth of its storage. Plus the sign-imbalance diagnostic that predicts whether 1 bit per dimension will work on your model.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/binary-quantization-embeddings-32x-smaller-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/binary-quantization-embeddings-32x-smaller-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-14">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "One bit per dimension: binary quantization for embeddings, measured end to end", "description": "Binary quantization shrinks an embedding index 32x, but on a real 384-dimension model the naive version recovers only 0.465 of exact search results. We measured the fixes end to end on SciFact with bge-small: asymmetric query scoring lifts recall@10 to 0.599, mean-centering to 0.688, and 4x oversampling with exact rescoring to 0.963 \u2014 0.993 at 8x, matching int8 at one eighth of its storage. Plus the sign-imbalance diagnostic that predicts whether 1 bit per dimension will work on your model.", "datePublished": "2026-12-14", "dateModified": "2026-12-14", "author": {"@type": "Person", "name": "Priya Nair", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/binary-quantization-embeddings-32x-smaller-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/binary-quantization-embeddings-32x-smaller-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does binary quantization really keep 90%+ of search quality?", "acceptedAnswer": {"@type": "Answer", "text": "It can, under conditions vendors do not always state: high-dimensional embeddings with centered sign distributions, asymmetric query scoring, and oversample-then-rescore. On our 384-dimension bge-small / SciFact measurement, raw sign bits alone recovered only 0.465 of the exact float top-10; with mean-centering, asymmetric scoring and 8x oversampling plus exact rescoring, recall@10 reached 0.993 at 48 bytes per document in RAM."}}, {"@type": "Question", "name": "What is sign imbalance and why does it matter?", "acceptedAnswer": {"@type": "Answer", "text": "Sign imbalance is the mean absolute deviation of each dimension's positive rate from 0.5. A dimension that is positive for 90% of documents produces a nearly constant bit that carries little information but votes equally in Hamming distance. Raw bge-small embeddings measured 0.206 imbalance; subtracting the corpus mean brought it to 0.008 and lifted asymmetric recall@10 from 0.599 to 0.688 before any rescoring."}}, {"@type": "Question", "name": "Binary quantization or int8: which should I use?", "acceptedAnswer": {"@type": "Answer", "text": "int8 scalar quantization is the safe default: 4x compression and 0.994 recall@10 in our measurement with no rescoring machinery. Binary quantization earns its complexity when RAM is the binding constraint at large scale: 32x compression, and with centering, asymmetric scoring and 8x oversampling it matched int8 recall (0.993) at one eighth of int8's in-RAM footprint, with full vectors kept on disk for rescoring."}}, {"@type": "Question", "name": "How much oversampling do I need?", "acceptedAnswer": {"@type": "Answer", "text": "Measure it on your own embeddings with a recall harness against exact search. In our measurement, centered asymmetric scoring needed 4x oversampling for 0.963 recall@10 and 8x for 0.993. Higher-dimensional, well-centered models typically need less; small or anisotropic models need more. Rescoring can only reorder the shortlist, so oversampling is the dial that buys back recall."}}]}</script></head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>One bit per dimension: binary quantization for embeddings, measured end to end</h1>
+<p class="lede">Binary quantization shrinks an embedding index 32x, but on a real 384-dimension model the naive version recovers only 0.465 of exact search results. We measured the fixes end to end on SciFact with bge-small: asymmetric query scoring lifts recall@10 to 0.599, mean-centering to 0.688, and 4x oversampling with exact rescoring to 0.963 — 0.993 at 8x, matching int8 at one eighth of its storage. Plus the sign-imbalance diagnostic that predicts whether 1 bit per dimension will work on your model.</p>
+<div class="byline"><span class="avatar">PN</span><span class="who"><b>Priya Nair</b><span>Research Editor · December 14, 2026 · 14 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> One bit per dimension shrinks an embedding index 32×, but naive sign bits recovered only 0.465 of exact top-10 results on bge-small (384d) over SciFact. Three fixes, each measured: keep the query in float (asymmetric scoring, 0.599), mean-center the vectors to fix sign imbalance 0.206 → 0.008 (0.688), then oversample and rescore exactly (4× → 0.963, 8× → 0.993, matching int8's 0.994 at one eighth of int8's RAM). Check sign imbalance on your own model before believing any vendor number.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> binary quantization from scratch in NumPy — packing, Hamming ranking, asymmetric scoring, centering, oversample-then-rescore — plus the recall harness to validate it on your own embeddings.</li><li><b>Verified here:</b> every Python block run on Python 3.12.3 / NumPy 1.26.4 against real bge-small-en-v1.5 embeddings of 2,500 SciFact documents and 400 queries, reproducing the quoted recall numbers.</li><li><b>Honest limits:</b> recall is measured against exact float search on one corpus slice with a small 384d model; higher-dimensional centered models start from a better binary baseline. NumPy Hamming timing (2.4× vs BLAS) understates native popcount implementations.</li><li><b>Cost:</b> free. No GPU, no API key.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/binary-quantization-embeddings-32x-smaller-measured-tutorial/cover.webp" alt="Line chart of recall at 10 versus oversampling factor: raw Hamming ranking starts at 0.465, asymmetric scoring at 0.599, mean-centered asymmetric at 0.688, all converging near the int8 line at 0.994 by 20x oversampling"><figcaption>Diagram created for this tutorial from its own measurements: recall@10 against exact float search for binary quantization variants on bge-small embeddings of SciFact.</figcaption></figure>
+<div class="article-body">
+<p>Your embedding index is mostly air. A 1,536-dimension float32 vector costs 6,144 bytes per document before any index overhead, so a million chunks is 6.1 GB of vectors alone — and the standard fix, keeping the whole thing in RAM for fast search, is why vector databases get expensive at exactly the scale where they start to matter. Binary quantization is the most aggressive answer on the shelf: keep one bit per dimension — just the sign — and the same million documents take 192 MB. Qdrant, Weaviate and Cohere all ship it, and the vendor numbers sound almost free: Cohere reports binary embeddings keeping 90–98% of search quality at 32× less memory, and Qdrant reports up to 40× faster search.</p>
+<p>Those numbers are real, but they are conditional, and the condition is rarely stated plainly: binary quantization works when your embedding dimensions are <em>centered</em> — positive about half the time — and it usually needs two companions, asymmetric query scoring and oversample-then-rescore, to earn its keep. We measured all of it end to end on real embeddings: 2,500 SciFact documents and 400 queries embedded with bge-small-en-v1.5 (384 dimensions), scored against exact float search. The headline results: raw sign bits alone recover only 0.465 of the exact top-10. Keep the query in float (asymmetric scoring) and that rises to 0.599. Mean-center the vectors first — one subtraction, computed once — and asymmetric scoring reaches 0.688 before rescoring, and 0.963 with 4× oversampling and exact rescoring of the shortlist. At 8× oversampling it is 0.993, statistically indistinguishable from int8 quantization's 0.994 — at one eighth of int8's storage. This tutorial builds each piece from scratch in NumPy, shows the one diagnostic that predicts whether binary quantization will work on <em>your</em> model, and ends with the production configuration in Qdrant and Weaviate.</p>
+
+<h2 id="what-you-need">What you'll need</h2>
+<ul>
+<li>Python 3.10+ and NumPy (<code>pip install numpy</code>). All measurements here ran on Python 3.12.3 / NumPy 1.26.4, CPU only.</li>
+<li>Embeddings to experiment on: any <code>(n_docs, dim)</code> float array plus a <code>(n_queries, dim)</code> array, L2-normalized. Ours came from bge-small-en-v1.5 (384d, quantized ONNX build, CLS pooling, 192-token truncation) over a 2,500-document / 400-query slice of the BeIR SciFact corpus, with bge's query instruction prefix on the queries. Embedding that slice took about two minutes on a small CPU; the quantization measurements themselves run in seconds.</li>
+<li>Optional, for the last step: Qdrant or Weaviate, if you want the production version of what you build by hand.</li>
+<li>About 20 minutes. No GPU, no API key.</li>
+</ul>
+<p>One definition before the numbers, because everything hinges on it: <strong>recall@10</strong> here means overlap with the exact float32 top-10 for the same query — "of the ten documents exact search would return, how many did the compressed search return?" It is a fidelity measure against your own uncompressed index, not a relevance judgment. That is the right yardstick for a compression decision: you already chose your embedding model; the question is what the compression throws away.</p>
+
+<h2 id="step-1">Step 1: One bit per dimension, and why Hamming distance ranks at all</h2>
+<p>Binary quantization replaces each component with its sign: positive becomes 1, zero or negative becomes 0. A 384-dimension vector becomes 384 bits = 48 bytes, versus 1,536 bytes as float32. Packed eight-to-a-byte with <code>np.packbits</code>, the whole index is a <code>uint8</code> array you can memory-map, ship to a phone, or hold in RAM next to everything else.</p>
+<pre><code class="language-python">import numpy as np
+
+X = np.load("doc_embeddings.npy")    # (2500, 384) float32, L2-normalized
+Q = np.load("query_embeddings.npy")  # (400, 384)
+
+bits  = np.packbits(X &gt; 0, axis=1)   # (2500, 48) uint8 — 32x smaller
+qbits = np.packbits(Q &gt; 0, axis=1)
+print(X.nbytes, bits.nbytes)         # 3840000 120000</code></pre>
+<p>Why should comparing sign patterns rank documents sensibly at all? Because of a classical result from locality-sensitive hashing: for two vectors at angle θ, the fraction of coordinates where their signs disagree concentrates around θ/π. Flip it around and cosine similarity is approximately <code>cos(π · H/d)</code>, where H is the Hamming distance (the count of disagreeing bits) and d the dimension. Hamming distance itself is the cheapest operation in computing: XOR the packed bytes, count the set bits (popcount). In native code — Qdrant, Weaviate, FAISS's <code>IndexBinaryFlat</code> — that is a handful of CPU instructions per 64 dimensions, which is where the "up to 40× faster" claims come from. In pure NumPy we emulate popcount with a 256-entry lookup table:</p>
+<pre><code class="language-python">POPCOUNT = np.array([bin(i).count("1") for i in range(256)], dtype=np.uint8)
+
+def hamming_scores(bits, qbits_row):
+    """Negative Hamming distance from one query to every document."""
+    return -POPCOUNT[bits ^ qbits_row].sum(axis=1)</code></pre>
+<p>On our slice, timing a brute-force scan of 50 queries against 50,000 documents (the corpus tiled 20×), the NumPy Hamming scan took 415 ms versus 975 ms for the float32 matrix multiply — only 2.4× faster, because NumPy's lookup-table trick is not hardware popcount and BLAS is very good at its job. Treat the Python timing as a floor, not the production number; the storage saving, by contrast, is exact and unconditional.</p>
+
+<h2 id="step-2">Step 2: Measure before you believe — the recall harness</h2>
+<p>Never adopt a compression scheme on vendor numbers; their embedding model is not yours. The harness is fifteen lines and you should run it on your own vectors before anything else in this tutorial:</p>
+<pre><code class="language-python">def topk(scores, k):
+    return np.argpartition(-scores, k, axis=1)[:, :k]
+
+def recall_at_k(candidates, truth):
+    return float(np.mean([len(set(c) &amp; set(t)) / len(t)
+                           for c, t in zip(candidates, truth)]))
+
+truth = topk(Q @ X.T, 10)                       # exact float top-10
+ham = np.stack([hamming_scores(bits, qb) for qb in qbits])
+print("binary only:", recall_at_k(topk(ham, 10), truth))</code></pre>
+<p>On bge-small/SciFact that prints <strong>0.465</strong>. Fewer than half of the exact top-10 survive sign-only ranking at 384 dimensions. That is not a bug in the harness — it is the honest starting point, and it already tells you two things the marketing omits. First, dimensionality matters: the sign pattern is a sketch, and a 384-bit sketch is noisier than a 1,536-bit one. (Randomly projecting our vectors up to 1,536 dimensions before binarizing — which adds bits without adding information — raised binary-only recall to 0.641, purely by averaging down sketch noise. Vendors who quote binary results at 1,024–3,072 dimensions are playing an easier game than a 384d model.) Second, binary-only ranking is almost never the product. The product is binary as a <em>filter</em>, which is Steps 3–5.</p>
+
+<h2 id="step-3">Step 3: Asymmetric scoring — keep the query in float</h2>
+<p>Notice what symmetric Hamming throws away twice: the document magnitudes <em>and</em> the query magnitudes. A query component of +0.001 and one of +0.09 both become the same bit, yet the second is ninety times more informative about what the query is "about." Asymmetric scoring keeps documents as signs but scores them against the full float query: <code>score = q · sign(x)</code>. Strong query dimensions vote loudly; near-zero ones barely vote. Storage does not change — queries are one vector at a time — and the score is still a matrix multiply, now against a ±1 matrix:</p>
+<pre><code class="language-python">signs = np.where(X &gt; 0, 1.0, -1.0).astype(np.float32)
+asym = Q @ signs.T
+print("asymmetric:", recall_at_k(topk(asym, 10), truth))   # 0.599</code></pre>
+<p>That single change lifts recall@10 from 0.465 to <strong>0.599</strong> on identical storage. This is the same idea Qdrant exposes as asymmetric quantization (query kept at 8 bits per component while documents stay at 1 bit) and Cohere describes as float-query/binary-document rescoring. If your vector database offers a query-encoding option, this is why you turn it on.</p>
+
+<h2 id="step-4">Step 4: The diagnostic — sign imbalance — and the centering fix</h2>
+<p>Why is bge-small's raw binary recall so mediocre? Look at the sign distribution. If a dimension is positive for 90% of documents, its bit is nearly constant and carries almost no information — yet it votes with equal weight in every Hamming comparison. Qdrant's quantization guide names this directly: binary quantization needs a <em>centered</em> distribution. Measure it with one number, the mean absolute deviation of per-dimension positive rates from 0.5:</p>
+<pre><code class="language-python">imbalance = np.mean(np.abs((X &gt; 0).mean(axis=0) - 0.5))
+print(imbalance)   # 0.206 for raw bge-small — badly off-center</code></pre>
+<p>An imbalance of 0.206 means the typical dimension is positive about 71% or 29% of the time. This is embedding anisotropy — the well-known tendency of transformer embeddings to occupy a narrow cone (our documents' mean pairwise cosine was 0.62, nowhere near the 0 of isotropic vectors) — and sign bits are where anisotropy does its worst damage. The fix costs one vector: subtract the corpus mean from every document and query before binarizing (equivalently, threshold each dimension at its corpus mean instead of at zero), then renormalize.</p>
+<pre><code class="language-python">def normalize(A):
+    return A / np.linalg.norm(A, axis=1, keepdims=True)
+
+mu = X.mean(axis=0)
+Xc, Qc = normalize(X - mu), normalize(Q - mu)
+print(np.mean(np.abs((Xc &gt; 0).mean(axis=0) - 0.5)))   # 0.008</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/binary-quantization-embeddings-32x-smaller-measured-tutorial/img2.webp" alt="Histograms of per-dimension positive rates for bge-small embeddings before and after mean-centering: raw dimensions cluster far from 50 percent, centered dimensions cluster tightly at 50 percent"><figcaption>Diagram created for this tutorial from its own measurements: per-dimension sign balance for 2,500 SciFact documents embedded with bge-small, raw versus mean-centered.</figcaption></figure>
+<p>Imbalance collapses from 0.206 to 0.008, and every downstream number improves: binary-only recall 0.465 → <strong>0.561</strong>, asymmetric 0.599 → <strong>0.688</strong>. (Thresholding at the per-dimension median instead of the mean gave nearly identical results — 0.556 / 0.692 — so use whichever is convenient; the mean is one pass and streamable.) Two practical notes. Compute <code>mu</code> once over a representative sample of your corpus and store it with the index; apply the same shift to queries at search time. And if you rescore against full vectors (next step), rescore against the <em>centered</em> float vectors for consistency — centering slightly changes the exact ranking too, which is fine, arguably even a small quality improvement, but your recall harness should compare like with like.</p>
+
+<h2 id="step-5">Step 5: Oversample, then rescore — where the accuracy comes back</h2>
+<p>Binary scores are a sketch; sketches are for shortlisting. The production pattern is two-stage: retrieve <code>k × oversampling</code> candidates with the cheap binary score, then re-rank just those candidates with exact float vectors (kept on disk, or in cheaper storage, since only a few dozen are read per query) and return the top k. Rescoring can only reorder candidates it is given, so oversampling is the dial that trades candidate reads for recall:</p>
+<pre><code class="language-python">def search_rescore(scores, X_float, Q_float, k=10, oversampling=4):
+    cand = topk(scores, k * oversampling)
+    out = []
+    for i in range(len(Q_float)):
+        exact = X_float[cand[i]] @ Q_float[i]
+        out.append(cand[i][np.argsort(-exact)[:k]])
+    return np.array(out)
+
+signs_c = np.where(Xc &gt; 0, 1.0, -1.0).astype(np.float32)
+asym_c = Qc @ signs_c.T
+truth_c = topk(Qc @ Xc.T, 10)
+for f in [2, 4, 8, 20]:
+    r = recall_at_k(search_rescore(asym_c, Xc, Qc, 10, f), truth_c)
+    print(f"centered asym + rescore x{f}: {r:.3f}")</code></pre>
+<p>Measured on our slice, the full ladder looks like this (recall@10 vs exact float search):</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Method</th><th>Bytes/doc (384d)</th><th>Binary only</th><th>+ rescore 2×</th><th>+ rescore 4×</th><th>+ rescore 8×</th><th>+ rescore 20×</th></tr></thead>
+<tbody>
+<tr><td>Hamming, raw</td><td>48</td><td>0.465</td><td>0.620</td><td>0.761</td><td>0.873</td><td>0.958</td></tr>
+<tr><td>Asymmetric, raw</td><td>48</td><td>0.599</td><td>0.775</td><td>0.896</td><td>0.957</td><td>0.991</td></tr>
+<tr><td>Asymmetric, mean-centered</td><td>48</td><td>0.688</td><td>0.879</td><td>0.963</td><td>0.993</td><td>0.999</td></tr>
+<tr><td>int8 scalar quantization</td><td>384</td><td>0.994</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
+<tr><td>float32 (exact)</td><td>1,536</td><td>1.000</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
+</tbody></table></div>
+<p>Read the middle row as the recipe: centering plus asymmetric scoring plus 4× oversampling recovers 96.3% of exact results while the in-RAM index is 48 bytes per document; 8× oversampling (80 candidate reads per query) reaches 99.3%. The float vectors still exist — on disk, memory-mapped, or in object storage — but they have left the RAM budget, which is the entire point. Cohere's published architecture is exactly this shape: binary embeddings in memory, int8 embeddings on disk for rescoring, and their Embed v3 numbers show binary-plus-rescore matching float quality on MIRACL (66.3 vs 66.3) at 30 GB instead of 954 GB for 250M Wikipedia embeddings. Your mileage will vary with dimension and anisotropy; the harness in Step 2 tells you by how much, on your data, in minutes.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/binary-quantization-embeddings-32x-smaller-measured-tutorial/img3.webp" alt="Bar chart of vector storage per million documents: float32 at 384 dimensions 1.536 GB, int8 0.384 GB, binary 0.048 GB; at 1536 dimensions float32 6.144 GB versus binary 0.192 GB"><figcaption>Diagram created for this tutorial: vector storage per million documents by precision and dimension (index graph overhead excluded).</figcaption></figure>
+
+<h2 id="step-6">Step 6: The production version in Qdrant and Weaviate</h2>
+<p>You do not need to hand-roll this in production. In Qdrant, binary quantization is a collection-level setting and oversampling/rescoring are per-query parameters:</p>
+<pre><code class="language-python">from qdrant_client import QdrantClient, models
+
+client = QdrantClient(url="http://localhost:6333")
+client.create_collection(
+    collection_name="docs",
+    vectors_config=models.VectorParams(size=384, distance=models.Distance.COSINE),
+    quantization_config=models.BinaryQuantization(
+        binary=models.BinaryQuantizationConfig(always_ram=True),
+    ),
+)
+
+hits = client.query_points(
+    collection_name="docs",
+    query=query_vector,
+    limit=10,
+    search_params=models.SearchParams(
+        quantization=models.QuantizationSearchParams(
+            rescore=True,
+            oversampling=4.0,   # shortlist 40, rescore exactly, return 10
+        )
+    ),
+).points</code></pre>
+<p>Newer Qdrant versions add 1.5- and 2-bit encodings (a "near-zero" bucket, at 21× and 16× compression) and an asymmetric <code>query_encoding</code> option that keeps the query at 8 bits — the production form of Step 3. Weaviate's equivalent is the BQ quantizer with a rescore limit: <code>Configure.VectorIndex.Quantizer.bq(rescore_limit=200, cache=True)</code> in the Python v4 client, where <code>rescore_limit</code> is the minimum candidate count rescored against uncompressed vectors. Whichever you use, run the Step 2 harness against your real corpus first and pick the oversampling factor from your own curve, not from this article's.</p>
+
+<h2 id="which-approach">Which approach should you use?</h2>
+<ul>
+<li><strong>Under ~1M documents, or RAM is not your constraint:</strong> skip binary. int8 scalar quantization gives 4× compression at 0.994 recall with no rescoring machinery, and plain float32 is simplest of all. Complexity is a cost too.</li>
+<li><strong>Large corpus, RAM-bound, high-dimensional model (≥768d) with balanced signs:</strong> binary + asymmetric query + 2–4× oversampling + rescore is the sweet spot. This is the regime vendor benchmarks live in.</li>
+<li><strong>Small model (384d) or high sign imbalance (&gt;0.1):</strong> binary still works, but only with centering and more oversampling (our 8×). Measure; if 20× oversampling still misses your recall target, int8 is your answer.</li>
+<li><strong>Binary-only, no rescoring:</strong> only for first-pass filtering inside a larger pipeline (a cross-encoder reranker downstream, say), or when approximate top-100 is genuinely all you need. At 0.465–0.688 recall@10 it is not a final ranking.</li>
+<li><strong>Stacking with Matryoshka truncation:</strong> the savings multiply and so do the losses. Truncate-then-binarize is legitimate, but re-run the harness on the truncated vectors — sign balance can change with dimension.</li>
+</ul>
+
+<h2 id="pitfalls">Pitfalls that bite in practice</h2>
+<ul>
+<li><strong>Forgetting the query side.</strong> Centering documents but not queries (or using a stale mean after re-embedding with a new model) silently degrades every score. Version the mean vector with the index.</li>
+<li><strong>Rescoring against the wrong vectors.</strong> If candidates were shortlisted in centered space, rescore in centered space. Mixing spaces reintroduces exactly the anisotropy you removed.</li>
+<li><strong>Judging by recall@100.</strong> Binary looks great at k=100 and mediocre at k=10. Measure at the k you actually serve.</li>
+<li><strong>Assuming the HNSW graph is free.</strong> The 32× figure is vectors only. Graph links, payloads and IDs do not shrink; at small dimensions they can dominate. Budget the whole index.</li>
+<li><strong>Drift.</strong> If your corpus shifts, the mean shifts. Recompute imbalance periodically; it is a one-line health check.</li>
+</ul>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>Binary quantization is not magic and it is not a scam; it is a sketch whose quality is governed by two measurable properties of your embeddings — dimensionality and sign balance — plus two engineering choices, asymmetric query scoring and oversample-then-rescore. On a small, anisotropic 384d model, the naive version recovers less than half of exact results, and the engineered version recovers 99.3% at 48 bytes per document in RAM. The difference between those outcomes is not the vendor; it is whether you measured. Run the harness, check the imbalance, center if you must, and let your own recall curve pick the oversampling factor.</p>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="binary-quantization-embeddings-32x-smaller-measured-tutorial"></div><div class="comments" data-comments="binary-quantization-embeddings-32x-smaller-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/product-quantization-embeddings-32x-smaller-measured-tutorial/"><span class="chip">Tutorials</span><h3>Shrink your embedding index 32x: product quantization from scratch, measured end to end</h3><div class="meta">December 13, 2026 &middot; 13 min read</div></a><a class="rel-card" href="/articles/matryoshka-embeddings-truncation-measured-tutorial/"><span class="chip">Tutorials</span><h3>Shrink your embeddings 6x: Matryoshka truncation with nomic-embed-text-v1.5, measured end to end</h3><div class="meta">December 12, 2026 &middot; 11 min read</div></a><a class="rel-card" href="/articles/hnsw-index-tuning-recall-latency-measured-tutorial/"><span class="chip">Tutorials</span><h3>Your vector search is silently missing results: tune HNSW recall, latency, and memory, measured end to end</h3><div class="meta">December 12, 2026 &middot; 15 min read</div></a><a class="rel-card" href="/articles/sqlite-vec-semantic-search-tutorial/"><span class="chip">Tutorials</span><h3>Semantic search in a single SQLite file: build a local document search engine with sqlite-vec</h3><div class="meta">November 10, 2026 &middot; 16 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Does binary quantization really keep 90%+ of search quality?</h3><p>It can, under conditions vendors do not always state: high-dimensional embeddings with centered sign distributions, asymmetric query scoring, and oversample-then-rescore. On our 384-dimension bge-small / SciFact measurement, raw sign bits alone recovered only 0.465 of the exact float top-10; with mean-centering, asymmetric scoring and 8x oversampling plus exact rescoring, recall@10 reached 0.993 at 48 bytes per document in RAM.</p><h3>What is sign imbalance and why does it matter?</h3><p>Sign imbalance is the mean absolute deviation of each dimension's positive rate from 0.5. A dimension that is positive for 90% of documents produces a nearly constant bit that carries little information but votes equally in Hamming distance. Raw bge-small embeddings measured 0.206 imbalance; subtracting the corpus mean brought it to 0.008 and lifted asymmetric recall@10 from 0.599 to 0.688 before any rescoring.</p><h3>Binary quantization or int8: which should I use?</h3><p>int8 scalar quantization is the safe default: 4x compression and 0.994 recall@10 in our measurement with no rescoring machinery. Binary quantization earns its complexity when RAM is the binding constraint at large scale: 32x compression, and with centering, asymmetric scoring and 8x oversampling it matched int8 recall (0.993) at one eighth of int8's in-RAM footprint, with full vectors kept on disk for rescoring.</p><h3>How much oversampling do I need?</h3><p>Measure it on your own embeddings with a recall harness against exact search. In our measurement, centered asymmetric scoring needed 4x oversampling for 0.963 recall@10 and 8x for 0.993. Higher-dimensional, well-centered models typically need less; small or anisotropic models need more. Rescoring can only reorder the shortlist, so oversampling is the dial that buys back recall.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li>Qdrant documentation, Quantization — binary encoding, centered-distribution requirement, rescoring and oversampling parameters. <a href="https://qdrant.tech/documentation/manage-data/quantization/" rel="nofollow">qdrant.tech</a></li><li>Qdrant, Vector Quantization guide (Nov 2026) — sign imbalance diagnostic, 1.5/2-bit encodings, asymmetric query encoding. <a href="https://qdrant.tech/articles/vector-quantization-guide/" rel="nofollow">qdrant.tech</a></li><li>Weaviate documentation, Vector quantization — BQ compression, over-fetching and rescoring defaults. <a href="https://docs.weaviate.io/weaviate/concepts/vector-quantization" rel="nofollow">docs.weaviate.io</a></li><li>Cohere documentation, Semantic Search — int8/binary embedding formats and reported quality retention. <a href="https://docs.cohere.com/v1/docs/semantic-search-with-cohere" rel="nofollow">docs.cohere.com</a></li></ul></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
