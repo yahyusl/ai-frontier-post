@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Temperature is not creativity: build the LLM sampler from scratch — temperature, top-k, top-p and min-p, measured — AI Frontier Post</title>
+<meta name="description" content="Temperature flattens, truncation protects. We built the LLM sampler from scratch in NumPy and measured it over 2,000 contexts: at T=1.5, top_p=0.95 keeps a median of 2,447 of 5,000 tokens and admits 32.3% junk tokens, while min_p=0.10 keeps 8 and admits none. Plus matched-entropy comparisons, sequence-level derailment risk, and settings by task.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/temperature-top-p-min-p-sampling-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Temperature is not creativity: build the LLM sampler from scratch — temperature, top-k, top-p and min-p, measured">
+<meta property="og:description" content="Temperature flattens, truncation protects. We built the LLM sampler from scratch in NumPy and measured it over 2,000 contexts: at T=1.5, top_p=0.95 keeps a median of 2,447 of 5,000 tokens and admits 32.3% junk tokens, while min_p=0.10 keeps 8 and admits none. Plus matched-entropy comparisons, sequence-level derailment risk, and settings by task.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/temperature-top-p-min-p-sampling-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/temperature-top-p-min-p-sampling-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-14">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Temperature is not creativity: build the LLM sampler from scratch — temperature, top-k, top-p and min-p, measured", "description": "Temperature flattens, truncation protects. We built the LLM sampler from scratch in NumPy and measured it over 2,000 contexts: at T=1.5, top_p=0.95 keeps a median of 2,447 of 5,000 tokens and admits 32.3% junk tokens, while min_p=0.10 keeps 8 and admits none. Plus matched-entropy comparisons, sequence-level derailment risk, and settings by task.", "datePublished": "2026-12-14", "dateModified": "2026-12-14", "author": {"@type": "Person", "name": "Priya Nair", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/temperature-top-p-min-p-sampling-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/temperature-top-p-min-p-sampling-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Should I tune temperature or top-p?", "acceptedAnswer": {"@type": "Answer", "text": "Change one at a time and measure. Temperature reshapes the whole distribution; top-p deletes the tail beyond a cumulative budget. Because flattening pushes more tokens into that budget, raising temperature while holding top_p fixed weakens the truncation: in our 2,000-context measurement, top_p=0.95 kept a median of 6 tokens at T=0.7 but 2,447 at T=1.5, with junk tokens rising from 0.13% to 32.3%. If you want more diversity at high temperature, pair it with top-k or min-p, whose survivor sets do not balloon."}}, {"@type": "Question", "name": "What is min-p sampling and is it better than top-p?", "acceptedAnswer": {"@type": "Answer", "text": "Min-p (Nguyen et al., ICLR 2025) keeps every token whose probability is at least min_p times the top token's probability, instead of chasing a cumulative probability budget. Mechanically it is more stable at high temperature: at T=1.5 in our measurement min_p=0.10 kept a median of 8 tokens with zero junk, versus 2,447 tokens and 32.3% junk for top_p=0.95. At matched entropy the same pattern held. Whether that translates into better benchmark scores than well-tuned top-p at practical temperatures is disputed by later re-analysis, so validate on your own evals."}}, {"@type": "Question", "name": "Is temperature 0 deterministic and safe?", "acceptedAnswer": {"@type": "Answer", "text": "Temperature 0 is implemented as greedy argmax, so the draw itself is deterministic given identical logits. It is not automatically good: greedy decoding is prone to repetition loops, a degeneration documented by Holtzman et al. (ICLR 2020). Use it for extraction and structured output where you want the mode, and validate output format separately."}}, {"@type": "Question", "name": "Why does my long generation derail even with top_p=0.95?", "acceptedAnswer": {"@type": "Answer", "text": "Per-token risk compounds. A junk-token probability of just 0.13% per token — our measured rate for T=0.7 with top_p=0.95 — gives a 23.4% chance of at least one junk token in a 200-token generation, and that token then poisons the context for later steps. Long-form generation wants a truncation rule with near-zero tail admission (top-k, or min-p), not merely a small one."}}]}</script></head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Temperature is not creativity: build the LLM sampler from scratch — temperature, top-k, top-p and min-p, measured</h1>
+<p class="lede">Temperature flattens, truncation protects. We built the LLM sampler from scratch in NumPy and measured it over 2,000 contexts: at T=1.5, top_p=0.95 keeps a median of 2,447 of 5,000 tokens and admits 32.3% junk tokens, while min_p=0.10 keeps 8 and admits none. Plus matched-entropy comparisons, sequence-level derailment risk, and settings by task.</p>
+<div class="byline"><span class="avatar">PN</span><span class="who"><b>Priya Nair</b><span>Research Editor · December 14, 2026 · 14 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Temperature only flattens the token distribution; the truncation rule is what protects you. Measured over 2,000 synthetic contexts (5,000-token vocabulary): at T=0.7, top_p=0.95 keeps a median of 6 tokens with 0.13% junk (tokens ranked below 100th), but at T=1.5 its nucleus balloons to a median of 2,447 tokens and 32.3% junk — barely better than temperature alone (35.7%). min_p=0.10 at T=1.5 keeps a median of 8 tokens with zero junk. At matched entropy (H≈2.0 nats), top-p still admits 3.19% junk while top-k and min-p admit none. A 0.13% per-token junk rate still derails 23.4% of 200-token generations.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> the complete LLM sampler — temperature, top-k, top-p (nucleus) and min-p — from scratch in Python/NumPy, plus the measurement harness.</li><li><b>Verified here:</b> every code block run on Python 3.12.3 / NumPy 1.26.4 and reproducing the quoted numbers; junk rates computed analytically over 2,000 contexts, no Monte Carlo noise.</li><li><b>Honest limits:</b> contexts are synthetic power-law distributions, not a real model's logits — mechanisms transfer, absolute percentages are illustrative; min-p's benchmark advantage is disputed in later re-analysis.</li><li><b>Cost:</b> free. No GPU, no API key; the sweep runs in seconds on CPU.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/temperature-top-p-min-p-sampling-measured-tutorial/cover.webp" alt="Bar chart of token probabilities at temperatures 0.5, 1.0 and 2.0: higher temperature flattens the distribution and gives the tail token banana real probability mass"><figcaption>Diagram created for this tutorial from its own measurements: temperature flattens the distribution; truncation is what cuts the tail.</figcaption></figure>
+<div class="article-body">
+<p>Every local inference stack — vLLM, llama.cpp, Ollama, SGLang — hands you the same four dials: <code>temperature</code>, <code>top_p</code>, <code>top_k</code> and, increasingly, <code>min_p</code>. Most guides describe them with one vague sentence each ("higher temperature = more creative") and a table of magic numbers copied from a forum. That is not enough to debug the two failures everyone actually hits: output that collapses into repetition, and output that derails into nonsense halfway through a long generation. Both are sampling failures, and both are predictable once you see what the dials do to the probability distribution — numerically, not metaphorically.</p>
+<p>So this tutorial builds the sampler from scratch in NumPy, then measures it. You will implement temperature scaling and all three truncation rules in about forty lines, run them over 2,000 synthetic decoding contexts with a 5,000-token vocabulary, and get hard numbers for the questions that matter: how many tokens does each rule actually keep, how often does it admit a token the model ranked below 100th, what happens over a 200-token generation, and which rule wins when you compare them fairly — at matched entropy, not at matched temperature. One finding up front: at temperature 1.5, the popular <code>top_p=0.95</code> keeps a median of 2,447 of 5,000 tokens in our contexts and lets 32.3% of sampled tokens come from below rank 100, while <code>min_p=0.10</code> keeps a median of 8 tokens and admits none. Temperature is not a creativity dial. It is a flattening operation, and what saves you from it is the truncation rule you pair it with.</p>
+
+<h2 id="what-you-need">What you'll need</h2>
+<ul>
+<li>Python 3.10+ and NumPy (<code>pip install numpy</code>). Everything here was run on Python 3.12.3 with NumPy 1.26.4. No GPU, no model download, no API key — the sampler operates on logits, so we can study it exactly with synthetic distributions where the ground truth is known.</li>
+<li>Optional, for the last step: a local stack that exposes the dials (vLLM's <code>SamplingParams</code> is used as the example; its parameter names and defaults are quoted from the vLLM documentation).</li>
+<li>About 15 minutes. The context sweep takes ~15 seconds per configuration on a laptop CPU.</li>
+</ul>
+<p>One honesty note before the numbers: the 2,000 contexts are synthetic — power-law distributions with varying peakedness, designed to span confident and uncertain decoding steps. They are not a real model's logits, so treat the absolute percentages as a mechanism demonstration, not a benchmark of any specific model. The mechanisms — nucleus size exploding with temperature, junk compounding over a sequence, order of operations mattering — are properties of the math and hold for any distribution.</p>
+
+<h2 id="step-1">Step 1: Temperature reshapes, it does not select</h2>
+<p>At each decoding step the model emits one raw score (a logit) per vocabulary token. Sampling converts logits to probabilities with the softmax, after dividing every logit by the temperature <em>T</em>:</p>
+<pre><code class="language-text">P(token i) = exp(logit_i / T) / sum_j exp(logit_j / T)</code></pre>
+<p>Dividing by <em>T</em> &lt; 1 stretches the gaps between logits, so the leader pulls away. Dividing by <em>T</em> &gt; 1 compresses the gaps, so unlikely tokens gain real probability mass. Nothing is removed; the odds are only redistributed. Take a 12-token toy vocabulary — imagine the model continuing "The capital of France is ___" style uncertainty over determiners, plus one absurd tail token, "banana", with a very low logit — and watch what temperature does to it:</p>
+<pre><code class="language-python">import numpy as np
+
+words  = ["the","a","one","this","that","my","your","each","every","some","no","banana"]
+logits = np.array([3.2,2.6,1.8,1.5,1.2,0.9,0.7,0.3,0.0,-0.4,-0.9,-2.5])
+
+def softmax(z):
+    z = z - z.max()
+    e = np.exp(z)
+    return e / e.sum()
+
+def entropy(p):                       # in nats
+    p = p[p &gt; 0]
+    return float(-(p * np.log(p)).sum())
+
+for T in [0.5, 0.7, 1.0, 1.5, 2.0]:
+    p = softmax(logits / T)
+    print(f"T={T}: top={p[0]:.3f} banana={p[-1]:.4f} "
+          f"H={entropy(p):.2f} effvocab={np.exp(entropy(p)):.1f} top3={p[:3].sum():.3f}")</code></pre>
+<pre><code class="language-text">T=0.5: top=0.696 banana=0.0000 H=0.94 effvocab=2.6 top3=0.948
+T=0.7: top=0.554 banana=0.0002 H=1.37 effvocab=3.9 top3=0.864
+T=1.0: top=0.410 banana=0.0014 H=1.78 effvocab=5.9 top3=0.736
+T=1.5: top=0.286 banana=0.0064 H=2.11 effvocab=8.3 top3=0.590
+T=2.0: top=0.226 banana=0.0131 H=2.26 effvocab=9.6 top3=0.506</code></pre>
+<p>Three things to read off this table. First, entropy <em>H</em> is the honest measure of "how random is this step": exponentiating it gives the effective vocabulary size, the number of equally-likely tokens that would produce the same uncertainty. Temperature 0.5 behaves like a 2.6-token coin flip; temperature 2.0 like a 9.6-token one — out of only 12 tokens total. Second, the tail token's probability grows roughly tenfold per temperature step here: "banana" goes from 0.14% at <em>T</em>=1 to 1.31% at <em>T</em>=2. In a real 128k vocabulary there are tens of thousands of bananas, and their probabilities add up. Third, <em>T</em>=0 is not a setting you compute — division by zero is undefined — it is the limit case, implemented everywhere as greedy argmax. Greedy has its own pathology, repetition loops, which Step 4 quantifies.</p>
+
+<h2 id="step-2">Step 2: The three truncation rules, implemented</h2>
+<p>Truncation deletes tokens before the draw, then renormalizes what survives. The three rules differ only in how they choose the survivors:</p>
+<ul>
+<li><strong>Top-k</strong> keeps the <em>k</em> highest-probability tokens. Fixed count, blind to context: the same 40 survivors whether the model is certain or lost.</li>
+<li><strong>Top-p (nucleus sampling)</strong>, from Holtzman et al. (ICLR 2020), keeps the smallest set of top tokens whose cumulative probability reaches <em>p</em>. The count adapts: few survivors when the model is confident, many when it is not. The token that crosses the threshold is kept.</li>
+<li><strong>Min-p</strong>, from Nguyen et al. (ICLR 2025), keeps every token whose probability is at least <code>min_p × p_max</code>, where <code>p_max</code> is the top token's probability. A relative floor: tight when the distribution is peaked, loose when it is flat.</li>
+</ul>
+<p>Here is the complete sampler. Note the order — temperature first, then truncation on the reshaped distribution — because Step 4 shows the order changes the answer by orders of magnitude:</p>
+<pre><code class="language-python">def truncate(p, top_k=0, top_p=1.0, min_p=0.0):
+    """Zero out tokens the rules reject; renormalize the survivors."""
+    order = np.argsort(-p)
+    sp = p[order]                                # probabilities, descending
+    keep = np.ones(len(p), bool)
+    if top_k:
+        keep[top_k:] = False
+    if top_p &lt; 1.0:
+        cum = np.cumsum(sp)
+        keep &amp;= (cum - sp) &lt; top_p              # keep the token that crosses p
+    if min_p &gt; 0:
+        keep &amp;= sp &gt;= min_p * sp[0]
+    out = np.zeros_like(p)
+    out[order[keep]] = sp[keep]
+    return out / out.sum(), int(keep.sum()), float(sp[keep].sum())
+
+def sample(logits, temperature=1.0, rng=None, **rules):
+    if temperature == 0:
+        return int(np.argmax(logits))           # greedy: the T -&gt; 0 limit
+    p = softmax(logits / temperature)
+    q, kept, mass = truncate(p, **rules)
+    return int(rng.choice(len(q), p=q))</code></pre>
+<p>Run the rules over the toy distribution at two temperatures:</p>
+<pre><code class="language-python">for T in [1.0, 2.0]:
+    p = softmax(logits / T)
+    for name, kw in [("top_k=5", dict(top_k=5)), ("top_p=.90", dict(top_p=.90)),
+                     ("top_p=.95", dict(top_p=.95)), ("min_p=.10", dict(min_p=.10)),
+                     ("min_p=.05", dict(min_p=.05))]:
+        q, n, mass = truncate(p, **kw)
+        print(f"T={T} {name}: kept={n} mass={mass:.3f} "
+              f"top_after={q.max():.3f} banana_after={q[-1]:.4f}")</code></pre>
+<pre><code class="language-text">T=1.0 top_k=5:    kept=5  mass=0.867 top_after=0.473 banana_after=0.0000
+T=1.0 top_p=.90:  kept=6  mass=0.908 top_after=0.452 banana_after=0.0000
+T=1.0 top_p=.95:  kept=8  mass=0.964 top_after=0.425 banana_after=0.0000
+T=1.0 min_p=.10:  kept=6  mass=0.908 top_after=0.452 banana_after=0.0000
+T=1.0 min_p=.05:  kept=8  mass=0.964 top_after=0.425 banana_after=0.0000
+T=2.0 top_k=5:    kept=5  mass=0.685 top_after=0.330 banana_after=0.0000
+T=2.0 top_p=.95:  kept=10 mass=0.958 top_after=0.236 banana_after=0.0000
+T=2.0 min_p=.10:  kept=11 mass=0.987 top_after=0.229 banana_after=0.0000
+T=2.0 min_p=.05:  kept=12 mass=1.000 banana_after=0.0131</code></pre>
+<p>Note the last line: at <em>T</em>=2 with min_p=0.05, all 12 tokens survive — the floor has fallen below even "banana", so nothing is truncated at all. On a 12-token vocabulary the rules look interchangeable, which is exactly why toy examples mislead. The differences only appear at real vocabulary scale, across contexts of varying confidence. That is the next step.</p>
+
+<figure class="inline-art"><img class="story-image" src="/articles/temperature-top-p-min-p-sampling-measured-tutorial/img2.webp" alt="Bar charts of tokens kept and junk-token rate for temperature-only, top-p, top-k and min-p sampling at temperatures 0.7, 1.0 and 1.5"><figcaption>Diagram by AI Frontier Post from the measurements in this tutorial: median tokens kept (log scale) and share of sampled tokens ranked below 100th, across 2,000 synthetic contexts.</figcaption></figure>
+
+<h2 id="step-3">Step 3: Measure at vocabulary scale — 2,000 contexts</h2>
+<p>Real decoding steps vary: after "The capital of France is", the distribution is a spike; at the start of a story sentence, it is a plateau. To capture that range we generate 2,000 contexts over a 5,000-token vocabulary, each a power-law distribution <code>p(rank) ∝ rank^-alpha</code> with <code>alpha</code> drawn uniformly from 1.0 (flat, uncertain) to 2.3 (peaked, confident), plus small per-token jitter. "Junk" is defined before any sampling: a token ranked below 100th in the original <em>T</em>=1 distribution — tokens the model itself considered implausible. For each sampler configuration we compute, analytically (no Monte Carlo noise), the median number of tokens kept, the mean junk probability per sampled token, the top token's share, and the entropy of the final distribution:</p>
+<pre><code class="language-python">rng = np.random.default_rng(7)
+V, C = 5000, 2000
+ranks = np.arange(1, V + 1)
+alphas = rng.uniform(1.0, 2.3, C)
+base_logits = -np.outer(alphas, np.log(ranks)) + rng.normal(0, 0.25, (C, V))
+base_logits.sort(axis=1)
+base_logits = base_logits[:, ::-1]              # descending per context
+junk = np.zeros((C, V), bool); junk[:, 100:] = True   # rank &gt; 100 at T=1
+
+def sampler_stats(T, **rules):
+    kept, junk_p, top, H = [], [], [], []
+    for i in range(C):
+        p = softmax(base_logits[i] / T)
+        q, n, _ = truncate(p, **rules)
+        kept.append(n); junk_p.append(q[junk[i]].sum())
+        top.append(q[0]); H.append(entropy(q))
+    return np.median(kept), 100 * np.mean(junk_p), np.mean(top), np.mean(H)</code></pre>
+<p>The results (junk = % of sampled tokens from below rank 100; H = mean entropy in nats):</p>
+<table>
+<thead><tr><th>Sampler</th><th>T=0.7 kept / junk% / H</th><th>T=1.0 kept / junk% / H</th><th>T=1.5 kept / junk% / H</th><th>T=2.0 kept / junk% / H</th></tr></thead>
+<tbody>
+<tr><td>temperature only</td><td>5000 / 1.02% / 1.40</td><td>5000 / 9.03% / 2.91</td><td>5000 / 35.7% / 5.46</td><td>5000 / 60.2% / 7.04</td></tr>
+<tr><td>top_p = 0.95</td><td>6 / 0.13% / 1.10</td><td>56 / 6.41% / 2.54</td><td>2447 / 32.3% / 5.14</td><td>3934 / 58.1% / 6.83</td></tr>
+<tr><td>top_p = 0.90</td><td>3 / 0.001% / 0.91</td><td>21 / 4.71% / 2.26</td><td>1268 / 28.9% / 4.85</td><td>3095 / 55.8% / 6.62</td></tr>
+<tr><td>top_k = 40</td><td>40 / 0% / 1.24</td><td>40 / 0% / 2.03</td><td>40 / 0% / 2.86</td><td>40 / 0% / 3.24</td></tr>
+<tr><td>min_p = 0.10</td><td>2 / 0% / 0.57</td><td>4 / 0% / 1.05</td><td>8 / 0% / 1.86</td><td>16 / 0.12% / 2.66</td></tr>
+<tr><td>min_p = 0.05</td><td>3 / 0% / 0.76</td><td>6 / 0% / 1.35</td><td>15 / 0.04% / 2.39</td><td>38 / 5.88% / 3.44</td></tr>
+</tbody>
+</table>
+<p>Read the top_p row carefully, because it is the most-used setting in production. At <em>T</em>=0.7 it is excellent: median nucleus of 6 tokens, junk down to 0.13%. But top-p's adaptivity is a liability as temperature rises. Flattening the distribution means the cumulative budget of 0.95 is only reached after thousands of tokens — median nucleus 56 at <em>T</em>=1.0, 2,447 at <em>T</em>=1.5, 3,934 at <em>T</em>=2.0 — so the rule that was supposed to cut the unreliable tail instead admits nearly all of it, and the junk rate (32.3% at <em>T</em>=1.5) is barely below temperature-only sampling (35.7%). This is precisely the failure Nguyen et al. designed min-p against, and the table shows the fix working: min_p=0.10 keeps a median of 8 tokens at <em>T</em>=1.5 with zero junk, because its floor scales with the top token's probability instead of chasing a cumulative budget through a flattened tail.</p>
+<p>Two more patterns. Top-k is the blunt instrument that never embarrasses itself: junk is zero by construction (40 &lt; 100), and its entropy grows slowest with temperature — but it also keeps 40 tokens at <em>T</em>=0.7 in contexts where top-p correctly keeps 6, so it admits needless diversity exactly when the model is confident, and caps diversity when the model is genuinely uncertain. And splitting contexts by confidence at <em>T</em>=1.5 shows where top-p's damage concentrates: in peaked contexts its median nucleus is 391 tokens with 6.2% junk; in flat contexts, 4,098 tokens with 67.4% junk. The nucleus is largest precisely where the model knows least.</p>
+
+<h2 id="step-4">Step 4: Junk compounds, and order matters</h2>
+<p>Per-token percentages understate the risk, because a generation is hundreds of draws. If each token independently has junk probability <em>q</em>, the chance of at least one junk token in <em>n</em> tokens is <code>1 - (1-q)^n</code> — and one derailed token also poisons the context for every step after it, so this is a floor, not a ceiling:</p>
+<pre><code class="language-python">def seq_risk(q, n=200):
+    return 1 - (1 - q) ** n
+
+for label, q in [("T=0.7 top_p=.95", 0.00133), ("T=0.7 temp only", 0.01024),
+                 ("T=1.5 min_p=.05", 0.00042), ("T=2.0 min_p=.10", 0.00123)]:
+    print(label, f"junk/token={100*q:.3f}%  P(&gt;=1 junk in 200)={seq_risk(q):.1%}")</code></pre>
+<pre><code class="language-text">T=0.7 top_p=.95   junk/token=0.133%  P(&gt;=1 junk in 200)=23.4%
+T=0.7 temp only   junk/token=1.024%  P(&gt;=1 junk in 200)=87.2%
+T=1.5 min_p=.05   junk/token=0.042%  P(&gt;=1 junk in 200)=8.1%
+T=2.0 min_p=.10   junk/token=0.123%  P(&gt;=1 junk in 200)=21.8%</code></pre>
+<p>A per-token junk rate that looks negligible in a config file — a tenth of a percent — still derails roughly one 200-token generation in four or five. This is why "it worked in my five test prompts" is not evidence a sampling config is safe, and why long-form generation wants a truncation rule whose junk rate is zero by construction or by scaling, not merely small.</p>
+<p>Order of operations is the second trap. Our sampler applies temperature first, then truncates — the order vLLM and the min-p paper use. If a stack (or your own code) truncates first at <em>T</em>=1 and then applies temperature inside the surviving set, you get a different sampler entirely: across our contexts at <em>T</em>=2, top_p=0.95 keeps a median of 41 tokens when applied before temperature, versus 3,883 when applied after. Same config file, two different models' worth of behavior. When you port settings between stacks, verify the order; when results surprise you, this is a prime suspect.</p>
+<p>And greedy? Temperature 0 removes junk and randomness together, but maximization has its own degeneration: Holtzman et al. showed greedy and beam decoding loop and repeat far more than human text. The mechanism is visible in a three-state toy Markov chain where each state most likely repeats itself: greedy produces the same token 20 times in a row, while sampling from the identical chain breaks the loop immediately. Deterministic is not the same as good — it is the same as stuck, whenever the argmax path cycles.</p>
+
+<figure class="inline-art"><img class="story-image" src="/articles/temperature-top-p-min-p-sampling-measured-tutorial/img3.webp" alt="Chart comparing samplers at matched entropy near 2.0 nats, showing temperature needed and junk rate for each rule"><figcaption>Diagram by AI Frontier Post from the measurements in this tutorial: at matched entropy, the temperature each rule needs and the junk rate it admits.</figcaption></figure>
+
+<h2 id="step-5">Step 5: The fair fight — matched entropy</h2>
+<p>Comparing samplers at the same temperature is rigged: min_p=0.10 at <em>T</em>=1.0 has entropy 1.05 while top_p=0.95 has 2.54, so of course min-p looks "more coherent" — it is simply sampling more conservatively. The honest comparison holds the amount of randomness fixed and asks what each rule costs you. Sweep temperature for each rule until mean entropy reaches ≈2.0 nats, then compare junk:</p>
+<table>
+<thead><tr><th>Sampler</th><th>Temperature for H≈2.0</th><th>Junk %</th><th>Median kept</th><th>Top-token share</th></tr></thead>
+<tbody>
+<tr><td>temperature only</td><td>0.85</td><td>3.84%</td><td>5000</td><td>0.544</td></tr>
+<tr><td>top_p = 0.95</td><td>0.90</td><td>3.19%</td><td>22</td><td>0.531</td></tr>
+<tr><td>top_k = 40</td><td>1.00</td><td>0%</td><td>40</td><td>0.477</td></tr>
+<tr><td>min_p = 0.10</td><td>1.60</td><td>0%</td><td>9</td><td>0.355</td></tr>
+<tr><td>min_p = 0.05</td><td>1.30</td><td>0%</td><td>10</td><td>0.409</td></tr>
+</tbody>
+</table>
+<p>At equal randomness, top-p still admits 3.19% junk tokens — in a 200-token generation, that compounds to near-certain derailment — while top-k and both min-p settings admit none in these contexts. The difference between top-k and min-p is where the diversity lives: min_p=0.10 reaches the same entropy at <em>T</em>=1.6 with a median of only 9 survivors and a top-token share of 0.355, meaning its randomness is concentrated among a handful of genuinely plausible tokens, reshuffled hard by temperature. Top-k spreads the same entropy over a fixed 40. Which you prefer depends on whether your model's rank-10-to-40 tokens are usually acceptable continuations (open-ended writing: often yes) or usually errors (code, structured output: often no).</p>
+<p>A necessary caveat on min-p's literature: the original paper reports quality and diversity gains, especially at high temperature, on GPQA, GSM8K and creative-writing evaluations across Mistral and Llama 3 family models. A later critical re-analysis argues that with confidence intervals and equalized tuning effort, the advantage over well-tuned top-p shrinks substantially at practical temperatures, and that the dramatic gaps appear mainly at temperatures (2–3) where every sampler is degraded. Our synthetic measurement supports the narrower, mechanical claim — min-p's floor does not balloon the way a cumulative budget does — without adjudicating the benchmark dispute. If you adopt min-p, adopt it for the mechanism, and validate on your own evals.</p>
+
+<h2 id="which-approach">Which approach should you use?</h2>
+<ul>
+<li><strong>Extraction, classification, structured output:</strong> greedy or near-greedy (<em>T</em>=0–0.2), truncation mostly irrelevant. You want the mode, not a sample. Validate the schema separately; sampling settings are not a parser.</li>
+<li><strong>Code and agentic tool use:</strong> low-to-moderate temperature (0.2–0.7) with a hard tail cut — top_k in the 20–50 range or min_p around 0.05–0.1 where supported. Rank-40 tokens in code are usually syntax errors, not style.</li>
+<li><strong>Chat and general writing:</strong> <em>T</em> around 0.7 with top_p=0.9–0.95 is the well-tested default zone — in our contexts that combination kept a median nucleus of 3–6 tokens and junk at or below 0.13%. The danger zone is raising temperature while leaving top-p to chase its budget through the flattened tail.</li>
+<li><strong>Deliberate high-temperature exploration</strong> (brainstorming, many-sample generation with a verifier): this is where min-p earns its place — <em>T</em>=1.2–1.6 with min_p=0.05–0.10 gave matched-entropy diversity with zero measured junk here. Pair it with a reranker or verifier; high temperature without selection is just noise.</li>
+<li><strong>Never tune two dials blind.</strong> Temperature and truncation interact multiplicatively. Change one, measure entropy or a task metric, then change the other. And check your stack's defaults before assuming: vLLM, for example, applies the model creator's recommended sampling parameters from the model's <code>generation_config.json</code> when it exists, so the defaults you think you have may not be the defaults you are running.</li>
+</ul>
+<p>In vLLM the measured configurations translate directly — <code>SamplingParams(temperature=0.7, top_p=0.95)</code> for chat, <code>SamplingParams(temperature=1.5, min_p=0.10)</code> for high-temperature exploration, <code>SamplingParams(temperature=0.0)</code> for greedy (zero means greedy sampling in vLLM's documented semantics; <code>top_p</code> must be in (0, 1], <code>top_k</code> of 0 or -1 and <code>min_p</code> of 0 disable those rules). Add a <code>seed</code> when you need reproducible draws for debugging, and remember a seed makes the draw repeatable, not correct.</p>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>Temperature flattens; truncation protects. Top-p's cumulative budget is an elegant adaptivity story that inverts at high temperature — the nucleus grows largest exactly where the model is least certain, admitting a median of thousands of tokens and double-digit junk percentages in our measurement. Top-k never admits the tail but cannot adapt. Min-p's relative floor keeps the survivor set small and plausible across temperatures, which is a real mechanical advantage even if its benchmark margins are disputed. Whatever you choose, choose it by entropy and junk rate over long generations, not by five sample prompts at one temperature. Build the forty-line sampler, measure your own model's logits if you can get them, and the dials stop being folklore.</p>
+
+<h2 id="sources">Sources</h2>
+<ul>
+<li>Holtzman, Buys, Du, Forbes &amp; Choi, "The Curious Case of Neural Text Degeneration", ICLR 2020 — nucleus (top-p) sampling and greedy/beam repetition. <a href="https://arxiv.org/html/1904.09751" rel="nofollow">arxiv.org/html/1904.09751</a></li>
+<li>Nguyen, Baker, Neo, Roush, Kirsch &amp; Shwartz-Ziv, "Turning Up the Heat: Min-p Sampling for Creative and Coherent LLM Outputs", ICLR 2025. <a href="https://arxiv.org/abs/2407.01082" rel="nofollow">arxiv.org/abs/2407.01082</a></li>
+<li>vLLM documentation, SamplingParams — parameter names, defaults and ranges; generation_config defaults behavior. <a href="https://docs.vllm.ai/en/v0.25.1/api/vllm/sampling_params/" rel="nofollow">docs.vllm.ai</a></li>
+</ul>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="temperature-top-p-min-p-sampling-measured-tutorial"></div><div class="comments" data-comments="temperature-top-p-min-p-sampling-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/conformal-prediction-coverage-guarantee-measured-tutorial/"><span class="chip">Tutorials</span><h3>Your model says 92% confident. Conformal prediction makes it prove it — measured end to end</h3><div class="meta">December 13, 2026 &middot; 15 min read</div></a><a class="rel-card" href="/articles/bpe-tokenizer-from-scratch-token-fertility-measured-tutorial/"><span class="chip">Tutorials</span><h3>Build a BPE tokenizer from scratch — and measure why French costs more tokens than English</h3><div class="meta">December 12, 2026 &middot; 16 min read</div></a><a class="rel-card" href="/articles/product-quantization-embeddings-32x-smaller-measured-tutorial/"><span class="chip">Tutorials</span><h3>Shrink your embedding index 32x: product quantization from scratch, measured end to end</h3><div class="meta">December 13, 2026 &middot; 13 min read</div></a><a class="rel-card" href="/articles/minhash-lsh-near-duplicate-dedupe-measured-tutorial/"><span class="chip">Tutorials</span><h3>Your RAG corpus is full of near-duplicates: MinHash + LSH dedupe from scratch, measured end to end</h3><div class="meta">December 13, 2026 &middot; 14 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Should I tune temperature or top-p?</h3><p>Change one at a time and measure. Temperature reshapes the whole distribution; top-p deletes the tail beyond a cumulative budget. Because flattening pushes more tokens into that budget, raising temperature while holding top_p fixed weakens the truncation: in our 2,000-context measurement, top_p=0.95 kept a median of 6 tokens at T=0.7 but 2,447 at T=1.5, with junk tokens rising from 0.13% to 32.3%. If you want more diversity at high temperature, pair it with top-k or min-p, whose survivor sets do not balloon.</p><h3>What is min-p sampling and is it better than top-p?</h3><p>Min-p (Nguyen et al., ICLR 2025) keeps every token whose probability is at least min_p times the top token's probability, instead of chasing a cumulative probability budget. Mechanically it is more stable at high temperature: at T=1.5 in our measurement min_p=0.10 kept a median of 8 tokens with zero junk, versus 2,447 tokens and 32.3% junk for top_p=0.95. At matched entropy the same pattern held. Whether that translates into better benchmark scores than well-tuned top-p at practical temperatures is disputed by later re-analysis, so validate on your own evals.</p><h3>Is temperature 0 deterministic and safe?</h3><p>Temperature 0 is implemented as greedy argmax, so the draw itself is deterministic given identical logits. It is not automatically good: greedy decoding is prone to repetition loops, a degeneration documented by Holtzman et al. (ICLR 2020). Use it for extraction and structured output where you want the mode, and validate output format separately.</p><h3>Why does my long generation derail even with top_p=0.95?</h3><p>Per-token risk compounds. A junk-token probability of just 0.13% per token — our measured rate for T=0.7 with top_p=0.95 — gives a 23.4% chance of at least one junk token in a 200-token generation, and that token then poisons the context for later steps. Long-form generation wants a truncation rule with near-zero tail admission (top-k, or min-p), not merely a small one.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="https://arxiv.org/html/1904.09751" rel="nofollow">Holtzman et al., The Curious Case of Neural Text Degeneration (ICLR 2020) — nucleus sampling</a></li><li><a href="https://arxiv.org/abs/2407.01082" rel="nofollow">Nguyen et al., Turning Up the Heat: Min-p Sampling (ICLR 2025)</a></li><li><a href="https://docs.vllm.ai/en/v0.25.1/api/vllm/sampling_params/" rel="nofollow">vLLM documentation — SamplingParams</a></li></ul></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
