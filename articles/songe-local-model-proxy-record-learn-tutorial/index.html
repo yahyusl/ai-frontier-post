@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Songe, hands-on: put a recording proxy in front of your local model, then let it learn overnight — AI Frontier Post</title>
+<meta name="description" content="Songe (sous-labs/songe, 1,342 stars) sits between your agent and your local model server as an OpenAI-compatible proxy, records what happened after each action, and trains a small adapter while you are away. This tutorial installs 0.1.0a17, wires it to a model server, proves the proxy and the recording with exact outputs, and shows the controls that keep learning on a leash.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/songe-local-model-proxy-record-learn-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Songe, hands-on: put a recording proxy in front of your local model, then let it learn overnight">
+<meta property="og:description" content="Songe (sous-labs/songe, 1,342 stars) sits between your agent and your local model server as an OpenAI-compatible proxy, records what happened after each action, and trains a small adapter while you are away. This tutorial installs 0.1.0a17, wires it to a model server, proves the proxy and the recording with exact outputs, and shows the controls that keep learning on a leash.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/songe-local-model-proxy-record-learn-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/songe-local-model-proxy-record-learn-tutorial/cover.webp">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="720">
+<meta property="article:published_time" content="2026-12-16">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Songe, hands-on: put a recording proxy in front of your local model, then let it learn overnight", "description": "Songe (sous-labs/songe, 1,342 stars) sits between your agent and your local model server as an OpenAI-compatible proxy, records what happened after each action, and trains a small adapter while you are away. This tutorial installs 0.1.0a17, wires it to a model server, proves the proxy and the recording with exact outputs, and shows the controls that keep learning on a leash.", "datePublished": "2026-12-16", "dateModified": "2026-12-16", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/songe-local-model-proxy-record-learn-tutorial/"}, "image": "https://aifrontierpost.com/articles/songe-local-model-proxy-record-learn-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Songe, hands-on: put a recording proxy in front of your local model, then let it learn overnight</h1>
+<p class="lede">A local model is frozen the day you download it: it never learns that your test command is <code>make check</code>, that your repo hates tabs, or that the same tool call keeps failing the same way. Songe is an Apache-2.0 training engine that attacks exactly that gap — it proxies your agent traffic, records outcomes, and trains a small adapter on idle compute. This tutorial installs it, proves the proxy and the recording end to end, and maps the controls.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 16, 2026 · 11 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Install with <code>uv tool install songe</code> or <code>pip install songe</code> (Python 3.11+, Apache-2.0; verified here at 0.1.0a17). <code>songe init</code> finds your model server, <code>songe serve</code> exposes an OpenAI-compatible proxy at <code>http://127.0.0.1:7613/v1</code>, and your agent talks to Songe instead of the server directly. In the verified run, one chat completion forwarded correctly and left exactly 1 exchange, 1 step, and 1 observation in the local database. Training needs a GPU (NVIDIA/AMD via PyTorch, or Apple Silicon via MLX); without discoverable local weights Songe says so plainly and forwards only. <code>songe pause</code>, a $1.00-a-night default cap on optional cloud distillation, and <code>songe forget</code> keep it on a leash.</div>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/songe-local-model-proxy-record-learn-tutorial/cover.webp" alt="Diagram of the Songe loop: agent to Songe proxy on 127.0.0.1:7613 to local model server, with idle training of a gated adapter"></figure>
+<div class="article-body">
+<p>Songe, from sous-labs, was created on November 20, 2026, drew a Hacker News discussion on November 24, and reached 1,342 GitHub stars by December 16 — enough to sit fifth on that day's rising-this-month list of new AI projects. The pitch is one sentence: a training engine for the model you already run locally, using your idle compute. While you work, Songe notices what happens after each of the model's actions — the tool result, the error, your next message. When the machine is quiet, it trains a small adapter so the model anticipates those outcomes, and the new version only replaces the old one if it does better on your own recorded work.</p>
+<p>That is a large promise, and this tutorial is careful about which parts of it you can verify today. The proxy and the recording are fully testable on any machine, including a CPU-only one, and that is what the steps below prove with exact outputs. The overnight training itself needs a GPU and discoverable local weights; where that boundary sits, Songe tells you in plain language, and Step 4 shows you that message so you can recognize it on your own setup. Everything here was run against Songe 0.1.0a17 on Python 3.12.3.</p>
+
+<h2 id="what-you-need">What you'll need<a class="anchor" href="#what-you-need" aria-label="Link to section">#</a></h2>
+<ul>
+<li>Python 3.11 or later, plus <code>uv</code> or <code>pipx</code> for the recommended install (a plain virtual-environment <code>pip install</code> also works and is what was verified here). On macOS, Homebrew works too.</li>
+<li>A model served locally: LM Studio, Ollama, vLLM, llama.cpp, or mlx-lm. The README rates LM Studio on macOS and vLLM on Linux as the best-tested pairings. If you want to rehearse without a real model first, Step 2 includes a 20-line mock server that stands in for one — that is how the outputs below were produced.</li>
+<li>An agent that speaks the OpenAI API: opencode and pi are configured for you by <code>songe init</code>; any other OpenAI-compatible tool works by pointing it at Songe's proxy address yourself.</li>
+<li>For training (not for the proxy): an NVIDIA or AMD GPU, or Apple Silicon. Without one, Songe proxies and records only — a supported mode, not an error.</li>
+<li>No account and no API key. Optional frontier distillation can call a cloud model, but it is off by default and capped; Step 5 covers it.</li>
+</ul>
+
+<h2 id="step-1-install">Step 1 — Install and run the doctor<a class="anchor" href="#step-1-install" aria-label="Link to section">#</a></h2>
+<p>The recommended install gives Songe a lasting environment of its own, which its background service needs:</p>
+<pre><code class="language-bash">uv tool install songe        # or: pipx install songe
+songe --version</code></pre>
+<p>On macOS with Homebrew, the equivalent is <code>brew tap sous-labs/tap</code>, <code>brew trust sous-labs/tap</code> (newer Homebrew asks once), then <code>brew install songe</code>. Inside a virtual environment, <code>pip install songe</code> is fine. Whichever route you take, pin what you verified: this tutorial used <code>0.1.0a17</code>, an alpha release — expect the surface to move, and check <code>songe --version</code> before trusting any command below against a newer build.</p>
+<p>Before connecting anything, ask Songe what it sees:</p>
+<pre><code class="language-bash">songe doctor</code></pre>
+<p>On the verification machine — Linux, x86_64, CPU only, nothing configured yet — the output was:</p>
+<pre><code class="language-text">Platform: linux, x86_64, Python 3.12.3; supported
+Accelerator: cpu CPU
+Upstreams: 0 executables; http://127.0.0.1:1234/v1 unavailable · ConnectError
+Agents: 0 configured; songe init
+Service: stopped · 127.0.0.1:7613 · songe serve</code></pre>
+<p>Three facts to carry forward: Songe already knows where LM Studio usually listens (port 1234), its own proxy will live on port 7613, and every line ends with the command that fixes it. <code>songe status</code> at this point says the same thing more briefly: connect a model, run <code>songe init</code>.</p>
+
+<h2 id="step-2-connect">Step 2 — Connect your model server<a class="anchor" href="#step-2-connect" aria-label="Link to section">#</a></h2>
+<p>Start your model server first — LM Studio with a model loaded, Ollama serving, vLLM up — then run:</p>
+<pre><code class="language-bash">songe init</code></pre>
+<p>Init finds the model server and your agents, shows what it will change, and asks once. The flags worth knowing: <code>--upstream {lmstudio,mlx,ollama,llamacpp,vllm}</code> and <code>--upstream-url</code> to point at a non-default address, <code>--show-diff</code> to see the exact agent-config diffs before accepting, <code>--make-default</code> / <code>--keep-default</code> to control whether Songe becomes your agent's default model, and <code>--yes</code> to accept without asking.</p>
+<p>To verify the wiring without a GPU or a multi-gigabyte download, this tutorial pointed Songe at a mock OpenAI-compatible server — a small Python script answering <code>GET /v1/models</code> with one model named <code>mock-model-1</code> and <code>POST /v1/chat/completions</code> with a fixed reply. You can do the same rehearsal, or skip straight to your real server; the Songe side is identical:</p>
+<pre><code class="language-bash">songe init --yes --upstream lmstudio --upstream-url http://127.0.0.1:1234/v1</code></pre>
+<pre><code class="language-text">  Models    mock-model-1
+  Upstream  lmstudio · http://127.0.0.1:1234/v1
+  Agents    none
+  Agent     opencode not found · run songe init again after installing it
+  Agent     pi not found · run songe init again after installing it
+  Other     any OpenAI-compatible tool · http://127.0.0.1:7613/v1
+  Service   none · start it with songe serve
+
+✓ Agent settings unchanged
+✓ Ready · http://127.0.0.1:7613/v1</code></pre>
+<p>Note what init did and did not do. It discovered the upstream model, reported honestly that neither supported agent was installed, changed no agent settings, and left one step to you: point your tool at <code>http://127.0.0.1:7613/v1</code> and pick a Songe model. With opencode or pi present, init offers to write that configuration for you — use <code>--show-diff</code> the first time so you see exactly what it writes.</p>
+
+<h2 id="step-3-proxy">Step 3 — Serve, send one request, prove it was recorded<a class="anchor" href="#step-3-proxy" aria-label="Link to section">#</a></h2>
+<p>Start the service (on a machine with a service manager, init arranges this for you; here it is explicit):</p>
+<pre><code class="language-bash">songe serve</code></pre>
+<p>In a second terminal, list the models Songe exposes. Your upstream model reappears under a <code>songe/</code> prefix — that prefix is how your agent selects the learning version:</p>
+<pre><code class="language-bash">curl -s http://127.0.0.1:7613/v1/models</code></pre>
+<pre><code class="language-json">{"object":"list","data":[{"id":"songe/mock-model-1","object":"model","owned_by":"songe"}]}</code></pre>
+<p>Now send one chat completion through the proxy, exactly as your agent would:</p>
+<pre><code class="language-bash">curl -s -X POST http://127.0.0.1:7613/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"mock-model-1","messages":[{"role":"user","content":"What is 6*7?"}]}'</code></pre>
+<p>The reply came back unchanged from the upstream — <code>"content": "mock reply: 42"</code>, with its usage counts intact — and the mock server's log confirms what Songe forwarded: a POST to <code>/v1/chat/completions</code> carrying model <code>mock-model-1</code> and one message. The proxy is transparent to the conversation; that is the point. Your agent cannot tell the difference, but Songe now can.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/songe-local-model-proxy-record-learn-tutorial/img2.webp" alt="Diagram of what one verified request left in Songe's database: 1 exchange, 1 step, 1 observation, 5 events, with forwarding-only status"><figcaption>One request through the proxy, and exactly what it recorded. Diagram by AI Frontier Post from the verified run.</figcaption></figure>
+<p>The recording is the real product, so verify it directly. Songe keeps its experience in a SQLite database at <code>~/.local/share/songe/experience.sqlite3</code> (the data directory is printed by init and doctor). After that single request, the table counts were: <code>exchanges 1</code>, <code>steps 1</code>, <code>observations 1</code>, <code>events 5</code>, <code>models 1</code>, and zero versions, nights, lessons, or slices — nothing learned yet, because nothing could be: one exchange is not a curriculum, and this machine has no GPU. That shape is worth internalizing. Exchanges accumulate while you work; lessons and versions are what idle training produces from them later. If your counts stay at zero while you use your agent, your agent is bypassing the proxy — check that it points at port 7613 and selects the <code>songe/</code>-prefixed model.</p>
+
+<h2 id="step-4-status">Step 4 — Read the status honestly: forwarding vs learning<a class="anchor" href="#step-4-status" aria-label="Link to section">#</a></h2>
+<pre><code class="language-bash">songe status
+songe models
+songe doctor</code></pre>
+<p>With the mock upstream, status and models both reported:</p>
+<pre><code class="language-text">now     Not supported yet · mock-model-1
+next    Choose another model
+
+  Model           Auto-dream    Status
+  mock-model-1    Off           Not supported yet · Local weights are not discoverable; forwarding only</code></pre>
+<p>That message is the most important one in this tutorial. Songe can only train a model whose weights it can find on disk. A mock server has no weights, so Songe forwards and records but does not pretend to learn. On a real setup, the same state appears when your server serves a model Songe cannot locate — the fix is a supported server/model pairing, not a flag. Doctor, meanwhile, confirmed the service running on 127.0.0.1:7613, one model at the upstream, and a recordings budget: 0.0 GB of a 2.0 GB limit. Recordings are capped by default, which matters for a tool whose job is remembering your sessions.</p>
+<p>When weights are discoverable and a GPU is present, the loop closes: Songe trains during idle time (its config defaults include a rank-64 LoRA at learning rate 5e-6, if you want the knobs — they live in <code>config.toml</code> in the data directory), evaluates the candidate against held-out recorded work, and only then swaps it in. <code>songe sleep</code> triggers learning now instead of waiting for idle; <code>songe undo</code> returns a model to its previous version; <code>songe models</code> toggles auto-dream per model. Those paths need real weights and a GPU, so they are described here from the CLI surface and config, not from a verified training run — treat any tutorial that claims otherwise on a CPU box with suspicion.</p>
+
+<h2 id="step-5-controls">Step 5 — The leash: pause, budget, forget<a class="anchor" href="#step-5-controls" aria-label="Link to section">#</a></h2>
+<p>A tool that records your agent sessions and retrains your model earns trust through its off switches. All of these were run:</p>
+<pre><code class="language-bash">songe pause     # ✓ Learning paused
+songe resume    # ✓ Learning resumed
+songe distill status</code></pre>
+<pre><code class="language-text">  State    off
+  Key      not set
+  Budget   $1.00 a night
+  Tonight  0 calls · $0.00</code></pre>
+<p>Pause stops learning without uninstalling or breaking the proxy; status then reads "Paused · Run songe resume to continue." Frontier distillation — the optional mode where a cloud model you choose helps teach the local one overnight — is off, keyless, and capped at $1.00 a night by default before you ever enable it. Two more controls complete the set: <code>songe forget</code> deletes recorded conversations while keeping learned versions, and <code>songe uninstall</code> removes Songe and restores agent settings. One boundary the project states plainly and worth repeating: Songe never runs your tools at night. It only reads what already happened.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/songe-local-model-proxy-record-learn-tutorial/img3.webp" alt="Diagram of Songe's controls: pause and resume, the distill budget, forget, and undo"><figcaption>The controls that keep overnight learning bounded. Diagram by AI Frontier Post.</figcaption></figure>
+
+<h2 id="alternatives">When to use this vs alternatives<a class="anchor" href="#alternatives" aria-label="Link to section">#</a></h2>
+<p>If you want your agent to remember facts, use a memory layer — that is retrieval, and it works today on any model, hosted or local. Songe is a different bet: changing the weights so the model itself anticipates your workflow, which only makes sense if you run a local model heavily, on hardware with a GPU, through an OpenAI-compatible agent. If you fine-tune by hand, Songe automates the data collection and the accept/reject gate, at the cost of alpha software between you and your model server. And if your model is hosted behind an API, none of this applies — there are no weights to train. The honest summary: the proxy-and-record half is verifiable and useful now as an audit trail of your agent sessions; the learning half is the reason to watch the project, and the reason to keep <code>songe pause</code> in reach while it matures.</p>
+
+<h2 id="takeaway">The takeaway<a class="anchor" href="#takeaway" aria-label="Link to section">#</a></h2>
+<p>Install Songe, run the doctor, connect your server with <code>songe init --show-diff</code>, point your agent at <code>http://127.0.0.1:7613/v1</code>, and send one request. Then check the two numbers that tell you the truth: the exchange count in <code>experience.sqlite3</code>, and whether <code>songe models</code> says learning is on or "forwarding only." If it forwards and records, you have the foundation working exactly as verified here. Whether the overnight adapter earns its keep is the experiment the next month of your own sessions will run — with a pause button, a budget cap, and a forget command if the answer is no.</p>
+
+<h2 id="sources">Sources<a class="anchor" href="#sources" aria-label="Link to section">#</a></h2>
+<ul>
+<li><a href="https://github.com/sous-labs/songe" rel="nofollow">sous-labs/songe on GitHub</a> — repository and README: install routes, supported servers and agents, GPU requirements; star count and creation date read December 16, 2026</li>
+<li><a href="https://pypi.org/project/songe/" rel="nofollow">songe on PyPI</a> — package verified at 0.1.0a17 in this tutorial</li>
+</ul>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="songe-local-model-proxy-record-learn-tutorial"></div><div class="comments" data-comments="songe-local-model-proxy-record-learn-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/omega-durable-agent-framework-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>Omega, hands-on: durable agent queue, file memory, approval gate</h3><div class="meta">December 16, 2026 &middot; 11 min read</div></a><a class="rel-card" href="/articles/givemotion-html-video-agent-check-render-tutorial/"><span class="chip">Tutorials</span><h3>givemotion, hands-on: HTML in, checked MP4 out</h3><div class="meta">December 15, 2026 &middot; 9 min read</div></a><a class="rel-card" href="/articles/continuous-batching-iteration-scheduling-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Build continuous batching from scratch — static vs iteration-level scheduling, measured</h3><div class="meta">December 16, 2026 &middot; 10 min read</div></a><a class="rel-card" href="/articles/rmsnorm-vs-layernorm-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>RMSNorm vs LayerNorm from scratch, measured</h3><div class="meta">December 16, 2026 &middot; 8 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Does Songe need a GPU?</h3><p>For training, yes: an NVIDIA or AMD GPU via PyTorch, or Apple Silicon via MLX. Without one, Songe proxies and records only — the mode verified in this tutorial — and says so in songe status rather than failing.</p><h3>Which model servers and agents work?</h3><p>Model servers: LM Studio, Ollama, vLLM, llama.cpp, and mlx-lm, with LM Studio on macOS and vLLM on Linux best tested. Agents: opencode and pi are configured by songe init; any OpenAI-compatible tool works by pointing it at http://127.0.0.1:7613/v1 yourself.</p><h3>Does Songe run my tools or send data to the cloud?</h3><p>No. Songe never runs your tools; it reads what already happened in recorded sessions, stored locally under a 2.0 GB default cap. Optional frontier distillation can call a cloud model you choose, but it is off by default and capped at $1.00 a night.</p><h3>How do I stop it or remove it?</h3><p>songe pause stops learning while the proxy keeps working; songe forget deletes recorded conversations and keeps learned versions; songe undo returns a model to its previous version; songe uninstall removes Songe and restores agent settings.</p></section>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
