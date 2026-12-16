@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Your GPU finishes early and waits: build continuous batching from scratch — static vs iteration-level scheduling, measured — AI Frontier Post</title>
+<meta name="description" content="Static batching puts only 31% of batch slots to real work when output lengths vary. This tutorial builds both schedulers in pure Python, measures continuous batching finishing 2.6x sooner, then adds the token budget and chunked prefill that decide who waits.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/continuous-batching-iteration-scheduling-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Your GPU finishes early and waits: build continuous batching from scratch — static vs iteration-level scheduling, measured">
+<meta property="og:description" content="Static batching puts only 31% of batch slots to real work when output lengths vary. This tutorial builds both schedulers in pure Python, measures continuous batching finishing 2.6x sooner, then adds the token budget and chunked prefill that decide who waits.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/continuous-batching-iteration-scheduling-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/continuous-batching-iteration-scheduling-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="720">
+<meta property="article:published_time" content="2026-12-16">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Your GPU finishes early and waits: build continuous batching from scratch \u2014 static vs iteration-level scheduling, measured", "description": "Static batching puts only 31% of batch slots to real work when output lengths vary. This tutorial builds both schedulers in pure Python, measures continuous batching finishing 2.6x sooner, then adds the token budget and chunked prefill that decide who waits.", "datePublished": "2026-12-16", "dateModified": "2026-12-16", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/continuous-batching-iteration-scheduling-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/continuous-batching-iteration-scheduling-from-scratch-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Your GPU finishes early and waits: build continuous batching from scratch — static vs iteration-level scheduling, measured</h1>
+<p class="lede">A serving engine that batches by request lets finished work block unfinished work: in our measured workload only 31.4% of batch slots do anything useful. Re-deciding the batch after every token — continuous batching — finishes the same work 2.6x sooner. Build both schedulers, measure them, then add chunked prefill.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 16, 2026 · 11 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Continuous batching (Orca, OSDI 2022) rebuilds the batch after every token: finished requests leave, waiting ones refill the slot. Measured here in pure Python on 64 mixed-length requests, batch 8: static batching 1,921 iterations at 31.4% slot use vs continuous 732 at 82.5%, mean latency 1,073.5 → 298.7 iterations. With uniform output lengths the advantage vanishes exactly (513 = 513), proving variance is the cause. A token budget with chunked prefill then trades time-to-first-token against streaming smoothness.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>Why now:</b> every frontier serving stack (vLLM, SGLang, TensorRT-LLM, TGI) runs this loop; tuning it is the main lever on inference cost and latency.</li><li><b>Measured:</b> static 1,921 iterations / 31.4% slot use vs continuous 732 / 82.5%; uniform-length control ties at 513.</li><li><b>Verified:</b> all code runs on Python 3.12.3, standard library only, no GPU or API key.</li><li><b>Honest limits:</b> simulator assumes equal iteration cost and no KV-memory limit — real gains depend on workload variance and memory.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/continuous-batching-iteration-scheduling-from-scratch-measured-tutorial/cover.webp" alt="Diagram comparing static and continuous batching: static slots sit padded to the longest request at 31% use over 1,921 iterations, continuous slots refill and pack at 83% use over 732 iterations"></figure>
+<div class="article-body">
+<p>Every modern LLM serving engine — vLLM, SGLang, TensorRT-LLM, Hugging Face TGI — runs the same core loop, and it is not the loop most people picture. The engine does not collect a batch of requests, generate all of their answers, and then collect the next batch. It decides who runs <em>again after every single token</em>. A request that finishes leaves immediately. A request that just arrived takes its slot on the next forward pass. That one scheduling decision, introduced as <strong>iteration-level scheduling</strong> by the Orca system at OSDI 2022 and now universally called <strong>continuous batching</strong>, is worth more throughput than most kernel optimizations combined.</p>
+<p>This tutorial builds both schedulers from scratch in pure Python — no GPU, no model, no dependencies — and measures them on the same workload. The headline result: with 64 requests of mixed output lengths in a batch of 8, static (request-level) batching needs <strong>1,921 iterations</strong> and puts only <strong>31.4%</strong> of its batch slots to real work, while continuous batching finishes in <strong>732 iterations</strong> at <strong>82.5%</strong> slot use — a 2.6× difference from scheduling alone, with identical total tokens generated. Then we add the second half of the modern scheduler, the <strong>token budget with chunked prefill</strong>, and measure the trade it makes between smooth streaming for existing users and time-to-first-token for new ones.</p>
+
+<h2 id="what-youll-need">What you'll need<a class="anchor" href="#what-youll-need" aria-label="Link to section">#</a></h2>
+<ul>
+<li><strong>Python 3.10 or newer.</strong> Standard library only — the whole tutorial is one file. Verified here on Python 3.12.3.</li>
+<li><strong>No GPU, no model weights, no API key.</strong> We simulate the scheduler, which is the part that decides throughput; the model itself is one forward pass per iteration.</li>
+<li><strong>About 20 minutes</strong> to run the experiments and vary the parameters.</li>
+<li>Background that helps but is not required: autoregressive generation produces one token per request per forward pass, and a <a href="/articles/kv-cache-pagedattention-serving/">KV cache</a> stores each request's past keys and values so that step stays cheap.</li>
+</ul>
+
+<h2 id="step-1-why-static-batching-wastes">Step 1: See why static batching wastes the GPU<a class="anchor" href="#step-1-why-static-batching-wastes" aria-label="Link to section">#</a></h2>
+<p>Batching exists because decode is memory-bound: generating one token requires reading essentially all of the model's weights from GPU memory, whether you generate it for one request or for thirty-two. Batching amortizes that weight read across requests. The naive way to batch — inherited from image classification, where every input costs the same — is <strong>request-level (static) batching</strong>: form a batch, run it until every member is done, return all results, form the next batch.</p>
+<p>Generation breaks the assumption static batching rests on: requests do not cost the same. One user asks for a one-line answer (8 tokens), the next wants an essay (240 tokens). In a static batch, the 8-token request finishes almost immediately — and then its slot sits padded and useless for the remaining 232 iterations, because the batch cannot change membership mid-flight. Its result is not even returned until the slowest member finishes. Meanwhile, new arrivals queue outside, unable to start, watching a GPU that is nominally "busy" while most of its slots compute padding.</p>
+<p>The waste is not a corner case; it is the normal case whenever output lengths vary, which is always. The fix Orca proposed is to shrink the unit of scheduling from the <em>request</em> to the <em>iteration</em>: after each forward pass, check who finished, return their results, admit waiting requests into the freed slots, and only then run the next pass. The batch becomes a live set, rebuilt every token.</p>
+
+<h2 id="step-2-build-both-schedulers">Step 2: Build both schedulers<a class="anchor" href="#step-2-build-both-schedulers" aria-label="Link to section">#</a></h2>
+<p>Save this as <code>continuous_batching.py</code>. A request is three numbers: when it arrives, and how many tokens it will generate. (In a real engine the engine does not know the output length in advance — it discovers it when the model emits an end-of-sequence token. The simulator knows it up front only so it can stop at the right iteration; neither scheduler uses the length to make decisions, which is exactly the constraint real schedulers work under.) The workload is 64 requests arriving four at a time, with output lengths cycling through a short/medium/long mix: 8, 120, 16, 64, 240, 12, 48, 96 tokens.</p>
+<pre><code class="language-python">from dataclasses import dataclass
+import statistics
+
+@dataclass
+class Req:
+    rid: int
+    arrival: int       # iteration when the request becomes available
+    out_len: int       # tokens it will generate
+    started_at: int = -1
+    done_at: int = -1
+
+LENGTHS = [8, 120, 16, 64, 240, 12, 48, 96]   # short / medium / long mix
+
+def workload(n=64, lengths=LENGTHS):
+    return [Req(i, arrival=i // 4, out_len=lengths[i % len(lengths)])
+            for i in range(n)]
+
+def run_static(reqs, batch_size=8):
+    """Request-level batching: a batch runs until its longest member ends."""
+    pending = sorted(reqs, key=lambda r: (r.arrival, r.rid))
+    t = 0
+    while pending:
+        avail = [r for r in pending if r.arrival &lt;= t]
+        if len(avail) &lt; batch_size and len(pending) &gt; len(avail):
+            t = min(r.arrival for r in pending if r.arrival &gt; t)
+            avail = [r for r in pending if r.arrival &lt;= t]
+        batch = avail[:batch_size]
+        for r in batch:
+            pending.remove(r)
+            r.started_at = t
+        t += max(r.out_len for r in batch)   # finished slots sit padded
+        for r in batch:
+            r.done_at = t                    # results return together
+    return t
+
+def run_continuous(reqs, batch_size=8):
+    """Iteration-level scheduling: rebuild the batch every iteration."""
+    pending = sorted(reqs, key=lambda r: (r.arrival, r.rid))
+    running = []                             # [req, tokens_done]
+    t = 0
+    while pending or running:
+        while pending and pending[0].arrival &lt;= t and len(running) &lt; batch_size:
+            r = pending.pop(0)
+            r.started_at = t
+            running.append([r, 0])
+        if not running:
+            t = pending[0].arrival
+            continue
+        t += 1                               # one forward pass, one token each
+        still = []
+        for r, done in running:
+            if done + 1 &gt;= r.out_len:
+                r.done_at = t                # leaves immediately
+            else:
+                still.append([r, done + 1])
+        running = still
+    return t
+
+def report(name, fn, reqs, batch_size=8):
+    makespan = fn(reqs, batch_size)
+    useful = sum(r.out_len for r in reqs)
+    lat = sorted(r.done_at - r.arrival for r in reqs)
+    print(f"{name:11s} makespan={makespan:5d}  slot-use={useful/(batch_size*makespan):.1%}  "
+          f"mean-latency={statistics.mean(lat):.1f}  p95={lat[int(.95*len(lat))-1]}")
+
+report("static",     run_static,     workload())
+report("continuous", run_continuous, workload())</code></pre>
+<p>Read the two loops against each other, because the entire idea is visible in the diff. <code>run_static</code> advances time by <code>max(out_len)</code> — the batch's duration is dictated by its slowest member, and every other slot's remaining time is waste. <code>run_continuous</code> advances time by exactly 1, then re-decides membership. Admission is first-come-first-served in both, matching Orca's scheduler; nothing here sorts by length or predicts anything.</p>
+
+<h2 id="step-3-measure">Step 3: Measure — and run the control experiment<a class="anchor" href="#step-3-measure" aria-label="Link to section">#</a></h2>
+<pre><code class="language-bash">python3 continuous_batching.py</code></pre>
+<pre><code class="language-text">static      makespan= 1921  slot-use=31.4%  mean-latency=1073.5  p95=1906
+continuous  makespan=  732  slot-use=82.5%  mean-latency=298.7  p95=575</code></pre>
+<p>Same 64 requests, same 4,832 output tokens, same batch size. Continuous batching finishes the workload in 732 iterations instead of 1,921 (2.62×), and mean request latency falls from 1,073.5 to 298.7 iterations (3.6×) — latency improves even more than throughput, because finished requests return immediately instead of waiting for their batch, and new requests start as soon as any slot frees instead of waiting for a whole batch boundary. Note that continuous slot use is 82.5%, not 100%: the workload's staggered arrivals and final tail leave some slots unfilled. That residual is arrival-limited, not scheduler-limited.</p>
+<p>Before trusting the gap, run the control: if the advantage really comes from <em>variance</em> in output length, it should vanish when every request is the same length. Add these lines and re-run:</p>
+<pre><code class="language-python">for bs in (4, 16, 32):
+    report(f"static b={bs}",     run_static,     workload(), bs)
+    report(f"continu. b={bs}",   run_continuous, workload(), bs)
+report("static 64s",     run_static,     workload(lengths=[64]))
+report("continuous 64s", run_continuous, workload(lengths=[64]))</code></pre>
+<pre><code class="language-text">static b=4  makespan= 2880  slot-use=41.9%  mean-latency=1492.5  p95=2626
+continu. b=4  makespan= 1312  slot-use=92.1%  mean-latency=594.0  p95=1110
+static b=16 makespan= 1201  slot-use=25.1%  mean-latency=713.5  p95=1186
+continu. b=16 makespan=  455  slot-use=66.4%  mean-latency=152.7  p95=319
+static b=32 makespan=  721  slot-use=20.9%  mean-latency=533.5  p95=710
+continu. b=32 makespan=  308  slot-use=49.0%  mean-latency=88.6  p95=240
+static 64s  makespan= 513  slot-use=99.8%  mean-latency=281.5  p95=498
+continuous 64s makespan= 513  slot-use=99.8%  mean-latency=281.0  p95=498</code></pre>
+<p>The control confirms the mechanism: with uniform 64-token outputs, both schedulers take exactly 513 iterations at 99.8% slot use. Static batching is only bad when lengths vary — and in production they always vary, because users, not schedulers, choose when a generation ends. The batch-size sweep carries a second lesson: enlarging the batch makes static batching <em>proportionally worse</em> (slot use falls from 41.9% at batch 4 to 20.9% at batch 32), because a bigger batch is more likely to contain one very long request that holds everyone hostage. Under continuous batching, bigger batches still help latency but with diminishing slot use in this workload, since arrivals (four per iteration) cannot keep 32 slots fed.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/continuous-batching-iteration-scheduling-from-scratch-measured-tutorial/img2.webp" alt="Bar chart of makespan by batch size: static batching needs 2,880, 1,921, 1,201 and 721 iterations at batch sizes 4, 8, 16 and 32, against 1,312, 732, 455 and 308 for continuous batching"><figcaption>Diagram by AI Frontier Post, from the simulator runs in this tutorial. Same 64-request workload at four batch sizes.</figcaption></figure>
+
+<h2 id="step-4-ragged-batch">Step 4: The catch — a ragged batch has to run on a GPU<a class="anchor" href="#step-4-ragged-batch" aria-label="Link to section">#</a></h2>
+<p>If iteration-level scheduling is this simple, why did it take until 2022? Because the simulator hides the hard part: executing the batch. At any iteration, the running set is <em>ragged</em> — one request is processing its 900-token prompt, another is generating token 40, a third token 2,000. Their tensors have different shapes and cannot be stacked into one rectangular <code>[batch, length, hidden]</code> tensor without the padding we just eliminated.</p>
+<p>Orca's second idea, <strong>selective batching</strong>, is what makes the ragged batch executable. Most transformer operations — the QKV and output projections, the MLP, layer norm — act on each token independently; they do not care which request a token belongs to. So the engine flattens all tokens from all requests in the iteration into one <code>[total_tokens, hidden]</code> matrix and runs those operations once, sharing each weight read across every token. Only attention is split per request, because each request must attend to its own KV cache and no one else's — and attention has no weights, so batching it would amortize nothing anyway. Every modern engine's execution model descends from this split, and it has a consequence that matters for the next step: once a batch is just a flat list of tokens, a prompt token and a decode token are interchangeable rows. The scheduler's real currency is not requests. It is <em>tokens per step</em>.</p>
+
+<h2 id="step-5-token-budget">Step 5: Add the token budget and chunked prefill<a class="anchor" href="#step-5-token-budget" aria-label="Link to section">#</a></h2>
+<p>That currency creates a new problem. Prefill — processing a new request's prompt — is compute-bound and large: a 4,096-token prompt is 4,096 rows in one step. Decode is memory-bound and tiny: one row per running request. If a long prompt joins a step unchunked, that step takes far longer than a decode step, and every user already streaming tokens feels a stall. The standard solution, implemented in vLLM as <code>max_num_batched_tokens</code> (default 2,048 in its <code>SchedulerConfig</code>, with <code>enable_chunked_prefill</code> on by default), is a <strong>token budget</strong> per step: running decoders claim their one token each first, and whatever budget remains is spent on a <em>chunk</em> of the waiting prompt. The prompt's prefill spreads across several steps; its first token arrives later, but nobody's stream hitches.</p>
+<p>Append this to your file. The cost model is stated and deliberately simple — a step costs a fixed weight-read term plus a per-token compute term — so treat the milliseconds as illustrative of the shape of the trade, not as a benchmark of any specific GPU:</p>
+<pre><code class="language-python"># Token budget + chunked prefill: 32 decoders, one 4,096-token prompt arrives.
+def step_ms(tokens):
+    return 8.0 + 0.015 * tokens     # fixed weight-read + per-token compute
+
+def prefill(prompt=4096, decoders=32, budget=None):
+    if budget is None:
+        chunks = [prompt]
+    else:
+        chunks, left = [], prompt
+        while left &gt; 0:
+            c = min(budget - decoders, left)   # decoders claim budget first
+            chunks.append(c)
+            left -= c
+    gaps = [step_ms(decoders + c) for c in chunks]
+    return max(gaps), len(chunks), sum(gaps)
+
+print(f"\ndecode-only step: {step_ms(32):.2f} ms")
+for budget in (None, 2048, 1024, 512, 256):
+    gap, steps, ttft = prefill(budget=budget)
+    label = "unchunked" if budget is None else f"budget={budget}"
+    print(f"{label:11s} worst-gap={gap:.2f} ms  steps={steps}  first-token={ttft:.1f} ms")</code></pre>
+<pre><code class="language-text">decode-only step: 8.48 ms
+unchunked   worst-gap=69.92 ms  steps=1  first-token=69.9 ms
+budget=2048 worst-gap=38.72 ms  steps=3  first-token=86.9 ms
+budget=1024 worst-gap=23.36 ms  steps=5  first-token=103.8 ms
+budget=512  worst-gap=15.68 ms  steps=9  first-token=137.8 ms
+budget=256  worst-gap=11.84 ms  steps=19  first-token=222.6 ms</code></pre>
+<p>Read the two columns as the two users competing for the same step. Unchunked, the new request gets its first token in 69.9 ms — and all 32 streaming users eat a 69.9 ms gap, more than 8× the normal 8.48 ms decode step. At a budget of 512, the worst gap falls to 15.68 ms (under 2× normal), while the new request's first token slips to 137.8 ms. There is no free parameter here, only a choice about who waits: the budget is a latency-allocation dial between time-to-first-token for arrivals and inter-token smoothness for everyone already generating. That is why serving engineers tune <code>max_num_batched_tokens</code> from their latency SLOs rather than from throughput benchmarks, and why a "throughput mode" that doubles the budget is a warning label, not a free upgrade.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/continuous-batching-iteration-scheduling-from-scratch-measured-tutorial/img3.webp" alt="Bar chart of the chunked-prefill trade: as the token budget falls from unchunked to 256, the worst decoder gap falls from 70 ms to 12 ms while time to first token rises from 70 ms to 223 ms"><figcaption>Diagram by AI Frontier Post, from the cost model in this tutorial: 32 decoders plus one 4,096-token prompt.</figcaption></figure>
+
+<h2 id="which-approach">Which approach should you use?<a class="anchor" href="#which-approach" aria-label="Link to section">#</a></h2>
+<ul>
+<li><strong>Serving more than one user, or any workload with varied output lengths:</strong> continuous batching, full stop. It is the default in vLLM, SGLang, TensorRT-LLM (as "in-flight batching") and TGI; if you are <a href="/articles/serve-model-vllm-tutorial/">deploying with vLLM</a>, you already have it — your job is tuning the token budget and <code>max_num_seqs</code>, not enabling the feature.</li>
+<li><strong>Offline batch inference with uniform, known output lengths</strong> (embedding-style jobs, fixed-length classification, scoring): static batching is fine and simpler, as the 64-token control shows — with no length variance there is no waste to reclaim.</li>
+<li><strong>Single-user local inference:</strong> batching of either kind is mostly irrelevant; your levers are quantization, speculative decoding, and KV-cache size.</li>
+<li><strong>Tuning the budget:</strong> start from the inter-token gap your users can tolerate, then check the time-to-first-token that budget implies for your longest prompts. Interactive chat usually wants a smaller budget; bulk document processing, where nobody streams, wants a large one.</li>
+</ul>
+<p>Two honest limits of the simulator. First, it assumes an iteration costs the same regardless of how many requests are running, which flatters large batches: on real hardware a decode step slows as the batch (and its KV-cache reads) grows, so the measured 2.62× is an upper bound for this workload shape, not a promise — Orca's own evaluation reported up to 36.9× throughput over FasterTransformer on GPT-3 175B at matched latency, on workloads where static waste was far more extreme. Second, the simulator has no memory limit: a real scheduler also cannot admit a request whose KV cache will not fit, which is the constraint <a href="/articles/kv-cache-pagedattention-serving/">PagedAttention</a> exists to relax. Scheduling decides <em>when</em> requests run; memory decides <em>how many</em> can.</p>
+
+<h2 id="takeaway">The takeaway<a class="anchor" href="#takeaway" aria-label="Link to section">#</a></h2>
+<p>Continuous batching is a scheduling insight, not a kernel: the moment you re-decide batch membership after every token instead of after every request, finished work stops blocking unfinished work, and the waste that output-length variance creates mostly disappears — 31.4% slot use becomes 82.5% in our measured workload, and mean latency falls 3.6×. Selective batching makes that ragged, ever-changing batch executable on a GPU, and the token budget with chunked prefill decides how each step's tokens are split between new prompts and ongoing generation. When you next tune a serving engine, you are not tuning a model. You are tuning these three decisions — and now you have a simulator that shows what each one costs.</p>
+<p>Sources: <a href="https://infra.pidoku.co.in/inference-engineering/landmark-papers/07-orca/" rel="nofollow">Orca (OSDI 2022), explained — iteration-level scheduling and selective batching</a>; <a href="https://docs.vllm.ai/en/v0.24.0/api/vllm/config/scheduler/" rel="nofollow">vLLM SchedulerConfig reference — max_num_batched_tokens, max_num_seqs, enable_chunked_prefill</a>; <a href="https://ar5iv.labs.arxiv.org/html/2309.06180" rel="nofollow">Efficient Memory Management for Large Language Model Serving with PagedAttention (SOSP 2023)</a>; <a href="https://huggingface.co/docs/transformers/v4.48.1/kv_cache" rel="nofollow">Hugging Face Transformers — KV cache best practices</a>.</p>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="continuous-batching-iteration-scheduling-from-scratch-measured-tutorial"></div><div class="comments" data-comments="continuous-batching-iteration-scheduling-from-scratch-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/kv-cache-pagedattention-serving/"><span class="chip">Tutorials</span><h3>KV caches and PagedAttention: the memory engineering behind fast serving</h3><div class="meta">August 2, 2026 &middot; 8 min read</div></a><a class="rel-card" href="/articles/serve-model-vllm-tutorial/"><span class="chip">Tutorials</span><h3>Serve an open model with vLLM: a deployment tutorial</h3><div class="meta">July 14, 2026 &middot; 9 min read</div></a><a class="rel-card" href="/articles/grouped-query-attention-gqa-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Share the KV heads, keep the quality: grouped-query attention (GQA) from scratch, measured end to end</h3><div class="meta">December 15, 2026 &middot; 9 min read</div></a><a class="rel-card" href="/articles/flash-attention-online-softmax-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>FlashAttention is not an approximation: build online-softmax tiling from scratch and prove it exact</h3><div class="meta">December 14, 2026 &middot; 14 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Is continuous batching the same as iteration-level scheduling?</h3><p>Yes. Orca (OSDI 2022) introduced the idea as iteration-level scheduling; continuous batching is the name that stuck, and TensorRT-LLM calls the same loop in-flight batching. All three mean: re-decide batch membership after every forward pass.</p><h3>Do I need to enable continuous batching in vLLM?</h3><p>No — it is how the vLLM scheduler works by default. What you tune is the token budget (max_num_batched_tokens, default 2,048 in SchedulerConfig), the maximum running sequences (max_num_seqs), and chunked prefill, which is on by default for generative models.</p><h3>Why did the uniform-length control tie at 513 iterations?</h3><p>Because static batching only wastes slots when output lengths vary. If every request generates exactly 64 tokens, no slot ever sits padded, so there is nothing for continuous batching to reclaim. Production workloads always vary, which is where the measured 2.6x comes from.</p></section>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
