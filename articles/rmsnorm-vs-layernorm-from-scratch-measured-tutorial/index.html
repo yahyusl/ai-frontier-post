@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Delete the mean: build RMSNorm from scratch and measure it against LayerNorm — AI Frontier Post</title>
+<meta name="description" content="Every modern open LLM — Llama, Qwen, Mistral, DeepSeek — normalizes with RMSNorm, not the LayerNorm from the original Transformer. The change is one deletion: drop the mean subtraction and the bias, keep only re-scaling by the root mean square. We build both in NumPy, prove which invariances survive, measure the speed gap, check the gradient numerically, and show the fp16 overflow that bites naive implementations.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/rmsnorm-vs-layernorm-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Delete the mean: build RMSNorm from scratch and measure it against LayerNorm">
+<meta property="og:description" content="Every modern open LLM — Llama, Qwen, Mistral, DeepSeek — normalizes with RMSNorm, not the LayerNorm from the original Transformer. The change is one deletion: drop the mean subtraction and the bias, keep only re-scaling by the root mean square. We build both in NumPy, prove which invariances survive, measure the speed gap, check the gradient numerically, and show the fp16 overflow that bites naive implementations.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/rmsnorm-vs-layernorm-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/rmsnorm-vs-layernorm-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-16">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Delete the mean: build RMSNorm from scratch and measure it against LayerNorm", "description": "Every modern open LLM — Llama, Qwen, Mistral, DeepSeek — normalizes with RMSNorm, not the LayerNorm from the original Transformer. The change is one deletion: drop the mean subtraction and the bias, keep only re-scaling by the root mean square. We build both in NumPy, prove which invariances survive, measure the speed gap, check the gradient numerically, and show the fp16 overflow that bites naive implementations.", "datePublished": "2026-12-16", "dateModified": "2026-12-16", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/rmsnorm-vs-layernorm-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/rmsnorm-vs-layernorm-from-scratch-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Delete the mean: build RMSNorm from scratch and measure it against LayerNorm</h1>
+<p class="lede">Every modern open LLM — Llama, Qwen, Mistral, DeepSeek — normalizes with RMSNorm, not the LayerNorm from the original Transformer. The change is one deletion: drop the mean subtraction and the bias, keep only re-scaling by the root mean square. We build both in NumPy, prove which invariances survive, measure the speed gap, check the gradient numerically, and show the fp16 overflow that bites naive implementations.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 16, 2026 · 11 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> RMSNorm = x / sqrt(mean(x²)+ε) · γ — LayerNorm with the mean subtraction and bias deleted. Measured here: output RMS exactly 1.000000 with mean left free, scale invariance intact, shift invariance gone, half the parameters, ~2× faster unfused. Zhang &amp; Sennrich (2019) showed comparable quality at 7–64% less running time; it is now the default in Llama, Qwen, Mistral and DeepSeek.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> LayerNorm and RMSNorm in NumPy, invariance tests, a timing benchmark, a finite-difference gradient check, and a pre-norm vs post-norm residual stack.</li><li><b>Verified here:</b> every Python block run on Python 3.12 / NumPy 1.26.4; all figures are actual outputs.</li><li><b>Honest limits:</b> timings are unfused CPU NumPy — fused GPU kernels shrink the gap. Quality-at-scale claims are cited from the paper.</li><li><b>Cost:</b> free. No GPU, no API key.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/rmsnorm-vs-layernorm-from-scratch-measured-tutorial/cover.webp" alt="Bar chart of unfused NumPy CPU timing: at 32x1024x4096 LayerNorm 928 ms vs RMSNorm 381 ms; at 64x512x8192 LayerNorm 1083 ms vs RMSNorm 561 ms"><figcaption>Chart created for this tutorial from its own measurements: unfused NumPy timing, LayerNorm vs RMSNorm. Fused GPU kernels narrow this gap.</figcaption></figure>
+<div class="article-body">
+<p>Open the config of almost any open-weight language model and look for the normalization setting. You will not find the LayerNorm from the 2017 Transformer. You will find <code>rms_norm_eps: 1e-06</code> (or <code>1e-05</code>) — RMSNorm, the normalizer Biao Zhang and Rico Sennrich proposed at NeurIPS 2019 by asking a subtraction question: of the two things LayerNorm does, which one is actually load-bearing? Their answer — the re-centering is dispensable, only the re-scaling matters — deleted the mean, deleted the bias, and quietly became the default in Llama, Qwen, Mistral, DeepSeek and nearly every model since.</p>
+<p>This tutorial builds both normalizers from scratch in NumPy, proves exactly which invariances RMSNorm keeps and which it gives up, measures the speed difference honestly (including why our number is bigger than what you will see on a GPU), verifies the backward pass against finite differences, and walks through the three implementation traps that actually bite people: epsilon defaults that silently differ from your checkpoint, fp16 squaring that overflows to infinity, and outlier dimensions that crush everything else. Every number below is output from code in this article, run on Python 3.12 with NumPy 1.26.4.</p>
+
+<h2 id="what-you-need">What you'll need</h2>
+<ul>
+<li><strong>Python 3.10+</strong> with NumPy (<code>pip install numpy</code>). That is the whole stack — no GPU, no API key, no downloads.</li>
+<li><strong>Optional:</strong> PyTorch 2.4+ if you want to compare against the built-in <code>torch.nn.RMSNorm</code> in Step 7. The tutorial does not require it.</li>
+<li><strong>Background:</strong> you know what a transformer's residual stream is. Everything about normalization itself is built here.</li>
+</ul>
+
+<h2 id="step-1">Step 1: What LayerNorm actually does — two operations, not one</h2>
+<p>LayerNorm takes one token's hidden vector <code>x</code> of width <code>d</code> and does two conceptually separate things. First it <em>re-centers</em>: subtract the mean μ of the features. Then it <em>re-scales</em>: divide by the standard deviation σ. A learned gain γ and bias β per feature then let the model undo the normalization where it wants to:</p>
+<pre><code class="language-text">LayerNorm(x)_i = (x_i − μ) / sqrt(σ² + ε) · γ_i + β_i
+μ = mean(x),  σ² = mean((x − μ)²)</code></pre>
+<p>Each operation buys an invariance. Re-centering makes the output unchanged if you add a constant to every feature (shift invariance). Re-scaling makes it unchanged if you multiply every feature by a positive constant (scale invariance). Zhang and Sennrich's hypothesis was that only the second invariance is doing real work for training stability — the first is ceremony. If they are right, you can delete the mean subtraction, the bias, and one of the two reductions over the feature axis, and lose nothing.</p>
+
+<h2 id="step-2">Step 2: Delete the mean — RMSNorm</h2>
+<p>RMSNorm normalizes by the root mean square of the features alone:</p>
+<pre><code class="language-text">RMSNorm(x)_i = x_i / sqrt(mean(x²) + ε) · γ_i</code></pre>
+<p>Three deletions, each with a consequence you can measure. The mean μ is gone, so there is one reduction over the feature axis instead of two. The subtraction <code>x_i − μ</code> is gone, so there is one fewer pointwise operation per element. And the bias β is gone, so the layer has <code>d</code> parameters instead of <code>2d</code> — at width 4,096 that is 4,096 parameters instead of 8,192 per norm, and a transformer has two norms per block plus a final one. Geometrically, RMSNorm projects each token vector onto a sphere of radius sqrt(d) (before the gain): it fixes the vector's length and leaves its direction — including its mean — alone.</p>
+<p>The paper's experiments across machine translation, reading comprehension, image captioning and classification found comparable quality to LayerNorm with end-to-end running time reduced by 7% to 64% depending on the model. The wide range is the tell: how much you save depends on what fraction of your step the norm was in the first place. We will measure our own version of that in Step 5.</p>
+
+<h2 id="step-3">Step 3: Build both in NumPy and check the output statistics</h2>
+<pre><code class="language-python">import numpy as np
+
+def layernorm(x, g, b, eps=1e-5):
+    mu = x.mean(-1, keepdims=True)
+    var = x.var(-1, keepdims=True)
+    return (x - mu) / np.sqrt(var + eps) * g + b
+
+def rmsnorm(x, g, eps=1e-6):
+    return x / np.sqrt((x * x).mean(-1, keepdims=True) + eps) * g
+
+rng = np.random.default_rng(0)
+d = 4096
+g, b = np.ones(d), np.zeros(d)
+x = rng.standard_normal((8, d)) * 3 + 1.5   # mean 1.5, std 3
+
+ln, rn = layernorm(x, g, b), rmsnorm(x, g)
+print("LN mean %.2e var %.6f" % (ln.mean(), ln.var()))
+print("RN mean %.6f rms %.6f" % (rn.mean(), np.sqrt((rn**2).mean())))</code></pre>
+<p>Run it and you get:</p>
+<pre><code class="language-text">LN mean 9.05e-18 var 0.999999
+RN mean 0.450635 rms 1.000000</code></pre>
+<p>Read those two lines carefully, because they are the whole design in miniature. LayerNorm's output has mean zero and variance one — both invariances enforced. RMSNorm's output has RMS exactly 1.000000, but its mean is 0.451, not zero: the input's offset (mean 1.5 against a std of 3) survives, scaled down but present. RMSNorm does not promise you a centered vector. It promises you a vector of known length. Everything downstream — the attention and feed-forward blocks — is trained knowing that, which is why you cannot swap one normalizer for the other in a trained checkpoint and expect it to work.</p>
+
+<h2 id="step-4">Step 4: Prove which invariances survive</h2>
+<p>Now test the two invariances directly. Scale the input by 10, then shift it by +5, and measure the largest change in output:</p>
+<pre><code class="language-python">print("scale x10: LN diff %.2e RN diff %.2e" % (
+    np.abs(layernorm(x*10, g, b) - ln).max(),
+    np.abs(rmsnorm(x*10, g) - rn).max()))
+print("shift +5:  LN diff %.2e RN diff %.2e" % (
+    np.abs(layernorm(x+5, g, b) - ln).max(),
+    np.abs(rmsnorm(x+5, g) - rn).max()))</code></pre>
+<pre><code class="language-text">scale x10: LN diff 2.46e-06 RN diff 1.76e-07
+shift +5:  LN diff 8.88e-16 RN diff 2.59e+00</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/rmsnorm-vs-layernorm-from-scratch-measured-tutorial/img2.webp" alt="Log-scale bar chart of maximum output change: scaling input by 10 changes LayerNorm by 2.46e-6 and RMSNorm by 1.76e-7; shifting input by +5 changes LayerNorm by 8.88e-16 and RMSNorm by 2.59"><figcaption>Chart created for this tutorial from its own measurements: both normalizers are scale-invariant; only LayerNorm is shift-invariant.</figcaption></figure>
+<p>Scale invariance survives in both — the residual differences around 1e-6 are just the epsilon term becoming relatively smaller. Shift invariance is gone in RMSNorm, exactly as designed: adding 5 to every feature changes its output by up to 2.59, which on an output of RMS 1 is enormous. This is the bet Zhang and Sennrich made — that a network with residual connections and learned gains does not need shift invariance — and six years of frontier models are the evidence they were right. It is also why RMSNorm pairs naturally with the bias-free design of modern LLMs: once you stop re-centering, additive biases elsewhere stop earning their keep too.</p>
+
+<h2 id="step-5">Step 5: Measure the speed — and be honest about the number</h2>
+<pre><code class="language-python">import time
+for shape in [(32, 1024, 4096), (64, 512, 8192)]:
+    X = rng.standard_normal(shape).astype(np.float32)
+    gg = np.ones(shape[-1], dtype=np.float32)
+    bb = np.zeros(shape[-1], dtype=np.float32)
+    for name, f in [("LN", lambda: layernorm(X, gg, bb)),
+                    ("RN", lambda: rmsnorm(X, gg))]:
+        f()
+        t0 = time.perf_counter()
+        for _ in range(20): f()
+        print(shape, name, "%.1f ms" % ((time.perf_counter()-t0)/20*1000))</code></pre>
+<pre><code class="language-text">(32, 1024, 4096) LN 927.7 ms
+(32, 1024, 4096) RN 380.7 ms
+(64, 512, 8192)  LN 1083.3 ms
+(64, 512, 8192)  RN 560.5 ms</code></pre>
+<p>Unfused NumPy on CPU, RMSNorm is roughly 1.9–2.4× faster, because every operation in the LayerNorm expression is a separate pass over memory: mean, subtract, square, mean, divide, multiply, add. Deleting operations deletes passes. Do not expect 2.4× on a GPU. Fused kernels (PyTorch's, Transformer Engine's, cuDNN's) do the whole norm in one pass over the data either way, so the saving shrinks to the arithmetic difference inside a memory-bound kernel — which is why the paper's end-to-end figure is 7–64% of <em>total step time</em> on 2019 models, and why on a modern LLM, where norms are a small slice of a step dominated by matmuls, RMSNorm's speed is a minor reason for its adoption. The major reasons are the ones from Steps 3–4: it is simpler, it has half the parameters, and empirically it trains just as well. Simplicity compounds — one less statistic to keep consistent across tensor-parallel shards, one less bias to quantize.</p>
+
+<h2 id="step-6">Step 6: Verify the backward pass numerically</h2>
+<p>If you ever write a custom kernel or a framework-free training loop, you need the gradient. For <code>y = x/r · γ</code> with <code>r = sqrt(mean(x²)+ε)</code>, the gradient with respect to <code>x</code> is:</p>
+<pre><code class="language-text">dx = dy·γ/r − x · mean(x · dy·γ) / r³</code></pre>
+<p>The second term is the interesting one: it projects the gradient so that it has no component along <code>x</code> itself, which must be true for any scale-invariant function — pushing <code>x</code> along its own direction only rescales it, and the output does not change. Verify it against finite differences before trusting it:</p>
+<pre><code class="language-python">x3 = rng.standard_normal(8); gg = rng.standard_normal(8); eps = 1e-6
+def f(xx): return (rmsnorm(xx, gg, eps) * np.arange(1, 9)).sum()
+num = np.array([(f(x3 + np.eye(8)[i]*1e-6) - f(x3 - np.eye(8)[i]*1e-6)) / 2e-6
+                for i in range(8)])
+r = np.sqrt((x3**2).mean() + eps); dy = np.arange(1, 9) * gg
+ana = dy/r - x3 * (x3*dy).mean() / r**3
+print("grad max err %.2e" % np.abs(num - ana).max())   # 1.55e-09</code></pre>
+<p>Agreement to 1.55e-09 — the formula is right. Note what is absent compared with LayerNorm's backward: no mean-subtraction term. The same deletion simplifies forward, backward, and kernel alike.</p>
+
+<h2 id="step-7">Step 7: The three traps that actually bite</h2>
+<p><strong>Trap 1 — epsilon defaults.</strong> Checkpoints are trained with a specific eps, commonly 1e-5 or 1e-6, recorded in the config as <code>rms_norm_eps</code>. PyTorch's built-in <code>torch.nn.RMSNorm(normalized_shape, eps=None, elementwise_affine=True)</code> (available since PyTorch 2.4) does <em>not</em> default to either: with <code>eps=None</code> it uses the machine epsilon of the compute type, about 1.19e-07 for fp32. The difference is negligible for well-scaled activations and real for near-zero ones. When loading a checkpoint, pass the config's eps explicitly; never inherit the default.</p>
+<p><strong>Trap 2 — fp16 squaring overflows.</strong> RMSNorm squares the input. In fp16, any feature above about 256 squares past the fp16 maximum of 65,504 and becomes infinity:</p>
+<pre><code class="language-python">xh = (rng.standard_normal((4, 4096)) * 300).astype(np.float16)
+print(np.isfinite((xh*xh).mean(-1)).all())        # False — all inf
+xf = xh.astype(np.float32)
+print(np.sqrt((xf*xf).mean(-1)))                  # [303.3 296.1 302.4 299.9]</code></pre>
+<p>This is why reference implementations upcast to float32 for the reduction and cast back after: <code>x.float()</code>, compute, multiply by the gain, cast to the input dtype. If your hand-rolled RMSNorm produces NaNs in half precision while the framework's does not, this is almost certainly why.</p>
+<p><strong>Trap 3 — outlier dimensions crush the rest, in both norms.</strong> Put one feature at 100 in an otherwise standard-normal 4,096-wide vector and both normalizers produce a maximum of about 53.9 with the median feature squeezed to roughly 0.36:</p>
+<pre><code class="language-text">outlier LN max 53.861 median|x| 0.3570
+outlier RN max 53.870 median|x| 0.3592</code></pre>
+<p>Neither norm protects you from activation outliers — that is a quantization problem (per-channel scales, outlier-aware schemes), not a normalization choice. Do not switch normalizers hoping to fix it.</p>
+
+<h2 id="step-8">Step 8: Placement — pre-norm vs post-norm</h2>
+<p>Which norm you use matters less than where you put it. Modern LLMs use <em>pre-norm</em>: normalize inside the residual branch, <code>h = h + block(RMSNorm(h))</code>, leaving the residual stream itself unnormalized, with one final RMSNorm before the output head. The original Transformer used post-norm. A 48-layer toy residual stack shows the trade:</p>
+<pre><code class="language-python">def stack(mode, L=48, d=512):
+    h = rng.standard_normal((16, d)) * 0.5
+    for _ in range(L):
+        W = rng.standard_normal((d, d)) / np.sqrt(d)
+        if mode == 'pre':  h = h + np.tanh(rmsnorm(h, np.ones(d)) @ W)
+        elif mode == 'post': h = rmsnorm(h + np.tanh(h @ W), np.ones(d))
+        else: h = h + np.tanh(h @ W)
+    return np.sqrt((h**2).mean())
+
+for m in ['none', 'pre', 'post']:
+    print(m, "final RMS %.2f" % stack(m))</code></pre>
+<pre><code class="language-text">none final RMS 5.88
+pre  final RMS 4.39
+post final RMS 1.00</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/rmsnorm-vs-layernorm-from-scratch-measured-tutorial/img3.webp" alt="Bar chart of final activation RMS after 48 residual layers: no norm 5.88, pre-norm RMSNorm 4.39, post-norm RMSNorm 1.00"><figcaption>Chart created for this tutorial from its own measurements: post-norm pins the stream to RMS 1; pre-norm lets it grow but keeps every block's input normalized.</figcaption></figure>
+<p>Post-norm pins the stream to exactly RMS 1.00 — tidy, but every gradient must pass through 48 normalizers, which is why post-norm transformers historically needed careful warmup. Pre-norm lets the stream grow (4.39 here, versus 5.88 with no norm at all) while guaranteeing each block <em>sees</em> a normalized input, and gives gradients a clean identity path down the residual stream. That combination — RMSNorm, pre-norm placement, bias-free blocks — is the standard modern recipe, and now you have measured each ingredient separately.</p>
+
+<h2 id="which">Which approach should you use?</h2>
+<ul>
+<li><strong>Building or training a transformer?</strong> RMSNorm, pre-norm, eps 1e-6 (or match the family you are imitating), gain only, no bias. This is the settled default; deviating needs a reason.</li>
+<li><strong>Loading a checkpoint?</strong> Match its config exactly — normalizer type, eps, and whether the gain is stored as γ or as (1+γ) in zero-centered variants. A mismatch runs fine and degrades silently.</li>
+<li><strong>Writing a custom kernel?</strong> One reduction, float32 accumulation, eps inside the square root, and the projection term in the backward pass. Verify against finite differences (Step 6) before benchmarking.</li>
+<li><strong>Small MLP or non-transformer model?</strong> Either norm works; LayerNorm's shift invariance can help when input offsets carry no meaning, e.g. unnormalized tabular features. The RMSNorm advantage is mostly architectural simplicity at scale.</li>
+</ul>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>RMSNorm is LayerNorm with the mean deleted — and the deletion is the discovery. Measured here: output RMS exactly 1 with the mean left free (0.451 on offset input), scale invariance intact (1.76e-07), shift invariance gone (2.59), half the parameters, 1.9–2.4× faster unfused, a backward pass with one fewer term that checks out to 1.55e-09. Zhang and Sennrich bet in 2019 that re-centering was ceremony; every frontier open model since has taken that bet. Build it once by hand, respect the eps and the fp32 upcast, and the <code>rms_norm_eps</code> line in every config you read will stop being boilerplate and start being a design decision you understand.</p>
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="rmsnorm-vs-layernorm-from-scratch-measured-tutorial"></div><div class="comments" data-comments="rmsnorm-vs-layernorm-from-scratch-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/swiglu-gated-ffn-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>The gate is the point: build SwiGLU from scratch and measure it against ReLU and GELU at equal parameters</h3><div class="meta">December 15, 2026 &middot; Tutorials</div></a><a class="rel-card" href="/articles/grouped-query-attention-gqa-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Share the KV heads, keep the quality: grouped-query attention (GQA) from scratch, measured end to end</h3><div class="meta">December 15, 2026 &middot; Tutorials</div></a><a class="rel-card" href="/articles/rope-rotary-position-embedding-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Position is a rotation: build RoPE from scratch and prove attention only sees distance</h3><div class="meta">December 14, 2026 &middot; Tutorials</div></a><a class="rel-card" href="/articles/flash-attention-online-softmax-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>FlashAttention is not an approximation: build online-softmax tiling from scratch and prove it exact</h3><div class="meta">December 14, 2026 &middot; Tutorials</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>What is RMSNorm in one formula?</h3><p>RMSNorm(x)_i = x_i / sqrt(mean(x²) + ε) · γ_i. It divides each feature by the root mean square of the vector and applies a learned per-feature gain. Unlike LayerNorm it does not subtract the mean and has no bias term.</p><h3>Why did RMSNorm replace LayerNorm in LLMs?</h3><p>Zhang and Sennrich (NeurIPS 2019) showed the re-centering step of LayerNorm is dispensable: RMSNorm matched quality while cutting running time 7–64% across their models. It is simpler (one reduction instead of two), has half the parameters, and pairs with bias-free, pre-norm architectures — so Llama, Qwen, Mistral, DeepSeek and most open models adopted it.</p><h3>What eps should I use?</h3><p>Match your checkpoint's config (rms_norm_eps, commonly 1e-5 or 1e-6). PyTorch's torch.nn.RMSNorm defaults eps=None to machine epsilon (~1.19e-07 for fp32), which is not the same as either — pass eps explicitly when loading weights.</p><h3>Why does my hand-rolled RMSNorm NaN in fp16?</h3><p>It squares the input; features above ~256 overflow fp16 when squared. Upcast to float32 for the reduction, then cast back — that is what reference implementations do.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li>Zhang &amp; Sennrich, Root Mean Square Layer Normalization (NeurIPS 2019) — the re-centering hypothesis, RMSNorm definition, 7–64% running-time reduction. <a href="http://arxiv.org/abs/1910.07467" rel="nofollow">arxiv.org</a></li><li>PyTorch documentation, torch.nn.RMSNorm — signature, eps=None machine-epsilon default, elementwise_affine gain. <a href="https://docs.pytorch.org/docs/2.4/generated/torch.nn.modules.normalization.RMSNorm.html" rel="nofollow">docs.pytorch.org</a></li></ul></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
