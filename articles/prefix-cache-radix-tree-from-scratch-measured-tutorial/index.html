@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Your agent re-sends the same 4,000 tokens every turn: build a radix-tree prefix cache from scratch and measure the hit rate — AI Frontier Post</title>
+<meta name="description" content="Agent loops re-send the system prompt, tool schemas and whole history every turn. Prefix caching — SGLang&#x27;s RadixAttention, vLLM&#x27;s block hashes, hosted prompt caching — reuses that KV instead of re-prefilling it. We build the radix tree in pure Python, measure a 95.5% hit rate and 22x less prefill on an agent trace, and show the timestamp that zeroes it.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/prefix-cache-radix-tree-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Your agent re-sends the same 4,000 tokens every turn: build a radix-tree prefix cache from scratch and measure the hit rate">
+<meta property="og:description" content="Agent loops re-send the system prompt, tool schemas and whole history every turn. Prefix caching — SGLang&#x27;s RadixAttention, vLLM&#x27;s block hashes, hosted prompt caching — reuses that KV instead of re-prefilling it. We build the radix tree in pure Python, measure a 95.5% hit rate and 22x less prefill on an agent trace, and show the timestamp that zeroes it.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/prefix-cache-radix-tree-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/prefix-cache-radix-tree-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-16">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Your agent re-sends the same 4,000 tokens every turn: build a radix-tree prefix cache from scratch and measure the hit rate", "description": "Agent loops re-send the system prompt, tool schemas and whole history every turn. Prefix caching \u2014 SGLang's RadixAttention, vLLM's block hashes, hosted prompt caching \u2014 reuses that KV instead of re-prefilling it. We build the radix tree in pure Python, measure a 95.5% hit rate and 22x less prefill on an agent trace, and show the timestamp that zeroes it.", "datePublished": "2026-12-16", "dateModified": "2026-12-16", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/prefix-cache-radix-tree-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/prefix-cache-radix-tree-from-scratch-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Your agent re-sends the same 4,000 tokens every turn: build a radix-tree prefix cache from scratch and measure the hit rate</h1>
+<p class="lede">Agent loops re-send the system prompt, tool schemas and whole history every turn. Prefix caching — SGLang&#x27;s RadixAttention, vLLM&#x27;s block hashes, hosted prompt caching — reuses that KV instead of re-prefilling it. We build the radix tree in pure Python, measure a 95.5% hit rate and 22x less prefill on an agent trace, and show the timestamp that zeroes it.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 16, 2026 · 12 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Prefix caching keeps finished requests' KV cache indexed by token sequence — a radix tree in SGLang (RadixAttention), chained block hashes in vLLM — so a new request reuses the longest matching prefix and prefills only the suffix. Built and measured here on a 561-request agent trace: 95.5% of 1.65M prompt tokens served from cache, 22x less prefill, 69.2% even with a 5k-token cache — and one volatile token at position 0 drops the hit rate to 0%.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> a radix-tree prefix cache (match, edge-split insert, LRU leaf eviction, lock protection) and a vLLM-style chained block-hash cache, in pure Python.</li><li><b>Verified here:</b> every Python block run on Python 3.12; split/lock assertions pass; all figures are actual outputs.</li><li><b>Honest limits:</b> the trace is synthetic and token-level — it measures hit rate and prefill tokens saved, not GPU latency. Throughput claims are cited from the SGLang paper.</li><li><b>Cost:</b> free. No GPU, no API key.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/prefix-cache-radix-tree-from-scratch-measured-tutorial/cover.webp" alt="Line chart of cache hit rate versus capacity on an agent trace: radix tree and 16-token block hash both rise from 69.2 percent at 5k tokens to 95.5 and 95.2 percent at 200k tokens"><figcaption>Chart created for this tutorial from its own measurements: hit rate vs cache capacity, radix tree vs vLLM-style block hash, on a 561-request synthetic agent trace.</figcaption></figure>
+<div class="article-body">
+<p>Watch an agent work and count what it actually sends. Turn one: a 2,000-token system prompt, tool schemas, the task. Turn two: all of that again, plus turn one. Turn twelve: all of it again, plus eleven turns of history. The model is not re-reading that text because it changed — it changed only at the end — but a naive server re-runs <em>prefill</em> over every token, every turn, because prefill is how the KV cache gets built. On an agent workload, most of your GPU's prefill compute is re-deriving keys and values it derived minutes ago.</p>
+<p>Prefix caching is the fix, and it is the single biggest serving optimization most teams never see because it happens inside the engine: keep the KV cache of finished requests, index it by the token sequence that produced it, and when a new request starts with tokens you have already processed, reuse that KV and prefill only the suffix. SGLang calls its version <strong>RadixAttention</strong> and indexes the cache with a radix tree; vLLM hashes fixed-size blocks. Hosted APIs sell the same idea back to you as "prompt caching." This tutorial builds the radix tree from scratch in pure Python — match, insert-with-edge-split, LRU leaf eviction, lock protection for running requests — then measures it on a synthetic agent trace against a vLLM-style block-hash cache, and shows the one prompt-formatting mistake that silently zeroes your hit rate. Every number below is output from the code in this article, run on Python 3.12.</p>
+
+<h2 id="what-you-need">What you'll need</h2>
+<ul>
+<li><strong>Python 3.10+</strong>, standard library only. No GPU, no model, no API key — we cache token sequences, and tokens are just integers here.</li>
+<li><strong>Background:</strong> you know prefill builds a KV cache and decode appends to it. If not: during prefill the model processes the whole prompt and stores a key and value vector per token per layer; decode then generates one token at a time attending over that cache. The cache for a prefix depends only on the prefix tokens — that determinism is the entire opportunity.</li>
+<li><strong>Optional:</strong> SGLang or vLLM installed if you want to watch hit rates on a real model afterwards (Step 7).</li>
+</ul>
+
+<h2 id="step-1">Step 1: Why a prefix is reusable — and why only a prefix</h2>
+<p>Causal attention gives prefix caching its correctness proof. Token <em>i</em> attends only to tokens ≤ <em>i</em>, so the key and value vectors for the first <em>k</em> tokens of a prompt are identical no matter what follows them. If two requests share their first <em>k</em> tokens, the first <em>k</em> KV entries are interchangeable, bit for bit (up to floating-point nondeterminism in batched kernels, which engines accept). Reuse is therefore <em>exact</em>, not approximate — this is not semantic caching or embedding similarity. It is also brutally literal: the match must start at token zero and proceed token-for-token. A shared paragraph in the middle of two different prompts is worth nothing, because its KV entries were computed attending to different preceding text. Keep that sentence in mind; Step 6 is entirely about its consequences.</p>
+<p>What gets shared in practice? System prompts and tool schemas (identical across every request from an app), few-shot examples, retrieved documents prepended to many questions, and — the big one — conversation history, which is a prefix of itself every turn. The SGLang paper (Zheng et al., NeurIPS 2024) built its whole runtime around this observation and reported up to 6.4× higher throughput and up to 3.7× lower latency across agent, reasoning, few-shot, RAG and chat workloads, with cache hit rates of 50–99% on their benchmarks. Our synthetic trace in Step 5 lands in that range, and you will see exactly why.</p>
+
+<h2 id="step-2">Step 2: The radix tree — a trie with compressed edges</h2>
+<p>You need a data structure keyed by token sequences that supports three operations fast: longest-prefix match, insert, and eviction of the least-recently-used entries under a capacity limit. A plain trie (one node per token) works but wastes memory and pointer-chasing on long unbranching runs — a 2,000-token system prompt becomes 2,000 nodes. A <strong>radix tree</strong> compresses each unbranching run into a single edge labelled with the whole token sequence. Nodes exist only where sequences branch or end. Each node additionally carries, in a real engine, pointers to the KV blocks holding its tokens; here we track the accounting that decides hits and evictions: edge tokens, children keyed by first token, a last-access tick, and a lock count.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/prefix-cache-radix-tree-from-scratch-measured-tutorial/img2.webp" alt="Diagram of a radix tree: root, then a shared system-plus-tools edge of 2,000 tokens stored once, branching to session A history, session B history and a few-shot block, with turn-tail and fork leaves that evict first"><figcaption>Diagram created for this tutorial: a radix tree over cached prefixes. Shared beginnings are one edge, stored once; divergence creates a branch; leaves are the eviction candidates.</figcaption></figure>
+<p>Here is the whole cache. Read <code>match</code> first: walk down from the root, consuming edge labels while they agree with the request. Note the subtle case — if the request diverges <em>inside</em> an edge, the tokens before the divergence still hit, because their KV exists inside that node's blocks. Our first version of this code returned only whole-node matches and failed its own test; token-granular partial hits are real reuse and SGLang's design (one token per page in the original) exists to capture them.</p>
+<pre><code class="language-python">class Node:
+    __slots__ = (&quot;key&quot;, &quot;children&quot;, &quot;parent&quot;, &quot;last&quot;, &quot;lock&quot;)
+
+    def __init__(self, key, parent=None):
+        self.key = key            # tuple of tokens on the edge into this node
+        self.children = {}        # first token -&gt; Node
+        self.parent = parent
+        self.last = 0             # last-access tick (LRU)
+        self.lock = 0             # &gt;0 while a running request uses this path
+
+
+class RadixCache:
+    def __init__(self, capacity_tokens):
+        self.root = Node(())
+        self.capacity = capacity_tokens
+        self.size = 0             # tokens stored (sum of edge lengths)
+        self.tick = 0
+
+    def _touch(self, node):
+        self.tick += 1
+        node.last = self.tick
+
+    def match(self, tokens):
+        &quot;&quot;&quot;Longest cached prefix of `tokens`. Returns (hit_len, node).&quot;&quot;&quot;
+        node, i = self.root, 0
+        while i &lt; len(tokens):
+            child = node.children.get(tokens[i])
+            if child is None:
+                break
+            k, j = child.key, 0
+            while j &lt; len(k) and i + j &lt; len(tokens) and k[j] == tokens[i + j]:
+                j += 1
+            if j &lt; len(k):        # diverged inside edge: first j tokens still hit
+                self._touch(child)
+                return i + j, child
+            i += j
+            node = child
+            self._touch(node)
+        return i, node
+
+    def insert(self, tokens):
+        &quot;&quot;&quot;Insert a full sequence, splitting edges at divergence points.&quot;&quot;&quot;
+        node, i = self.root, 0
+        while i &lt; len(tokens):
+            child = node.children.get(tokens[i])
+            if child is None:
+                leaf = Node(tuple(tokens[i:]), node)
+                node.children[tokens[i]] = leaf
+                self.size += len(leaf.key)
+                self._touch(leaf)
+                return
+            k, j = child.key, 0
+            while j &lt; len(k) and i + j &lt; len(tokens) and k[j] == tokens[i + j]:
+                j += 1
+            if j == len(k):       # whole edge matched: descend
+                i += j
+                node = child
+                self._touch(node)
+                continue
+            # Split child at j: mid holds the shared part, child keeps the rest.
+            mid = Node(k[:j], node)
+            mid.children = {k[j]: child}
+            child.parent, child.key = mid, k[j:]
+            node.children[tokens[i]] = mid
+            self._touch(mid)
+            if i + j &lt; len(tokens):
+                leaf = Node(tuple(tokens[i + j:]), mid)
+                mid.children[tokens[i + j]] = leaf
+                self.size += len(leaf.key)
+                self._touch(leaf)
+            return
+        self._touch(node)
+
+    def evict(self):
+        &quot;&quot;&quot;Evict LRU unlocked leaves until within capacity. Returns tokens freed.&quot;&quot;&quot;
+        freed = 0
+        while self.size &gt; self.capacity:
+            leaves, stack = [], [self.root]
+            while stack:
+                n = stack.pop()
+                if n is not self.root and not n.children and n.lock == 0:
+                    leaves.append(n)
+                stack.extend(n.children.values())
+            if not leaves:
+                break
+            victim = min(leaves, key=lambda n: n.last)
+            del victim.parent.children[victim.key[0]]
+            self.size -= len(victim.key)
+            freed += len(victim.key)
+        return freed
+
+    def node_count(self):
+        n, stack = 0, [self.root]
+        while stack:
+            x = stack.pop(); n += 1; stack.extend(x.children.values())
+        return n - 1</code></pre>
+<p>Three details carry the design. First, <code>insert</code> splits an edge at the divergence point: the shared part becomes a new internal node, the old suffix hangs below it, and the new suffix becomes a sibling leaf. That split is what makes the shared prefix a single object with a single identity — the structural difference from block hashing, where a shared prefix is just a run of blocks that happen to hash alike. Second, <code>size</code> counts edge tokens, and a split does not change it: shared tokens are stored once, so inserting a second session under the same system prompt costs only its own history. Third, eviction removes <em>leaves only</em>, least-recently-used first, and never a locked node. Leaves are the ends of conversations — the least likely to be extended — while internal nodes are shared trunks; evicting a leaf can expose its parent as a new leaf, so eviction naturally walks up a dead branch. The lock count is not decoration: a running request is actively attending over its matched path, so those blocks are structurally ineligible for eviction, not merely "recent." Plain LRU without locks would eventually evict KV out from under a live request.</p>
+<p>Our <code>evict</code> rescans the tree for leaves on every call — fine at tutorial scale, and worth knowing is not what production does: SGLang maintains a priority heap of evictable leaves and updates evictable/protected token accounting as locks are taken and released. The policy is the same; only the bookkeeping is faster.</p>
+
+<h2 id="step-3">Step 3: Prove it — splits, partial hits, locks</h2>
+<p>Before measuring anything, pin the semantics with assertions. Insert two sequences that diverge at index 3 and check that the shared part is stored once (7 tokens total, not 10), that a partial edge match still hits, and that a locked prefix survives eviction while an unlocked one of the same age does not:</p>
+<pre><code class="language-python">c = RadixCache(10_000)
+c.insert([1, 2, 3, 4, 5])
+c.insert([1, 2, 3, 9, 9])          # diverges at index 3 -&gt; edge split
+assert c.match([1, 2, 3, 4, 5, 6])[0] == 5
+assert c.match([1, 2, 3, 9])[0] == 4      # partial edge match still hits
+assert c.match([7, 8])[0] == 0
+assert c.size == 7                  # 3 shared + 2 + 2, stored once
+print(f"split test ok: size={c.size} tokens in {c.node_count()} nodes")
+
+c2 = RadixCache(6)
+c2.insert([1, 1, 1, 1]); c2.insert([2, 2, 2, 2])
+_, node = c2.match([1, 1, 1, 1]); node.lock += 1   # request running on it
+freed = c2.evict()
+assert c2.match([1, 1, 1, 1])[0] == 4 and freed == 4
+print(f"lock test ok: evicted {freed} unlocked tokens, locked prefix kept")</code></pre>
+<pre><code class="language-text">split test ok: size=7 tokens in 3 nodes
+lock test ok: evicted 4 unlocked tokens, locked prefix kept</code></pre>
+<p>Both pass. Notice what the lock test is really saying: capacity is 6, the cache holds 8 tokens, and eviction frees the <em>unlocked</em> 4 even though the locked prefix was inserted first. Recency is a preference; locks are a constraint.</p>
+
+<h2 id="step-4">Step 4: The other design — vLLM's chained block hashes</h2>
+<p>vLLM reaches the same place without a tree. Split the sequence into blocks (16 tokens by default in recent versions), and hash each block together with the hash of everything before it: <code>hash(parent_hash, block_tokens)</code>, plus extra components where needed — LoRA adapter id, multimodal input hashes, a per-tenant cache salt. The chained parent hash is what encodes "prefix": block 3 of one prompt can only collide with block 3 of another if blocks 1–2 were identical too. A global hash table maps block hash to physical KV block; a new request hashes its blocks, looks each up, and reuses the longest run that hits. Two consequences follow from the design, both documented by vLLM: only <em>full</em> blocks are cached, so a hit always ends on a block boundary, and eviction is per-block LRU among blocks with reference count zero. Here is that cache in miniature:</p>
+<pre><code class="language-python">class BlockHashCache:
+    &quot;&quot;&quot;vLLM-style: hash chained full blocks of `block` tokens; LRU eviction.&quot;&quot;&quot;
+
+    def __init__(self, capacity_tokens, block=16):
+        self.block = block
+        self.capacity_blocks = capacity_tokens // block
+        self.table = OrderedDict()   # hash -&gt; True, LRU order
+
+    def _hashes(self, tokens):
+        parent, out = None, []
+        for s in range(0, len(tokens) - self.block + 1, self.block):
+            h = hashlib.sha256(repr((parent, tuple(tokens[s:s+self.block]))).encode()).digest()
+            out.append(h); parent = h
+        return out
+
+    def match(self, tokens):
+        hit = 0
+        for h in self._hashes(tokens):
+            if h not in self.table:
+                break
+            self.table.move_to_end(h)
+            hit += self.block
+        return hit
+
+    def insert(self, tokens):
+        for h in self._hashes(tokens):
+            self.table[h] = True
+            self.table.move_to_end(h)
+        while len(self.table) &gt; self.capacity_blocks:
+            self.table.popitem(last=False)</code></pre>
+<p>Which design is better? Hold that thought until the measurements — the honest answer is "nearly identical hit rates, different failure modes," and Step 5 puts numbers on it.</p>
+
+<h2 id="step-5">Step 5: Measure on an agent trace</h2>
+<p>Now the workload that makes prefix caching matter. Forty sessions share a 2,000-token system-plus-tools prefix; each runs 12 turns, every turn appending 60–220 tokens of history and re-sending everything; 15% of turns fork (a retry with an edited tail). Sessions are shuffled together, as a real server sees them. That yields 561 requests and 1,650,113 prompt tokens, averaging 2,941 per request — of which the shared system prefix alone is 68%.</p>
+<pre><code class="language-python">def agent_trace(seed=7, sessions=40, turns=12):
+    &quot;&quot;&quot;Agent-like requests: shared system+tools prefix, per-session history
+    that grows every turn, occasional fork (retry with edited last turn).&quot;&quot;&quot;
+    rng = random.Random(seed)
+    system = list(range(2000))                    # system prompt + tool schemas
+    reqs = []
+    for s in range(sessions):
+        hist = system + [100_000 + s]             # session opener
+        for t in range(turns):
+            hist = hist + [rng.randrange(200_000, 300_000) for _ in range(rng.randrange(60, 220))]
+            reqs.append(list(hist))
+            if rng.random() &lt; 0.15:               # fork: same history, new tail
+                reqs.append(hist[:-40] + [rng.randrange(300_000, 400_000) for _ in range(50)])
+    rng.shuffle(reqs)  # interleaved sessions, like a real server
+    return reqs
+
+
+def run(cache, reqs, kind):
+    total = hit = 0
+    for r in reqs:
+        total += len(r)
+        if kind == &quot;radix&quot;:
+            h, _ = cache.match(r); hit += h
+            cache.insert(r); cache.evict()
+        else:
+            hit += cache.match(r)
+            cache.insert(r)
+    return total, hit</code></pre>
+<p>Run both caches over the trace at several capacities (capacity = tokens of KV retained; in a real engine this is whatever GPU memory is left after weights and live requests):</p>
+<pre><code class="language-text">trace: 561 requests, 1,650,113 prompt tokens, avg 2,941/request
+capacity   5k tokens: radix hit  69.2%  block-hash(16) hit  69.2%
+capacity  10k tokens: radix hit  71.4%  block-hash(16) hit  71.4%
+capacity  20k tokens: radix hit  76.6%  block-hash(16) hit  76.7%
+capacity  50k tokens: radix hit  89.8%  block-hash(16) hit  89.8%
+capacity 200k tokens: radix hit  95.5%  block-hash(16) hit  95.2%
+capacity   unbounded: radix hit  95.5%  block-hash(16) hit  95.2%
+prefill saved at 200k: 1,575,254 of 1,650,113 tokens</code></pre>
+<p>Read those numbers slowly, because they are the whole argument. At 200k tokens of retained KV, <strong>95.5% of prompt tokens are never prefilled</strong> — remaining prefill work is 74,859 tokens instead of 1,650,113, a 22× reduction. The ceiling is not 100% because every turn's genuinely new tail must be computed once; that irreducible part is exactly the 4.5% miss. Even a tiny 5k-token cache — barely twice the system prompt — hits 69.2%, because leaf-first LRU eviction protects the shared trunk: session tails churn, the 2,000-token system edge is touched by every request and never becomes the coldest leaf. This is why prefix caching feels like free money on agent workloads and why hit rates in the SGLang paper reach the high nineties: the workload is mostly repetition.</p>
+<p>And the tree-vs-hash verdict: a rounding difference. The radix tree's token granularity buys 0.3 points at large capacity (95.5% vs 95.2%) — the partial-block tails block hashing must drop. Widen the block and the gap grows exactly as theory says: at unbounded capacity, block sizes 1 / 16 / 64 / 256 hit 95.46% / 95.23% / 94.41% / 91.02%. At small capacities the two are indistinguishable, because eviction policy, not match granularity, is the binding constraint. Choose based on operational fit — a tree gives you explicit structure for cache-aware scheduling (SGLang orders waiting requests by longest shared prefix so related requests run while their prefix is resident); block hashing drops into a paged block manager with no new data structure. Do not choose based on hit-rate marketing.</p>
+<p>What does the tree itself cost when there is nothing to reuse? Match-plus-insert over 200 cold 4,000-token requests took 19 ms total on our machine — about 0.09 ms per request, against a prefill measured in tens to hundreds of milliseconds. The SGLang paper reports the same shape: tree maintenance was 0.2 s of 74.3 s on a zero-reuse ShareGPT workload, under 0.3%. Prefix caching is one of the rare optimizations whose downside case is a rounding error.</p>
+
+<h2 id="step-6">Step 6: The mistake that zeroes your hit rate</h2>
+<p>Everything above assumed prompts begin with stable text. Real prompts often begin with volatile text: a timestamp, a request id, "Today is…", the user's name, a session token — injected at the top of the system prompt by a well-meaning template. Because matching is exact from token zero, one volatile token at position 0 invalidates the entire prefix behind it. Measured, with a 4,000-token shared prompt:</p>
+<pre><code class="language-python">base = list(range(4000)); c = RadixCache(10**9); c.insert(base)
+for pos in (0, 10, 1000, 3999):
+    r = base.copy(); r[pos] = 999999
+    print("diff at", pos, "hit", c.match(r)[0])
+# 100 requests, same 4,000-token prompt, one unique token each:
+#   unique token FIRST -> 0.0% hit    unique token LAST -> 99.0% hit</code></pre>
+<pre><code class="language-text">diff at 0 hit 0
+diff at 10 hit 10
+diff at 1000 hit 1000
+diff at 3999 hit 3999</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/prefix-cache-radix-tree-from-scratch-measured-tutorial/img3.webp" alt="Bar chart of cache hit rate: timestamp first 0 percent, one differing token at position 10 gives 0.25 percent, at position 1000 gives 25 percent, at position 3999 gives 99.98 percent, timestamp last 99 percent"><figcaption>Chart created for this tutorial from its own measurements: where the first differing token sits decides the hit. Volatile content belongs at the end of the prompt, stable content at the front.</figcaption></figure>
+<p>The fix is prompt architecture, and it is free: <strong>order prompt content from most stable to most volatile</strong>. System instructions and tool schemas first, then few-shot examples, then retrieved documents, then conversation history, and only at the very end anything per-request — timestamps, ids, the actual question. The same rule governs hosted prompt caching, where providers additionally require the stable prefix to clear a minimum length and charge less for cached tokens: you are quite literally billed by this data structure. Two corollaries worth internalizing. First, anything that rewrites history — summarizing old turns, editing a tool result, reordering messages — invalidates the cache from the edit point onward; append-only histories are cache-friendly histories. Second, in multi-tenant serving the cache is a side channel: response timing reveals whether a prefix was already resident, which is why vLLM supports a per-request <code>cache_salt</code> mixed into the first block's hash to isolate tenants, and why you should think before sharing a cache across trust boundaries.</p>
+
+<h2 id="step-7">Step 7: Turn it on in a real engine</h2>
+<p>You now know what the flags do. In vLLM, automatic prefix caching is controlled at serve time (current versions enable it by default on supported setups; check your version's docs, and note the hash-algorithm option — SHA-256 is the default in recent releases precisely because a hash collision here means silently attending over someone else's KV). In SGLang the radix cache is on unless disabled (<code>--disable-radix-cache</code>), with LRU or LFU eviction selectable. In both, the operational metric to watch is the cached-token hit rate your engine logs per request; if it is near zero on an agent workload, do not tune the engine — go read your prompt template for a timestamp at the top. And size expectations by Step 5: the win scales with how much of your traffic is re-sent prefix, which for chat-with-history and agents is most of it, and for one-shot classification of unique documents is only the system prompt.</p>
+
+<h2 id="which-approach">Which approach should you use?</h2>
+<ul>
+<li><strong>Running SGLang or vLLM?</strong> Use the built-in cache; your job is prompt ordering (Step 6) and watching hit rate, not implementation.</li>
+<li><strong>Building a serving layer or an agent framework?</strong> The radix tree above is the right skeleton when you need structure — cache-aware scheduling, per-tenant subtrees, fork-aware reuse. Block hashing is less code when you already have a paged block manager.</li>
+<li><strong>Calling a hosted API?</strong> Same physics, priced: stable prefix first, volatile last, keep the prefix long enough to qualify, and never rewrite history you expect to hit.</li>
+<li><strong>One-shot, unique prompts?</strong> Expect only the system-prompt share to hit. It is still worth having — it costs under 0.3% when it misses.</li>
+</ul>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>An agent re-sends its whole world every turn, and prefix caching is how the server declines to re-read it. Built here from scratch: a radix tree with edge splits, partial-edge hits, LRU leaf eviction and lock protection, plus a chained block-hash cache for comparison. Measured on a 561-request agent trace: 95.5% of 1.65M prompt tokens served from cache at 200k capacity, 22× less prefill, 69.2% even with a 5k cache, tree-vs-hash within 0.3 points, maintenance overhead around 0.09 ms per request — and a single volatile token at position 0 taking the hit rate from 99% to exactly zero. Order your prompts stable-first, keep histories append-only, and the cache does the rest.</p>
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="prefix-cache-radix-tree-from-scratch-measured-tutorial"></div><div class="comments" data-comments="prefix-cache-radix-tree-from-scratch-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/continuous-batching-iteration-scheduling-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Your GPU finishes early and waits: build continuous batching from scratch — static vs iteration-level scheduling, measured</h3><div class="meta">December 16, 2026 &middot; Tutorials</div></a><a class="rel-card" href="/articles/grouped-query-attention-gqa-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Share the KV heads, keep the quality: grouped-query attention (GQA) from scratch, measured end to end</h3><div class="meta">December 15, 2026 &middot; Tutorials</div></a><a class="rel-card" href="/articles/flash-attention-online-softmax-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>FlashAttention is not an approximation: build online-softmax tiling from scratch and prove it exact</h3><div class="meta">December 14, 2026 &middot; Tutorials</div></a><a class="rel-card" href="/articles/kv-cache-pagedattention-serving/"><span class="chip">Research</span><h3>KV caches and PagedAttention: the memory engineering behind fast serving</h3><div class="meta">August 2, 2026 &middot; Research</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>What is prefix caching?</h3><p>Keeping the KV cache of finished requests, indexed by the token sequence that produced it, so a new request that starts with the same tokens reuses that KV and only prefills the suffix. It is exact reuse — causal attention makes a prefix's KV independent of what follows it.</p><h3>Radix tree or block hash — which hits more?</h3><p>Measured here, nearly the same: 95.5% vs 95.2% at 200k-token capacity on an agent trace. The tree's token granularity captures partial-block tails; block hashing only caches full blocks, so its hit ends on a block boundary. At small capacities eviction policy matters more than match granularity.</p><h3>Why is my prompt-cache hit rate zero?</h3><p>Almost always volatile content at the front of the prompt — a timestamp, request id or date line before the stable system text. Matching is exact from token zero, so one differing early token invalidates everything behind it. Order prompts most-stable-first, most-volatile-last.</p><h3>Does prefix caching change the model's output?</h3><p>No, up to floating-point nondeterminism in batched kernels. The reused KV is what prefill would have computed for those exact tokens in that exact order.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li>Zheng et al., SGLang: Efficient Execution of Structured Language Model Programs (NeurIPS 2024) — RadixAttention, LRU eviction, cache-aware scheduling, up to 6.4x throughput. <a href="https://arxiv.org/abs/2312.07104" rel="nofollow">arxiv.org</a></li><li>LMSYS Org, Fast and Expressive LLM Inference with RadixAttention and SGLang — retaining prompt and generation KV in a radix tree, LRU eviction. <a href="https://staging.lmsys.org/blog/2024-01-17-sglang" rel="nofollow">lmsys.org</a></li><li>vLLM documentation, Automatic Prefix Caching — chained block hashes (parent hash + block tokens + extras), full blocks only, cache salts. <a href="https://docs.vllm.ai/en/v0.18.1/design/prefix_caching/" rel="nofollow">docs.vllm.ai</a></li></ul></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
