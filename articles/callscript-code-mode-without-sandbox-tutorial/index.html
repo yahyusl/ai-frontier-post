@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Callscript, hands-on: Code Mode without the sandbox — model JavaScript that compiles to a JSON plan — AI Frontier Post</title>
+<meta name="description" content="Vercel Labs&#x27; callscript parses model-written JavaScript into an inert JSON plan instead of executing it: validated before it runs, bounded by construction, pausable for approval. Install it, mount plain tools, compile and run a script, break it, and resume a suspended run — all verified against 0.1.8.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/callscript-code-mode-without-sandbox-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Callscript, hands-on: Code Mode without the sandbox — model JavaScript that compiles to a JSON plan">
+<meta property="og:description" content="Vercel Labs&#x27; callscript parses model-written JavaScript into an inert JSON plan instead of executing it: validated before it runs, bounded by construction, pausable for approval. Install it, mount plain tools, compile and run a script, break it, and resume a suspended run — all verified against 0.1.8.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/callscript-code-mode-without-sandbox-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/callscript-code-mode-without-sandbox-tutorial/cover.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="896">
+<meta property="article:published_time" content="2026-12-17">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Callscript, hands-on: Code Mode without the sandbox \u2014 model JavaScript that compiles to a JSON plan", "description": "Vercel Labs' callscript parses model-written JavaScript into an inert JSON plan instead of executing it: validated before it runs, bounded by construction, pausable for approval. Install it, mount plain tools, compile and run a script, break it, and resume a suspended run \u2014 all verified against 0.1.8.", "datePublished": "2026-12-17", "dateModified": "2026-12-17", "author": {"@type": "Person", "name": "Marcus Doyle", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/callscript-code-mode-without-sandbox-tutorial/"}, "image": "https://aifrontierpost.com/articles/callscript-code-mode-without-sandbox-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does callscript execute the model's JavaScript?", "acceptedAnswer": {"@type": "Answer", "text": "No. The script is parsed into an inert JSON plan \u2014 call, let, and return steps wired by dataflow \u2014 and only the tools you mounted can execute. There is no sandbox because there is no arbitrary code to contain."}}, {"@type": "Question", "name": "What happens when a script uses a loop or an unknown tool?", "acceptedAnswer": {"@type": "Answer", "text": "Validation rejects it before anything runs, with every issue reported at once and a message naming the supported spelling \u2014 an unbounded while loop, for example, points at the bounded Promise.all fan-out. engine.run throws ScriptValidationError; the model-facing execute tool returns status invalid with the issues for a retry."}}, {"@type": "Question", "name": "Can a callscript run pause for human approval?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. A per-step suspend option stops the run before that call fires and returns a serializable state plus a suspensions list describing the pending approval. Resume by re-running the same script with the saved state and a resolutions entry keyed by the suspension key; settled steps are reused."}}, {"@type": "Question", "name": "Does callscript validate tool arguments against the schema?", "acceptedAnswer": {"@type": "Answer", "text": "Grammar and registry validation work as documented, but in our testing of version 0.1.8 argument type checking against inputSchema did not fire \u2014 a string passed where a number was declared reached the tool's execute function. Validate arguments inside your own tools until you have verified otherwise in your version."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Callscript, hands-on: Code Mode without the sandbox — model JavaScript that compiles to a JSON plan</h1>
+<p class="lede">Vercel Labs&#x27; callscript parses model-written JavaScript into an inert JSON plan instead of executing it: validated before it runs, bounded by construction, pausable for approval. Install it, mount plain tools, compile and run a script, break it, and resume a suspended run — all verified against 0.1.8.</p>
+<div class="byline"><span class="avatar">MD</span><span class="who"><b>Marcus Doyle</b><span>Staff Writer · December 17, 2026 · 9 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Callscript lets a model write JavaScript that is parsed into an inert JSON plan instead of executed — validated before it runs, bounded by construction, and pausable for human approval, with no sandbox. This tutorial mounts plain tools, compiles and runs a script, breaks it, and resumes a suspended run, all verified against version 0.1.8.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What it is:</b> a Vercel Labs experiment (Apache-2.0, npm <code>callscript</code> 0.1.8, ~41K downloads/week, +37% week over week) with two runtime dependencies, <code>acorn</code> and <code>zod</code>.</li><li><b>The plan:</b> each statement compiles to a call, let, or return step; <code>Promise.all(list.slice(0, N).map(...))</code> becomes a fan-out with a hard <code>max</code> bound.</li><li><b>Validation:</b> unbounded loops and unknown tools are rejected before anything runs, with retry-ready messages; argument type checking against schemas did not fire in our 0.1.8 tests — validate in your own tools.</li><li><b>Suspend/resume:</b> a per-step <code>suspend</code> option pauses a run for approval; resume with the saved serializable state and a <code>resolutions</code> entry, settled steps reused.</li></ul>
+</header>
+<div class="article-body"><p>Classic tool calling has a shape problem: one call per model round-trip. Every intermediate result travels back through the context window just so the model can look at it and decide the next call. The plan lives nowhere you can inspect it, and a five-step job costs five trips.</p>
+<p>Code Mode — Cloudflare's name for the pattern, and the same idea behind Anthropic's code execution with MCP — fixes the shape by having the model write a real program that calls the tools. The price is a sandbox: running agent-generated code safely means isolation, resource limits, and monitoring. <a href="https://github.com/vercel-labs/callscript" rel="nofollow">callscript</a>, a Vercel Labs experiment, takes the other fork. The model still writes JavaScript, but nothing it writes is ever executed as code. The script is parsed into an inert JSON plan — a list of steps wired by dataflow — and the only things that can run are the tools you mounted. No sandbox, no separate runtime, two small dependencies (<code>acorn</code> and <code>zod</code>).</p>
+<p>The bet is paying off in adoption: the npm package is at roughly 41,000 downloads a week, up about 37% week over week, and version 0.1.8 is current. The GitHub repo is still small — 131 stars — which is exactly the profile of a library being pulled in by builders before it becomes a talking point. This tutorial installs it, mounts three plain tools, compiles a model-style script into its JSON plan, runs it, breaks it on purpose, and finishes with the feature sandboxed code cannot easily offer: pausing a run for human approval and resuming it later. Every command and output below was run against callscript 0.1.8 on Node 24.</p>
+<figure><img src="cover.webp" alt="Model-written code flowing through a funnel and emerging as structured plan cards"><figcaption>The callscript idea: JavaScript in, an inert JSON plan out. Illustration: AI Frontier Post.</figcaption></figure>
+<h2 id="what-youll-need">What you'll need</h2>
+<ul>
+<li><strong>Node.js 18 or newer</strong> (this tutorial used Node 24) and npm. The package is ESM; the examples use <code>.mjs</code> files so no build step or <code>package.json</code> type field is required.</li>
+<li><strong>No model API key.</strong> You will drive the engine directly with a hand-written script string — the same string a model would author — so you can see exactly what the engine does with it. Wiring a live model in through the AI SDK adapter is covered at the end.</li>
+<li><strong>About ten minutes.</strong> The install is one package with two dependencies; there is nothing to compile and no service to run.</li>
+</ul>
+<h2 id="step-1-install-and-mount-plain-tools">Step 1: Install and mount plain tools</h2>
+<pre><code class="language-bash">mkdir callscript-demo &amp;&amp; cd callscript-demo
+npm init -y
+npm install callscript@0.1.8</code></pre>
+<p>A callscript tool is a plain object: a <code>name</code>, an optional <code>description</code> and <code>inputSchema</code> (used to render the signature cards the model reads), and an <code>execute</code> function. The <code>tool()</code> helper pins the literal for typed authoring. Create <code>demo.mjs</code>:</p>
+<pre><code class="language-javascript">import { callscript, tool, parseJsScript } from "callscript";
+
+// Plain tools: a name, a description, a schema for the model's prompt
+// cards, and an execute function. Swap these bodies for real API calls.
+const listIssues = tool({
+  name: "github.listIssues",
+  description: "list the issues of a repo",
+  inputSchema: { type: "object", properties: { repo: { type: "string" } }, required: ["repo"] },
+  execute: async ({ repo }) =&gt; [
+    { number: 1, stale: true },
+    { number: 2, stale: false },
+    { number: 3, stale: true },
+    { number: 4, stale: true },
+  ],
+});
+
+const closeIssue = tool({
+  name: "github.closeIssue",
+  description: "close an issue by number",
+  inputSchema: {
+    type: "object",
+    properties: { repo: { type: "string" }, number: { type: "number" } },
+    required: ["repo", "number"],
+  },
+  execute: async ({ number }) =&gt; ({ closed: number }),
+});
+
+const post = tool({
+  name: "slack.post",
+  description: "post a message",
+  inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+  execute: async ({ text }) =&gt; ({ posted: text }),
+});
+
+const engine = callscript({ tools: [listIssues, closeIssue, post] });</code></pre>
+<p>The dotted names matter: in a script, <code>github.listIssues(...)</code> resolves against this registry, and validation rejects any call that names a tool you did not mount. Namespaces are just a naming convention here — the AI SDK and MCP adapters can prefix whole tool records for you, as you will see in Step 6.</p>
+<h2 id="step-2-write-the-script-a-model-would-write">Step 2: Write the script a model would write</h2>
+<p>Append the script. This is the authoring surface: ordinary-looking JavaScript, restricted to the parts the job needs — calls, dataflow, a guard branch, and a bounded fan-out.</p>
+<pre><code class="language-javascript">// This is the script a model would author. It is parsed, never executed.
+const script = `// close stale issues
+const issues = await github.listIssues({ repo: "api" });
+const stale = issues.filter(i =&gt; i.stale);
+if (stale.length === 0) return { closed: 0 };
+const closed = await Promise.all(
+  stale.slice(0, 10).map(i =&gt; github.closeIssue({ repo: "api", number: i.number })));
+await slack.post({ text: "closed " + closed.length + " stale issues" });
+return { count: closed.length, numbers: closed.map(c =&gt; c.closed) };`;
+
+console.log(JSON.stringify(parseJsScript(script), null, 2));</code></pre>
+<p>Run it with <code>node demo.mjs</code>. Before anything executes, <code>parseJsScript</code> shows you what the script actually is:</p>
+<pre><code class="language-json">{
+  "steps": [
+    { "id": "issues", "call": "github.listIssues", "args": { "repo": "api" } },
+    { "id": "stale", "let": "issues.filter(i =&gt; i.stale)" },
+    { "id": "s1", "return": "{ closed: 0 }", "if": "stale.length === 0" },
+    {
+      "id": "closed",
+      "call": "github.closeIssue",
+      "each": "(stale.slice(0, 10)).map((i) =&gt; ({ repo: \"api\", number: i.number }))",
+      "max": 10
+    },
+    {
+      "id": "s2",
+      "call": "slack.post",
+      "args": { "text": "=\"closed \" + closed.length + \" stale issues\"" }
+    }
+  ],
+  "intent": "close stale issues",
+  "output": "{ count: closed.length, numbers: closed.map(c =&gt; c.closed) }"
+}</code></pre>
+<p>Read the mapping once and the whole design clicks. Each statement becomes one step. <code>const x = await tool(...)</code> is a <strong>call</strong> step; <code>const x = expr</code> is a <strong>let</strong> step, a pure derivation; <code>if (cond) return v</code> is a <strong>return</strong> guard; <code>Promise.all(list.map(...))</code> is a bounded fan-out, and the visible <code>slice(0, 10)</code> becomes the hard <code>max: 10</code> bound. The leading comment becomes the plan's <code>intent</code>. Expressions that reference earlier steps are stored as strings with an <code>=</code> prefix. The trailing <code>return</code> becomes the <code>output</code> projection. This JSON is what gets stored, hashed, validated, approved, and resumed — the JavaScript text is a frontend, not a runtime.</p>
+<figure><img src="img2.webp" alt="Three tool blocks connected by dataflow lines, one fanning out into three parallel copies"><figcaption>Steps are scheduled by data dependency: independent calls run concurrently, dependent ones wait for their inputs. Illustration: AI Frontier Post.</figcaption></figure>
+<h2 id="step-3-run-it">Step 3: Run it</h2>
+<pre><code class="language-javascript">const result = await engine.run({ script });
+console.log(result.status, JSON.stringify(result.output));</code></pre>
+<p>Output:</p>
+<pre><code class="language-text">ok {"count":3,"numbers":[1,3,4]}</code></pre>
+<p>One round-trip did the whole job: list, filter locally (the intermediate list never entered any context window), close issues 1, 3, and 4 in parallel, post the summary, and return plain values. <code>engine.run</code> validates at the door, executes under the engine's limits, and returns <code>{ status, output, state, record }</code>. The <code>state</code> is the serializable session record — keep it, and a later script can reference this run's step outputs by name without re-fetching; settled steps are reused instead of re-run. In testing, a follow-up script reading <code>issues</code> from the previous run's state answered correctly with zero additional tool calls.</p>
+<p>Every engine carries hard limits, enforced at validation and again during execution: 20 steps per script, a fan-out <code>max</code> of at most 100 per step, 200 worst-case total calls, concurrency of 5, and a 10 MiB cap on a single call's result. Override any subset at construction: <code>callscript({ tools, limits: { maxTotalCalls: 50 } })</code>. A runaway loop is not an incident to monitor; it is a validation error, as the next step shows.</p>
+<h2 id="step-4-break-it-validation-teaches-the-retry">Step 4: Break it — validation teaches the retry</h2>
+<p>Everything outside the recognized grammar is rejected before anything runs, with a message that names the callscript spelling. That is deliberate: the error is written for a model to retry from, and one retry usually converges.</p>
+<pre><code class="language-javascript">// A script outside the grammar is rejected before anything runs.
+try {
+  await engine.run({ script: `while (true) { await github.closeIssue({ repo: "api", number: 1 }); }` });
+} catch (e) {
+  console.log(e.name + ":", e.issues[0].message);
+}</code></pre>
+<pre><code class="language-text">ScriptValidationError: unbounded loops cannot run - fan out over a bounded list instead: await Promise.all(items.slice(0, N).map(item =&gt; tool.name({ ... })))</code></pre>
+<p>Calling a tool you did not mount fails the same way, with every issue reported at once rather than one runtime error at a time:</p>
+<pre><code class="language-text">ScriptValidationError: Unknown tool "github.deleteRepo"</code></pre>
+<p>Two honest caveats from testing version 0.1.8. First, <code>engine.run</code> <em>throws</em> <code>ScriptValidationError</code> on an invalid script; the model-facing <code>execute</code> tool from <code>engine.tools()</code> instead returns <code>{ status: "invalid", issues: [...] }</code>, which is what you want in an agent loop. Second, argument <em>type</em> checking against <code>inputSchema</code> did not fire in our tests: a script passing <code>number: "seven"</code> to a tool whose schema declares <code>number</code> ran and delivered the string to <code>execute</code>, with both a plain JSON Schema and a zod schema. The README describes schema validation of args before dispatch, so this may be version-specific behavior — but until you have verified it in your version, validate arguments inside your own <code>execute</code> functions and treat the schema as prompt documentation. Grammar and registry validation, by contrast, worked exactly as documented.</p>
+<h2 id="step-5-pause-for-approval-then-resume">Step 5: Pause for approval, then resume</h2>
+<p>Because the plan and the run record are plain data, a run can stop mid-flight and continue in another process. A per-step <code>suspend</code> option turns a call into an approval gate:</p>
+<pre><code class="language-javascript">// Approval gate: suspend, then resume with a resolution.
+const gated = `const closed = await github.closeIssue({ repo: "api", number: 9 }, { suspend: true, reason: "approve close?" });
+return { closed: closed.closed };`;
+const first = await engine.run({ script: gated });
+console.log(first.status, first.suspensions[0].interaction.title);
+const second = await engine.run({ script: gated, state: first.state, resolutions: { closed: true } });
+console.log(second.status, JSON.stringify(second.output));</code></pre>
+<pre><code class="language-text">suspended Run "github.closeIssue"?
+ok {"closed":9}</code></pre>
+<p>The first run stops before the gated call fires — in testing, the tool was not invoked at all — and returns <code>status: "suspended"</code> with a <code>suspensions</code> array describing what needs approval (key, tool, reason, and the exact args) plus the serializable <code>state</code>. Store that state anywhere; it survives a restart. Resume by re-running the same script with the saved state and a <code>resolutions</code> entry keyed by the suspension's key — here the step id, <code>closed</code>. Settled steps are reused, so nothing before the gate re-executes. Tools can also park a run themselves by throwing <code>suspend({ key, ... })</code> from <code>execute</code>, and per-execute data flows in as <code>input</code>, readable in expressions. For long-lived suspensions there is an experimental durable runner behind a four-call storage contract (<code>create</code>, <code>get</code>, <code>compareAndSet</code>, <code>delete</code>) with a 24-hour default TTL.</p>
+<figure><img src="img3.webp" alt="A workflow timeline pausing at an approval gate, then resuming after a checkmark is pressed"><figcaption>A suspended run is just data: store the state, approve later, resume without re-running settled steps. Illustration: AI Frontier Post.</figcaption></figure>
+<h2 id="step-6-hand-it-to-a-model">Step 6: Hand it to a model</h2>
+<p>Everything so far ran without a model so you could see the machinery. In production you never hand-write the script: you mount your tools and give the model the engine as three ready-made tools — <code>execute</code> runs the script it authors, <code>search</code> and <code>describe</code> let it discover mounted tools without carrying every definition in its prompt. With the Vercel AI SDK, the adapter is two functions:</p>
+<pre><code class="language-javascript">import { generateText } from "ai";
+import { callscript } from "callscript";
+import { toAISDKTools, fromAISDKTools } from "callscript/ai-sdk";
+
+const engine = callscript({
+  tools: fromAISDKTools(tools, { namespace: "github" }),
+});
+
+await generateText({
+  model: "anthropic/claude-sonnet-5",
+  prompt: "Close every stale open issue in the 'api' repo.",
+  tools: toAISDKTools(engine), // execute + search + describe
+});</code></pre>
+<p>The language instruction the model needs is one card of roughly 500 tokens (<code>jsLanguageCard</code>, rendered by <code>engine.describe()</code>), and the validator's pointed messages teach the rest on retry. With 20 or fewer tools, signature cards inline into the <code>execute</code> tool's description; past that, the model discovers tools through <code>search</code> and <code>describe</code>, so the prompt stays small however many tools you mount. In testing, <code>engine.tools()</code> returned exactly the <code>execute</code>/<code>search</code>/<code>describe</code> trio, and a keyword search for "close" returned the matching tool card. There is also an MCP adapter — <code>fromMCP(client, { namespace })</code> from <code>callscript/mcp</code> mounts an MCP server's listed tools directly, with no added dependency — which is the Code Mode pitch applied to MCP servers without the sandbox. Scripts can even compile into tools themselves via <code>engine.tool(name, script)</code>, mountable on another engine, with suspensions and early returns composing across the boundary.</p>
+<h2 id="when-to-use-this-vs-alternatives">When to use this vs alternatives</h2>
+<p><strong>Classic tool calling</strong> remains right when each step genuinely needs the model's judgment — open-ended research, ambiguous branching, one decision at a time. Callscript wins when the shape of the job is known once the data arrives: filter, fan out, aggregate, notify. You trade per-step model oversight for one validated plan, fewer round-trips, and intermediates that never touch the context window.</p>
+<p><strong>Sandboxed Code Mode</strong> (Cloudflare, Anthropic's MCP code execution) gives the model a Turing-complete language: real loops, libraries, arbitrary computation. Choose it when steps need genuine code — parsing, math, data wrangling beyond pure expressions. The cost is the sandbox itself and everything that comes with it: isolation, limits, monitoring, and results that come back as logged text to parse. Callscript's counter-argument is the rule of least power: calling tools does not need a Turing-complete language, and the unused power is precisely what forces the sandbox and prevents static validation, hard bounds, and pausing. If a step truly needs code, expose a code tool and let the plan call it.</p>
+<p><strong>Hand-written workflow code</strong> is still right for fixed pipelines you control end to end. Callscript is for the middle ground: the model composes the workflow at runtime, but what it composes is data you can validate, bound, audit, approve, and replay.</p>
+<p>Know the maturity before you bet on it: version 0.1.8, a Labs experiment, 38 commits, and at least one documented behavior (argument schema validation) that did not reproduce in our testing. The core loop — compile, validate, run, suspend, resume — worked exactly as documented. Pin the version, validate args in your tools, and it is reasonable to build on; treat the API as pre-1.0 and expect change.</p>
+<h2 id="the-takeaway">The takeaway</h2>
+<p>Callscript's insight is that the sandbox is a consequence, not a requirement. Restrict the model's JavaScript to calls, dataflow, branches, and bounded fan-outs, compile it into an inert JSON plan, and the properties agent infrastructure usually bolts on — validation before execution, hard call limits, approval gates, resumable runs, an auditable artifact — fall out of the representation. You installed it in one command, ran a five-step job in one round-trip, watched an unbounded loop get rejected with instructions, and paused a run for approval without any infrastructure. If your agent spends its life shuttling intermediate results through the context window one tool call at a time, this is the smallest change that fixes the shape of the problem.</p>
+<p>Sources: <a href="https://github.com/vercel-labs/callscript" rel="nofollow">vercel-labs/callscript on GitHub</a> (README, Apache-2.0), <a href="https://www.npmjs.com/package/callscript" rel="nofollow">callscript on npm</a>. All code and output verified against callscript 0.1.8 on Node 24.</p>
+</div>
+</article>
+<div class="post-engage"><div class="reactions" data-reactions="callscript-code-mode-without-sandbox-tutorial"></div><div class="comments" data-comments="callscript-code-mode-without-sandbox-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/vercel-ai-sdk-7-1-agent-steering-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>Steer a running AI agent without restarting it: hands-on with Vercel AI SDK 7.1 steering</h3><div class="meta">December 8, 2026 · 15 min read</div></a><a class="rel-card" href="/articles/build-first-mcp-server-python-sdk-tutorial/"><span class="chip">Tutorials</span><h3>Build your first MCP server in Python: tools, resources, and prompts with SDK v2</h3><div class="meta">December 10, 2026 · 15 min read</div></a><a class="rel-card" href="/articles/minimax-code-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>MiniMax Code, hands-on: the open-source coding agent that claims Claude Code quality at 57% fewer tokens</h3><div class="meta">December 10, 2026 · 14 min read</div></a><a class="rel-card" href="/articles/agent-evals-tutorial/"><span class="chip">Tutorials</span><h3>Testing agents: task-based evals for tool-using models</h3><div class="meta">September 19, 2026 · 7 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Does callscript execute the model&#x27;s JavaScript?</h3><p>No. The script is parsed into an inert JSON plan — call, let, and return steps wired by dataflow — and only the tools you mounted can execute. There is no sandbox because there is no arbitrary code to contain.</p><h3>What happens when a script uses a loop or an unknown tool?</h3><p>Validation rejects it before anything runs, with every issue reported at once and a message naming the supported spelling — an unbounded while loop, for example, points at the bounded Promise.all fan-out. engine.run throws ScriptValidationError; the model-facing execute tool returns status invalid with the issues for a retry.</p><h3>Can a callscript run pause for human approval?</h3><p>Yes. A per-step suspend option stops the run before that call fires and returns a serializable state plus a suspensions list describing the pending approval. Resume by re-running the same script with the saved state and a resolutions entry keyed by the suspension key; settled steps are reused.</p><h3>Does callscript validate tool arguments against the schema?</h3><p>Grammar and registry validation work as documented, but in our testing of version 0.1.8 argument type checking against inputSchema did not fire — a string passed where a number was declared reached the tool&#x27;s execute function. Validate arguments inside your own tools until you have verified otherwise in your version.</p></section>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
