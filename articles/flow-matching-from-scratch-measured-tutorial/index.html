@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Flow matching from scratch: train the velocity field behind FLUX and SD3 in pure NumPy — and measure why straight paths need fewer steps — AI Frontier Post</title>
+<meta name="description" content="Stable Diffusion 3 and FLUX are not classic diffusion models: they learn a velocity field along straight noise-to-data paths. We build flow matching end to end in NumPy on two moons, measure sample quality from 1 to 100 Euler steps, then apply one reflow pass and watch 2 steps match the original model&#x27;s 32.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/flow-matching-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Flow matching from scratch: train the velocity field behind FLUX and SD3 in pure NumPy — and measure why straight paths need fewer steps">
+<meta property="og:description" content="Stable Diffusion 3 and FLUX are not classic diffusion models: they learn a velocity field along straight noise-to-data paths. We build flow matching end to end in NumPy on two moons, measure sample quality from 1 to 100 Euler steps, then apply one reflow pass and watch 2 steps match the original model&#x27;s 32.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/flow-matching-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/flow-matching-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="720">
+<meta property="article:published_time" content="2026-12-17">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Flow matching from scratch: train the velocity field behind FLUX and SD3 in pure NumPy \u2014 and measure why straight paths need fewer steps", "description": "Stable Diffusion 3 and FLUX are not classic diffusion models: they learn a velocity field along straight noise-to-data paths. We build flow matching end to end in NumPy on two moons, measure sample quality from 1 to 100 Euler steps, then apply one reflow pass and watch 2 steps match the original model's 32.", "datePublished": "2026-12-17", "dateModified": "2026-12-17", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/flow-matching-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/flow-matching-from-scratch-measured-tutorial/cover.webp"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is flow matching the same thing as diffusion?", "acceptedAnswer": {"@type": "Answer", "text": "They are closely related \u2014 flow matching is a framework that includes diffusion-style probability paths as special cases \u2014 but the rectified-flow variant used by SD3 and FLUX differs in practice: straight-line interpolation between noise and data, a velocity-prediction target, and ODE sampling, instead of a variance-preserving noising schedule and noise prediction."}}, {"@type": "Question", "name": "Why doesn't the flow-matching training loss go to zero?", "acceptedAnswer": {"@type": "Answer", "text": "Because noise and data are paired independently, many different straight lines pass through the same point (x_t, t) with different velocities. The best prediction is their conditional mean, and the remaining loss is the conditional variance around it. In our run it plateaued at 1.32; after reflow, with deterministic couplings, it fell to 0.0009."}}, {"@type": "Question", "name": "How many sampling steps does a flow-matching model need?", "acceptedAnswer": {"@type": "Answer", "text": "It depends on trajectory curvature. Our base model needed about 32 Euler steps to saturate (SWD 0.043, vs 0.74 at 1 step); after one reflow pass, 2 steps matched that quality. Production rectified-flow image models typically run in roughly 4-28 steps depending on the variant, with distilled versions at 1-4."}}, {"@type": "Question", "name": "What do I need to run this tutorial?", "acceptedAnswer": {"@type": "Answer", "text": "Python 3.10+ and NumPy. The model is a hand-written MLP with manual backprop; each 3,000-step training run took about 2.3 minutes on one shared CPU core. No GPU, model download, or API key is required."}}]}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Flow matching from scratch: train the velocity field behind FLUX and SD3 in pure NumPy — and measure why straight paths need fewer steps</h1>
+<p class="lede">Stable Diffusion 3 and FLUX are not classic diffusion models: they learn a velocity field along straight noise-to-data paths. We build flow matching end to end in NumPy on two moons, measure sample quality from 1 to 100 Euler steps, then apply one reflow pass and watch 2 steps match the original model&#x27;s 32.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 17, 2026 · 12 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Flow matching trains a network to predict the constant velocity <code>x1 - x0</code> along straight noise-to-data lines — no noise schedule, plain MSE. Built in pure NumPy on two moons, the base model needs ~32 Euler steps to saturate (sliced Wasserstein 0.043; 1 step: 0.74) because independent pairing bends the sampling trajectories (path length 2.11x the straight distance). One reflow pass — retrain on the model's own noise-to-endpoint pairs — drops the loss from 1.32 to 0.0009, straightens paths to 1.005x, and lets 2 steps match the original 32. This is the objective under FLUX and SD3.</div>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/flow-matching-from-scratch-measured-tutorial/cover.webp" alt="Trajectories of a learned flow-matching velocity field carrying Gaussian noise points onto a two-moons data distribution"></figure>
+<div class="article-body">
+<p>Here is a fact that surprises people who learned generative modeling from the original diffusion papers: Stable Diffusion 3 and FLUX — the open image models most production pipelines now run — are not trained the way DDPM was. There is no noise schedule, no variance-preserving forward process, and the network does not predict noise. Instead the model learns a <strong>velocity field</strong>: a function <em>v</em>(<em>x</em>, <em>t</em>) that says, for any point <em>x</em> partway between pure noise (<em>t</em> = 0) and a finished image (<em>t</em> = 1), which direction to move and how fast. Generation is then just numerical integration — start from Gaussian noise and follow the field. This framework is <strong>flow matching</strong> (Lipman et al., Meta AI, 2022; the straight-line special case is <strong>rectified flow</strong>, Liu et al., 2022), and it is also the training objective behind most current video generators.</p>
+<p>The training recipe fits in three lines, which is exactly why it is worth building by hand once: you will see where the "straight paths need fewer steps" claim comes from, why the first model you train still cannot sample in one step, and how one extra training pass — <em>reflow</em> — fixes that. Everything below is pure NumPy (no PyTorch, no GPU): a small MLP learns to turn Gaussian noise into a two-moons distribution, and every number is measured output from the code in this article, run on Python 3.12 with NumPy 1.26.</p>
+
+<h2 id="what-you-need">What you'll need<a class="anchor" href="#what-you-need" aria-label="Link to section">#</a></h2>
+<ul>
+<li><strong>Python 3.10+ and NumPy.</strong> Nothing else for the model itself; matplotlib only if you want the plots. No GPU, no downloads, no API key.</li>
+<li><strong>Background:</strong> you know what a neural network training loop is, and roughly what diffusion models do (iteratively denoise). No stochastic calculus required — that is rather the point.</li>
+<li><strong>Time and cost:</strong> free. Each training run below is 3,000 steps of batch 1,024 and took about 2.3 minutes on a single shared CPU core; on a normal laptop it is faster.</li>
+</ul>
+
+<h2 id="step-1">Step 1: The idea — regress a velocity, not noise<a class="anchor" href="#step-1" aria-label="Link to section">#</a></h2>
+<p>Pick a noise sample <em>x</em><sub>0</sub> ~ N(0, <em>I</em>) and a data sample <em>x</em><sub>1</sub>. Draw the straight line between them and stop at a random point along it:</p>
+<pre><code class="language-text">x_t = (1 - t) * x_0 + t * x_1        t in [0, 1]
+velocity along this line = x_1 - x_0  (constant — it is a straight line)</code></pre>
+<p>Now train a network <em>v</em><sub>θ</sub>(<em>x</em><sub>t</sub>, <em>t</em>) to predict that velocity, with plain mean-squared error. That is the entire loss. Two things make it legitimate rather than a hack. First, although each training pair defines its own straight line, the network sees only (<em>x</em><sub>t</sub>, <em>t</em>) — not which pair produced it — so it learns the <em>average</em> velocity of all lines passing through that point, weighted by how likely each is. Lipman et al. prove this conditional objective has exactly the same gradient as regressing onto the true marginal velocity field of the interpolating distribution, which is intractable to write down directly. Second, that marginal field genuinely transports noise to data: integrating d<em>x</em>/d<em>t</em> = <em>v</em>(<em>x</em>, <em>t</em>) from <em>t</em> = 0 to 1 maps the Gaussian onto the data distribution. Training never integrates anything — one network call per example, like diffusion — which is why the paper calls it <em>simulation-free</em>.</p>
+<p>Our data distribution is two moons: two interleaving half-circles with a hole in the middle. It is the right toy for this because a model that merely matches the mean and covariance will fill the hole and fail visibly, and because we can measure sample quality exactly instead of eyeballing it.</p>
+<pre><code class="language-python">import numpy as np
+rng = np.random.default_rng(7)
+
+def moons(n, noise=0.06, r=None):
+    &quot;&quot;&quot;Two interleaving half-circles: a distribution with a hole in the middle.&quot;&quot;&quot;
+    r = r or rng
+    a1 = r.uniform(0, np.pi, n // 2); a2 = r.uniform(0, np.pi, n - n // 2)
+    m1 = np.stack([np.cos(a1), np.sin(a1)], 1)
+    m2 = np.stack([1 - np.cos(a2), 0.5 - np.sin(a2)], 1)
+    x = np.vstack([m1, m2]) + noise * r.standard_normal((n, 2))
+    return (x - [0.5, 0.25]) * 1.4
+
+def feats(x, t):
+    &quot;&quot;&quot;Network input: position + sinusoidal time embedding.&quot;&quot;&quot;
+    fr = np.array([1, 2, 4, 8, 16, 32], float) * np.pi
+    ang = t[:, None] * fr
+    return np.concatenate([x, np.sin(ang), np.cos(ang), t[:, None]], 1)</code></pre>
+<p>The time embedding matters more than it looks. The velocity field changes character along the path — near <em>t</em> = 0 it mostly says "head toward the data manifold", near <em>t</em> = 1 it makes fine corrections — so <em>t</em> enters through sinusoidal features at six frequencies, the same trick transformers use for position, giving the MLP a smooth but expressive way to vary its behavior with time.</p>
+
+<h2 id="step-2">Step 2: A velocity network in raw NumPy<a class="anchor" href="#step-2" aria-label="Link to section">#</a></h2>
+<p>The network is a 3-hidden-layer MLP, width 96, SiLU activations, manual backprop, Adam. Writing it by hand is deliberate: there is no framework magic between you and the objective, and the same code shape — bigger backbone, conditioning inputs added — is what SD3 and FLUX train, with a transformer (MM-DiT) in place of the MLP and image latents in place of 2-D points.</p>
+<pre><code class="language-python">class MLP:  # 15 -&gt; 96 -&gt; 96 -&gt; 96 -&gt; 2, SiLU, manual backprop + Adam
+    def __init__(s, din=15, h=96, seed=0):
+        r = np.random.default_rng(seed); s.W, s.b = [], []
+        for a, b in [(din, h), (h, h), (h, h), (h, 2)]:
+            s.W.append(r.standard_normal((a, b)) * np.sqrt(2 / a)); s.b.append(np.zeros(b))
+        s.m = [np.zeros_like(w) for w in s.W];  s.v = [np.zeros_like(w) for w in s.W]
+        s.mb = [np.zeros_like(b) for b in s.b]; s.vb = [np.zeros_like(b) for b in s.b]; s.k = 0
+    def fwd(s, X):
+        s.a, s.z, h = [X], [], X
+        for i in range(3):
+            z = h @ s.W[i] + s.b[i]; s.z.append(z)
+            h = z / (1 + np.exp(-z)); s.a.append(h)          # SiLU
+        return h @ s.W[3] + s.b[3]
+    def train_batch(s, X, Y, lr=2e-3):
+        out = s.fwd(X); d = 2 * (out - Y) / len(X)
+        gW, gb = [None]*4, [None]*4
+        for i in (3, 2, 1, 0):
+            gW[i] = s.a[i].T @ d; gb[i] = d.sum(0)
+            if i:
+                z = s.z[i-1]; sg = 1 / (1 + np.exp(-z))
+                d = (d @ s.W[i].T) * (sg + z * sg * (1 - sg))
+        s.k += 1
+        for P, G, M, V in [(s.W, gW, s.m, s.v), (s.b, gb, s.mb, s.vb)]:
+            for i in range(4):
+                M[i] = .9*M[i] + .1*G[i]; V[i] = .999*V[i] + .001*G[i]**2
+                P[i] -= lr * (M[i]/(1-.9**s.k)) / (np.sqrt(V[i]/(1-.999**s.k)) + 1e-8)
+        return float(np.mean((out - Y)**2))
+    def vel(s, x, t):
+        return s.fwd(feats(x, np.full(len(x), t)))</code></pre>
+<p>One detail to notice in <code>vel()</code>: at sampling time every point in the batch shares the same <em>t</em>, because we integrate the whole batch in lockstep. In image models each sample likewise carries one timestep for the whole latent — the per-pixel variation comes from the backbone, not from per-pixel time.</p>
+
+<h2 id="step-3">Step 3: Train, then integrate — and count your steps<a class="anchor" href="#step-3" aria-label="Link to section">#</a></h2>
+<p>The training loop is the three-line recipe with bookkeeping. Note the pairing: noise and data are drawn <em>independently</em> every batch. That independence is what makes the conditional lines cross each other everywhere, which will matter in Step 4.</p>
+<pre><code class="language-python">def train(pairs=None, steps=3000, logit_normal=False, seed=0):
+    net, losses = MLP(seed=seed), []
+    for k in range(steps):
+        B = 1024
+        if pairs is None:                       # fresh noise + fresh data
+            x1, x0 = moons(B), rng.standard_normal((B, 2))
+        else:                                   # reflow: fixed coupled pairs
+            idx = rng.integers(0, len(pairs[0]), B)
+            x0, x1 = pairs[0][idx], pairs[1][idx]
+        t = (1/(1+np.exp(-rng.standard_normal(B))) if logit_normal
+             else rng.uniform(0, 1, B))
+        xt = (1-t[:, None])*x0 + t[:, None]*x1  # point on the straight path
+        lr = 2e-3 if k &lt; steps*0.7 else 5e-4
+        losses.append(net.train_batch(feats(xt, t), x1-x0, lr))  # target velocity
+    return net, float(np.mean(losses[-200:]))
+
+def sample(net, n=4000, steps=32, x0=None):
+    &quot;&quot;&quot;Euler-integrate dx/dt = v(x, t) from noise (t=0) to data (t=1).&quot;&quot;&quot;
+    x = np.random.default_rng(123).standard_normal((n, 2)) if x0 is None else x0.copy()
+    for i in range(steps):
+        x = x + net.vel(x, i/steps) / steps
+    return x
+
+def swd(a, b, dirs=128):
+    &quot;&quot;&quot;Sliced Wasserstein distance: mean 1-D transport cost over random axes.&quot;&quot;&quot;
+    r = np.random.default_rng(5)
+    u = r.standard_normal((dirs, 2)); u /= np.linalg.norm(u, axis=1, keepdims=True)
+    return float(np.mean(np.abs(np.sort(a @ u.T, 0) - np.sort(b @ u.T, 0))))</code></pre>
+<p>For measurement we use <strong>sliced Wasserstein distance</strong> (SWD): project both sample sets onto 128 random axes, sort each 1-D projection, and average the absolute gaps. Zero means identical distributions; for calibration, two independent sets of 4,000 <em>true</em> moon samples score 0.0157 against each other — that is the floor set by finite samples. Now train and sweep the number of Euler steps at sampling time:</p>
+<pre><code class="language-python">net, loss = train()
+print(f&quot;final loss {loss:.4f}&quot;)                       # 1.3226
+true = moons(4000, r=np.random.default_rng(99))
+for s in [1, 2, 4, 8, 16, 32, 64, 100]:
+    print(s, round(swd(sample(net, steps=s), true), 4))
+# 1: 0.7386   2: 0.3509   4: 0.1722   8: 0.0867
+# 16: 0.0561  32: 0.0431  64: 0.0405  100: 0.0401
+# (true-vs-true floor: 0.0157)</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/flow-matching-from-scratch-measured-tutorial/img2.webp" alt="Four panels comparing generated samples in blue against true two-moons data in orange: 1 Euler step collapses to a blob in the center, 4 steps roughly finds the moons but fills the gap, 32 steps traces both moons, and after one reflow pass 2 steps match the 32-step result"><figcaption>Generated samples (blue) vs true data (orange), from the code in this tutorial. One Euler step averages all velocities into a central blob; quality saturates around 32 steps; after reflow, 2 steps suffice.</figcaption></figure>
+<p>Read the sweep as a story about curvature. At 1 step, SWD is 0.74 and the samples collapse into a blob near the center — unsurprising, because a single Euler step applies the <em>average</em> velocity at <em>t</em> = 0, and averaged over all the moons it points at the middle. Each doubling of steps roughly halves the error until about 32 steps (0.043), after which you are paying for integration precision the network itself cannot match: 100 steps buys 0.040. The final training loss, 1.32, is also informative — it does <em>not</em> go to zero, and it should not. At a given (<em>x</em><sub>t</sub>, <em>t</em>), many different pairs pass through with different velocities; the best possible prediction is their conditional mean, and the irreducible loss is the conditional variance around it. If your flow-matching loss plateaus well above zero, that alone is not a bug.</p>
+<p>Why are so many steps needed if the training paths are straight? Because the <em>marginal</em> trajectories — the ones the learned field actually produces — are not. Independent pairing means lines cross; at each crossing the field averages the velocities, bending trajectories. We measured it directly: integrating with 100 steps, the average path length is <strong>2.11×</strong> the straight-line distance from start to end (median 1.74×). The model spends half its journey detouring. That gap between straight conditional paths and curved marginal paths is precisely what rectified flow's second act attacks.</p>
+
+<h2 id="step-4">Step 4: Reflow — straighten the paths you actually take<a class="anchor" href="#step-4" aria-label="Link to section">#</a></h2>
+<p>The fix, from Liu et al., is almost cheeky. Use the trained model to generate endpoints: for each of 8,000 fresh noise points, integrate 32 steps and record where it lands. Now you have <em>coupled</em> pairs (<em>x</em><sub>0</sub>, <em>x̂</em><sub>1</sub>) — pairs the model's own dynamics already connect. Retrain from scratch on these fixed pairs, same loss, same architecture. Because each noise point now has exactly one destination and the destinations are distributed like the data, the conditional lines stop crossing in conflicting ways, and the marginal trajectories become nearly straight.</p>
+<pre><code class="language-python"># Reflow: couple each noise point with the endpoint the model sends it to,
+# then retrain on those fixed pairs.
+x0 = np.random.default_rng(321).standard_normal((8000, 2))
+x1_hat = sample(net, n=8000, steps=32, x0=x0)
+net2, loss2 = train(pairs=(x0, x1_hat), seed=1)
+print(f&quot;reflow final loss {loss2:.4f}&quot;)               # 0.0009
+for s in [1, 2, 4, 8, 16]:
+    print(s, round(swd(sample(net2, steps=s), true), 4))
+# 1: 0.0512   2: 0.0445   4: 0.0442   8: 0.0440   16: 0.0437</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/flow-matching-from-scratch-measured-tutorial/img3.webp" alt="Line chart of sliced Wasserstein distance versus Euler steps: the base flow-matching model improves from 0.74 at 1 step to 0.04 at 32 steps, the reflowed model starts at 0.05 in a single step and is flat thereafter, and logit-normal timestep sampling sits between them at low step counts"><figcaption>Sliced Wasserstein distance vs Euler steps (lower is better; dotted line is the true-vs-true floor). One reflow pass moves the whole curve: 2 steps after reflow match 32 steps before it.</figcaption></figure>
+<p>The numbers are dramatic. The reflow training loss falls to <strong>0.0009</strong> — three orders of magnitude below the first model — because the target velocity is now (nearly) a deterministic function of (<em>x</em><sub>t</sub>, <em>t</em>): there is no longer a crowd of conflicting lines to average. Path straightness improves from 2.11× to <strong>1.005×</strong>, essentially perfectly straight. And sampling collapses to a couple of steps: 1 Euler step now scores SWD 0.051 (versus 0.74 before), and 2 steps score 0.0445 — matching the original model at 32 steps (0.0431). A 16× reduction in sampling cost for the price of one extra training run on self-generated pairs. This is the same principle, scaled up and combined with distillation, behind the few-step variants of rectified-flow image models; InstaFlow showed a single reflow-style pass can push a text-to-image model to one-step generation.</p>
+<p>Two honest caveats. Reflow cannot exceed the teacher: the endpoints <em>x̂</em><sub>1</sub> come from the first model, so its biases — here, samples slightly more diffuse than the true moons, visible in the panels — are inherited, which is why the reflowed SWD saturates at 0.044 rather than approaching the 0.016 floor. And repeated reflow can accumulate that error; in practice one or two passes is the sweet spot, ideally with the endpoint generation done at high step counts.</p>
+
+<h2 id="step-5">Step 5: Where you sample t — the SD3 tweak<a class="anchor" href="#step-5" aria-label="Link to section">#</a></h2>
+<p>One more knob the SD3 paper found mattered at scale: instead of drawing <em>t</em> uniformly, draw it from a <strong>logit-normal</strong> distribution, concentrating training on the middle of the path where the trajectory decisions are hardest (near the ends, the velocity is comparatively easy to predict). Our <code>train()</code> already supports it via <code>logit_normal=True</code>. Retraining the base model that way, same seed budget:</p>
+<pre><code class="language-text">uniform t:       4 steps SWD 0.1722    8 steps 0.0867    32 steps 0.0431
+logit-normal t:  4 steps SWD 0.1272    8 steps 0.0653    32 steps 0.0451</code></pre>
+<p>Logit-normal sampling is about 25% better in the few-step regime and a wash at 32 steps — consistent with SD3's finding that it helps most where sampling is coarse, though with a single seed at toy scale you should read this as "direction matches the paper", not as a precise effect size. SD3 additionally shifts the timestep schedule with image resolution; the intuition is the same family — spend model capacity and integration steps where the path is hardest.</p>
+
+<h2 id="which-approach">Which approach should you use?<a class="anchor" href="#which-approach" aria-label="Link to section">#</a></h2>
+<ul>
+<li><strong>Training your own generative model today:</strong> start with rectified flow / flow matching. The objective is simpler than DDPM's (no schedule tuning), training is simulation-free, and the straight-path bias gives you few-step sampling headroom that curved diffusion paths do not.</li>
+<li><strong>Sampling budget is the constraint:</strong> budget for a reflow (or distillation) pass from the start. As measured above, it converts training compute into a ~16× sampling saving, and the endpoint dataset is free — your own model generates it.</li>
+<li><strong>You need exact likelihoods or a principled SDE:</strong> classic diffusion / score matching still has the more mature tooling. Flow matching can be cast in those terms, but if likelihood evaluation is the deliverable, use the formulation built for it.</li>
+<li><strong>Debugging a flow model:</strong> check the three diagnostics from this tutorial before touching architecture — loss plateau (expected, from conditional variance), path straightness ratio (curvature you are paying steps for), and quality-vs-steps curve (where integration stops being the bottleneck).</li>
+</ul>
+
+<h2 id="takeaway">The takeaway<a class="anchor" href="#takeaway" aria-label="Link to section">#</a></h2>
+<p>Flow matching replaces "learn to undo a noising process" with "learn the velocity of a straight line from noise to data", and the conditional-expectation argument makes that regression exact. The catch our measurements expose is that straight <em>training</em> lines do not give straight <em>sampling</em> trajectories — independent pairing bends them (2.11× detours, 32 Euler steps to saturate). Reflow closes the gap by retraining on the model's own noise-to-endpoint couplings: loss 1.32 → 0.0009, straightness 2.11× → 1.005×, and 2 sampling steps doing the work of 32. When you next run FLUX or SD3 at 4 steps instead of 50, this — straightened velocity fields, plus logit-normal timestep weighting — is the machinery you are benefiting from. Sources: Lipman et al., <a href="https://arxiv.org/abs/2210.02747" rel="nofollow">Flow Matching for Generative Modeling</a>; Liu et al., <a href="https://arxiv.org/abs/2209.03003" rel="nofollow">Flow Straight and Fast: Learning to Generate and Transfer Data with Rectified Flow</a>; Esser et al., <a href="https://arxiv.org/abs/2403.03206" rel="nofollow">Scaling Rectified Flow Transformers for High-Resolution Image Synthesis</a> (Stable Diffusion 3).</p>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="flow-matching-from-scratch-measured-tutorial"></div><div class="comments" data-comments="flow-matching-from-scratch-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/flux-3-1-image-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>FLUX 3.1 Image, hands-on: generate and edit images in seconds with the BFL API</h3><div class="meta">December 4, 2026 &middot; 8 min read</div></a><a class="rel-card" href="/articles/flux-1-dev-local-image-generation-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>FLUX.1 [dev]: generate images on your own GPU — hands-on with Black Forest Labs&#x27; open model</h3><div class="meta">November 5, 2026 &middot; 8 min read</div></a><a class="rel-card" href="/articles/diffusion-models-explained/"><span class="chip">Research</span><h3>How diffusion models actually make images: noise, schedules, and conditioning</h3><div class="meta">August 19, 2026 &middot; 8 min read</div></a><a class="rel-card" href="/articles/flux-2-dev-cloudflare-workers-ai-tutorial/"><span class="chip">Tutorials</span><h3>Run FLUX.2 [dev] without a GPU: serverless image generation on Cloudflare Workers AI</h3><div class="meta">November 21, 2026 &middot; 8 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Is flow matching the same thing as diffusion?</h3><p>They are closely related — flow matching is a framework that includes diffusion-style probability paths as special cases — but the rectified-flow variant used by SD3 and FLUX differs in practice: straight-line interpolation between noise and data, a velocity-prediction target, and ODE sampling, instead of a variance-preserving noising schedule and noise prediction.</p><h3>Why doesn&#x27;t the flow-matching training loss go to zero?</h3><p>Because noise and data are paired independently, many different straight lines pass through the same point (x_t, t) with different velocities. The best prediction is their conditional mean, and the remaining loss is the conditional variance around it. In our run it plateaued at 1.32; after reflow, with deterministic couplings, it fell to 0.0009.</p><h3>How many sampling steps does a flow-matching model need?</h3><p>It depends on trajectory curvature. Our base model needed about 32 Euler steps to saturate (SWD 0.043, vs 0.74 at 1 step); after one reflow pass, 2 steps matched that quality. Production rectified-flow image models typically run in roughly 4-28 steps depending on the variant, with distilled versions at 1-4.</p><h3>What do I need to run this tutorial?</h3><p>Python 3.10+ and NumPy. The model is a hand-written MLP with manual backprop; each 3,000-step training run took about 2.3 minutes on one shared CPU core. No GPU, model download, or API key is required.</p></section>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
