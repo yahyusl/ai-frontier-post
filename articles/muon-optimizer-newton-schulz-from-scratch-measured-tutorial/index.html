@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Muon from scratch: orthogonalize the momentum, measured against AdamW and SGD — AI Frontier Post</title>
+<meta name="description" content="Muon replaces each hidden-layer update with its nearest semi-orthogonal matrix, so rare directions stop being drowned out. We implement the five-step Newton-Schulz iteration in NumPy, measure the spectrum of a condition-1000 update, expose the shape-dependent scaling trap, and show Muon cutting relative error to 0.45% where SGD-momentum leaves 24% - plus the small-MLP regime where it does not win.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/muon-optimizer-newton-schulz-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Muon from scratch: orthogonalize the momentum, measured against AdamW and SGD">
+<meta property="og:description" content="Muon replaces each hidden-layer update with its nearest semi-orthogonal matrix, so rare directions stop being drowned out. We implement the five-step Newton-Schulz iteration in NumPy, measure the spectrum of a condition-1000 update, expose the shape-dependent scaling trap, and show Muon cutting relative error to 0.45% where SGD-momentum leaves 24% - plus the small-MLP regime where it does not win.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/muon-optimizer-newton-schulz-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/muon-optimizer-newton-schulz-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="896">
+<meta property="article:published_time" content="2026-12-18">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Muon from scratch: orthogonalize the momentum, measured against AdamW and SGD", "description": "Muon replaces each hidden-layer update with its nearest semi-orthogonal matrix, so rare directions stop being drowned out. We implement the five-step Newton-Schulz iteration in NumPy, measure the spectrum of a condition-1000 update, expose the shape-dependent scaling trap, and show Muon cutting relative error to 0.45% where SGD-momentum leaves 24% - plus the small-MLP regime where it does not win.", "datePublished": "2026-12-18", "dateModified": "2026-12-18", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/muon-optimizer-newton-schulz-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/muon-optimizer-newton-schulz-from-scratch-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is Muon?", "acceptedAnswer": {"@type": "Answer", "text": "Muon (MomentUm Orthogonalized by Newton-Schulz) is an optimizer for the 2D weight matrices of hidden layers. It takes the SGD-momentum update and orthogonalizes it with five Newton-Schulz steps, replacing the update with approximately its nearest semi-orthogonal matrix so all directions carry comparable weight. Embeddings, the output head, biases and norms stay on AdamW."}}, {"@type": "Question", "name": "How do I use Muon in PyTorch?", "acceptedAnswer": {"@type": "Answer", "text": "PyTorch 2.9+ ships torch.optim.Muon. Split parameters: hidden-layer 2D matrices to Muon (momentum 0.95, nesterov True, ns_steps 5), everything else to AdamW, and step both optimizers. Use adjust_lr_fn='match_rms_adamw' for Moonshot's 0.2*sqrt(max(A,B)) update scaling so an AdamW-tuned learning rate transfers, or 'original' for Keller Jordan's scaling."}}, {"@type": "Question", "name": "Why does Muon need shape-dependent scaling?", "acceptedAnswer": {"@type": "Answer", "text": "An orthogonal A x B update has per-entry RMS 1/sqrt(max(A,B)), so wide matrices get much smaller per-entry steps than square ones at the same learning rate. Moonshot's rescaling by 0.2*sqrt(max(A,B)) pins update RMS to about 0.2 for every shape. In our measurements the scaled RMS landed between 0.15 and 0.19 across shapes from 64x1024 to 256x256."}}, {"@type": "Question", "name": "Does Muon always beat AdamW?", "acceptedAnswer": {"@type": "Answer", "text": "No. Its documented wins are large-batch, large-scale training - Moonshot reported about 52% of AdamW's FLOPs to the same loss at compute-optimal scale for the Moonlight model. On our small MLP (128-wide, batch 256, 500 steps) Muon's best validation loss was 0.836 versus AdamW's 0.815. On an ill-conditioned matrix regression isolating the mechanism, Muon left 0.45% relative error versus 24% for SGD-momentum and 39% for Adam."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Muon from scratch: orthogonalize the momentum, measured against AdamW and SGD</h1>
+<p class="lede">Muon replaces each hidden-layer update with its nearest semi-orthogonal matrix, so rare directions stop being drowned out. We implement the five-step Newton-Schulz iteration in NumPy, measure the spectrum of a condition-1000 update, expose the shape-dependent scaling trap, and show Muon cutting relative error to 0.45% where SGD-momentum leaves 24% - plus the small-MLP regime where it does not win.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 18, 2026 · 12 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Muon replaces each hidden-layer update with its nearest semi-orthogonal matrix, so rare directions stop being drowned out. We implement the five-step Newton-Schulz iteration in NumPy, measure the spectrum of a condition-1000 update, expose the shape-dependent scaling trap, and show Muon cutting relative error to 0.45% where SGD-momentum leaves 24% - plus the small-MLP regime where it does not win.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What it is:</b> Muon orthogonalizes hidden-layer momentum updates via five Newton–Schulz steps (coefficients 3.4445, -4.7750, 2.0315); now in PyTorch as <code>torch.optim.Muon</code> (2.9 docs).</li><li><b>Measured:</b> on a condition-1000 update, five steps lift the smallest singular value from 0.0004 to 0.21 (top saturates at 1.20); update RMS follows 1/sqrt(max(A,B)) until Moonshot rescaling pins it near 0.2.</li><li><b>Mechanism test:</b> ill-conditioned matrix regression, 300 steps — relative error Muon 0.0045, SGD-momentum 0.2405, Adam 0.3854, each at its best stable learning rate.</li><li><b>Caveat:</b> on a small MLP (batch 256) Muon did not beat AdamW (0.836 vs 0.815 validation loss); its wins are large-batch, large-scale training, e.g. Moonlight at ~52% of AdamW FLOPs.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/muon-optimizer-newton-schulz-from-scratch-measured-tutorial/cover.webp" alt="Chart of Newton-Schulz singular values over eight steps: largest saturates near 1.2, smallest climbs from 0.0004 to 0.68"><figcaption>Newton–Schulz on a condition-1000 update, measured in this tutorial. Chart: AI Frontier Post.</figcaption></figure>
+<div class="article-body"><p>AdamW treats a weight matrix as a bag of independent scalars. Muon treats it as a matrix. That one change — orthogonalize the momentum update before applying it, so every direction in the update carries comparable weight instead of a few dominant directions drowning out the rest — is now in PyTorch itself: <code>torch.optim.Muon</code> ships in the 2.9 documentation with the same defaults Keller Jordan published in 2024. Moonshot AI's scaling study then trained Moonlight, a 3B-active/16B-total mixture-of-experts model on 5.7 trillion tokens, with Muon, and reported roughly twice the compute efficiency of AdamW at compute-optimal training — about 52% of the FLOPs to reach the same loss.</p>
+<p>This tutorial builds Muon from scratch in NumPy, measures the three things that actually determine whether your implementation is right — what five Newton–Schulz steps do to a badly conditioned update, how the update scale depends on matrix shape, and whether orthogonalization helps on a problem where rare directions matter — and then shows the production wiring in PyTorch. It also reports a result the hype usually omits: on a small MLP, our Muon did not beat a tuned AdamW. Both outcomes are informative, and you will see exactly where each one comes from.</p>
+
+<h2 id="what-you-will-need">What you'll need</h2>
+<ul>
+<li>Python 3.11+ and NumPy for the from-scratch parts. Every number below was produced on Python 3.12.3 with NumPy 1.26.4; the full script runs in about four seconds on CPU.</li>
+<li>PyTorch 2.9 or newer only for the final wiring step, where <code>torch.optim.Muon</code> is documented. No GPU is required to follow along.</li>
+<li>No accounts, no API keys, no downloads. Cost: zero.</li>
+</ul>
+<p>One scope rule before any code: Muon is only for the 2D weight matrices of hidden layers. Embeddings, the output head, biases, and norm gains stay on AdamW. Jordan's writeup is explicit that optimizing the embedding and final classifier with Muon hurts, even though they are 2D, and PyTorch's documentation repeats the split. A Muon setup is therefore always two optimizers stepped together.</p>
+
+<h2 id="step-1-the-idea">Step 1: The idea in three lines</h2>
+<p>For a hidden-layer weight <code>W</code> with gradient <code>G</code>, one Muon step is:</p>
+<pre><code class="language-text">B  = mu * B + G              # ordinary momentum buffer, mu = 0.95
+O  = NewtonSchulz5(G + mu*B) # Nesterov lookahead, then orthogonalize
+W -= lr * scale * O          # scale depends on the matrix shape (Step 4)</code></pre>
+<p>Orthogonalizing a matrix <code>M = U S V^T</code> means replacing it with <code>U V^T</code>: keep the directions, set every singular value to 1. It is the nearest semi-orthogonal matrix to <code>M</code> in Frobenius norm. Why would you want that? Jordan's empirical observation is that SGD-momentum and Adam updates for transformer weight matrices typically have very high condition number — they are almost low-rank, dominated by a few directions. Orthogonalization raises the scale of the remaining, rare directions, which are small in the update but still carry learning signal. Step 5 builds a problem where you can watch that mechanism pay off, and Step 6 shows where it does not.</p>
+<p>Computing <code>U V^T</code> by SVD every step is far too slow. Muon instead runs a fixed quintic Newton–Schulz iteration, which is pure matrix multiplication and stable in bfloat16 on tensor cores.</p>
+
+<h2 id="step-2-implement-newton-schulz">Step 2: Implement Newton–Schulz</h2>
+<p>The iteration is a matrix polynomial. If <code>X = U S V^T</code>, then <code>aX + b(XX^T)X + c(XX^T)^2 X = U (aS + bS^3 + cS^5) V^T</code> — the singular vectors never change, and each singular value is mapped independently through <code>phi(x) = a x + b x^3 + c x^5</code>. So the whole design problem reduces to picking <code>(a, b, c)</code> so that iterating <code>phi</code> sends every <code>x</code> in <code>[0, 1]</code> toward 1, fast for small <code>x</code>. Jordan's tuned coefficients, <code>(3.4445, -4.7750, 2.0315)</code>, maximize the slope at zero while accepting a limit anywhere in about <code>[0.7, 1.3]</code> instead of exactly 1 — that slack is what buys convergence in five steps. Two implementation details matter: divide by the Frobenius norm first so all singular values start in <code>[0, 1]</code> (harmless, since orthogonalization is scale-invariant), and transpose tall matrices so the Gram matrix <code>X X^T</code> is the smaller one.</p>
+<pre><code class="language-python">import numpy as np
+
+def ns5(G, steps=5, eps=1e-7):
+    """Newton-Schulz orthogonalization (Keller Jordan's tuned quintic)."""
+    a, b, c = 3.4445, -4.7750, 2.0315
+    X = G / (np.linalg.norm(G) + eps)          # singular values now in [0, 1]
+    transposed = X.shape[0] &gt; X.shape[1]
+    if transposed:
+        X = X.T                                 # iterate on the smaller Gram matrix
+    for _ in range(steps):
+        A = X @ X.T
+        B = b * A + c * (A @ A)
+        X = a * X + B @ X
+    return X.T if transposed else X</code></pre>
+<p>That is the entire core of Muon. Everything else is momentum bookkeeping and one scaling factor.</p>
+
+<h2 id="step-3-measure-the-spectrum">Step 3: Measure what five steps actually do</h2>
+<p>Do not trust the word "orthogonalize" — measure it. Build a deliberately nasty update: a 128×64 matrix whose singular values run log-spaced from 1 down to 0.001, a condition number of 1000, then watch the extreme singular values as the iteration runs:</p>
+<pre><code class="language-python">rng = np.random.default_rng(7)
+m, n = 128, 64
+U, _ = np.linalg.qr(rng.standard_normal((m, n)))
+V, _ = np.linalg.qr(rng.standard_normal((n, n)))
+s = np.logspace(0, -3, n)                   # condition number 1000
+G = (U * s) @ V.T
+for steps in range(8):
+    O = ns5(G, steps=steps) if steps else G / np.linalg.norm(G)
+    sv = np.linalg.svd(O, compute_uv=False)
+    orth = np.linalg.norm(O.T @ O - np.eye(n)) / np.sqrt(n)
+    print(f"steps={steps} sv_min={sv.min():.4f} sv_max={sv.max():.4f} orth_err={orth:.4f}")</code></pre>
+<pre><code class="language-text">steps=0 sv_min=0.0004 sv_max=0.4438 orth_err=0.9851
+steps=1 sv_min=0.0015 sv_max=1.1462 orth_err=0.9130
+steps=2 sv_min=0.0053 sv_max=1.2022 orth_err=0.8267
+steps=3 sv_min=0.0181 sv_max=1.2021 orth_err=0.7229
+steps=4 sv_min=0.0624 sv_max=1.1999 orth_err=0.6096
+steps=5 sv_min=0.2139 sv_max=1.2011 orth_err=0.4657
+steps=6 sv_min=0.6818 sv_max=1.2024 orth_err=0.3512
+steps=7 sv_min=0.6819 sv_max=1.1343 orth_err=0.3466</code></pre>
+<p>Three lessons hide in this table. First, the top of the spectrum saturates almost immediately — by step 2 the largest singular value sits at 1.20, inside the deliberate <code>[0.7, 1.3]</code> acceptance band, and it never comes down to exactly 1. Muon's output is approximately orthogonal, by design. Second, the bottom of the spectrum is the slow part: after the default five steps, the smallest singular value of this condition-1000 update has only reached 0.21. It needs a sixth step to reach 0.68. Third, that is apparently fine in practice — Jordan reports that five steps suffice for transformer and small convolutional training, because real momentum updates are not as extreme as this synthetic worst case. For comparison, a plain Gaussian 512×256 matrix starts with normalized singular values in <code>[0.019, 0.105]</code> and five steps bring them to <code>[0.682, 1.134]</code>, a condition number of 1.7. If your updates are more ill-conditioned than that, <code>ns_steps</code> is a knob worth turning — each extra step is two more matmuls per matrix per optimizer step.</p>
+
+<h2 id="step-4-the-scaling-trap">Step 4: The scaling trap — update RMS depends on shape</h2>
+<p>Here is the detail that silently breaks naive Muon ports. An exactly orthogonal <code>A×B</code> update has Frobenius norm <code>sqrt(min(A, B))</code>, so its per-entry RMS is <code>1 / sqrt(max(A, B))</code>. A 4096-wide MLP matrix gets a far smaller per-entry step than a square attention matrix at the same learning rate. Measured on random matrices through our <code>ns5</code>:</p>
+<pre><code class="language-text">(256, 256)   rms=0.05661 theory=0.06250 moonshot_scaled=0.1812
+(1024, 256)  rms=0.02983 theory=0.03125 moonshot_scaled=0.1909
+(256, 1024)  rms=0.02988 theory=0.03125 moonshot_scaled=0.1912
+(64, 1024)   rms=0.02368 theory=0.03125 moonshot_scaled=0.1515</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/muon-optimizer-newton-schulz-from-scratch-measured-tutorial/img2.webp" alt="Bar chart: measured orthogonal update RMS by matrix shape versus the 1/sqrt(max(A,B)) theory, and after the Moonshot 0.2 sqrt(max) rescaling"><figcaption>Measured update RMS by shape, against theory and after Moonshot's rescaling. Chart: AI Frontier Post, from the script in this tutorial.</figcaption></figure>
+<p>Two fixes exist, and PyTorch exposes both through <code>adjust_lr_fn</code>. Keller's original scales the update by <code>sqrt(max(1, A/B))</code>. Moonshot's, from the Moonlight paper, scales by <code>0.2 * sqrt(max(A, B))</code>, which pins the update RMS to about 0.2 for every shape — the third column above — specifically so Muon can reuse the learning rate and weight decay already tuned for AdamW. The Moonlight study identifies this rescaling, plus adding decoupled weight decay, as the two changes that make Muon work out of the box at large scale. If you port Muon and it underperforms, check this factor first; an unscaled orthogonal update on wide matrices is simply a much smaller step than you think it is.</p>
+<p>The overhead, meanwhile, is small. Jordan's analysis bounds Muon's extra FLOPs at a fraction <code>T·m/B</code> of training compute, where <code>T</code> is the Newton–Schulz steps, <code>m</code> the model dimension, and <code>B</code> the batch size in tokens. For NanoGPT speedrunning (<code>m = 768</code>, <code>B = 524288</code>, <code>T = 5</code>) that is 0.7%; for a Llama-405B-scale run, about 0.5%. The catch is the denominator: small batches make the orthogonalization relatively expensive, which is one reason Muon is a large-batch pretraining tool rather than a fine-tuning one.</p>
+
+<h2 id="step-5-where-orthogonalization-wins">Step 5: Where orthogonalization wins, measured</h2>
+<p>Now the mechanism test. Fit a target matrix <code>W*</code> (64×64) through an input covariance whose eigenvalues span <code>1</code> down to <code>1e-4</code> — a few input directions dominate, most barely register. The gradient is <code>(W - W*) @ Sigma</code>, so progress in rare directions is throttled by tiny eigenvalues under any scalar-step method. The weighted loss barely notices those directions; the relative parameter error <code>||W - W*|| / ||W*||</code> exposes them. All three optimizers get 300 steps, cosine decay, and their best stable learning rate from a small grid:</p>
+<pre><code class="language-python">def run(kind, lr, steps=300, mu=0.95):
+    W = np.zeros((d, d)); mom = np.zeros_like(W)
+    mt = np.zeros_like(W); vt = np.zeros_like(W)
+    for t in range(1, steps + 1):
+        G = (W - Wstar) @ Sigma
+        lr_t = lr * 0.5 * (1 + np.cos(np.pi * (t - 1) / steps))
+        if kind == "muon":
+            mom = mu * mom + G
+            W -= lr_t * 0.2 * np.sqrt(d) * ns5(G + mu * mom)
+        elif kind == "adam":
+            mt = .9 * mt + .1 * G; vt = .999 * vt + .001 * G ** 2
+            W -= lr_t * (mt / (1 - .9 ** t)) / (np.sqrt(vt / (1 - .999 ** t)) + 1e-8)
+        else:
+            mom = mu * mom + G
+            W -= lr_t * (G + mu * mom)
+    return np.linalg.norm(W - Wstar) / np.linalg.norm(Wstar)</code></pre>
+<pre><code class="language-text">sgd  0.5   rel_err=0.3300
+sgd  1.0   rel_err=0.2405
+adam 0.01  rel_err=0.5549
+adam 0.02  rel_err=0.4679
+adam 0.04  rel_err=0.3854
+muon 0.01  rel_err=0.2723
+muon 0.02  rel_err=0.0381
+muon 0.04  rel_err=0.0045</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/muon-optimizer-newton-schulz-from-scratch-measured-tutorial/img3.webp" alt="Log-scale bar chart of relative parameter error after 300 steps: SGD-momentum 0.2405, Adam 0.3854, Muon 0.0381 and 0.0045"><figcaption>Relative parameter error on ill-conditioned matrix regression, best stable learning rate per optimizer. Chart: AI Frontier Post.</figcaption></figure>
+<p>Muon at its best learning rate leaves 0.45% relative error; the best SGD-momentum leaves 24%, Adam 39%. Adam's per-coordinate rescaling cannot fix this problem because the ill-conditioning lives in a rotated basis, not aligned with the coordinates — exactly the situation inside a transformer block, where the update's dominant directions are whatever the activations make them. Orthogonalization is basis-free: it equalizes the update across its own singular directions. Note also the learning-rate sensitivity: Muon at 0.01 is merely comparable to SGD, and at 0.04 it is fifty times better than SGD's best. The orthogonalized update has a known, shape-determined magnitude, so its useful learning-rate range is wide but not automatic — tune it.</p>
+
+<h2 id="step-6-where-it-does-not">Step 6: Where it does not win — a small MLP</h2>
+<p>Honesty check. We also trained a two-hidden-layer MLP (32→128→128→10, tanh, manual backprop in NumPy) on a synthetic teacher task, 8,192 training examples, batch 256, 500 steps with cosine decay, Muon on the two hidden matrices with Moonshot scaling and Adam on biases and head, against all-AdamW and all-SGD-momentum, each swept over learning rates. Best validation losses: AdamW 0.815 (lr 0.002), SGD-momentum 0.821 (lr 0.02), Muon 0.836 (lr 0.002). Muon was competitive but did not win.</p>
+<p>That is consistent with the literature rather than a contradiction of it. Muon's documented wins are at large batch, large width, and many steps, where updates are stable estimates and the Newton–Schulz overhead is under 1%. A 128-wide MLP at batch 256 is the opposite regime: noisy updates, small matrices, and a task where Adam's coordinate adaptivity is already well matched. If you evaluate Muon on a toy and conclude it does nothing, you have measured the toy. Evaluate it where its assumptions hold — or at minimum on a problem, like Step 5, that isolates the mechanism.</p>
+
+<h2 id="step-7-production-wiring">Step 7: Production wiring in PyTorch</h2>
+<p>With the mechanics verified, the real setup is short. Split parameters by role, give Muon the hidden matrices with Moonshot scaling if you want to start from your AdamW learning rate, and step both optimizers:</p>
+<pre><code class="language-python">import torch
+
+hidden, other = [], []
+for name, p in model.named_parameters():
+    if p.ndim == 2 and "embed" not in name and "head" not in name:
+        hidden.append(p)        # Muon: hidden-layer matrices only
+    else:
+        other.append(p)         # AdamW: embeddings, head, biases, norms
+
+muon = torch.optim.Muon(
+    hidden, lr=0.02, momentum=0.95, nesterov=True,
+    ns_coefficients=(3.4445, -4.775, 2.0315), ns_steps=5,
+    adjust_lr_fn="match_rms_adamw",   # Moonshot scaling; or "original"
+)
+adamw = torch.optim.AdamW(other, lr=3e-4, weight_decay=0.1)
+
+for x, y in loader:
+    loss = loss_fn(model(x), y)
+    loss.backward()
+    muon.step(); adamw.step()
+    muon.zero_grad(); adamw.zero_grad()</code></pre>
+<p>The defaults worth knowing from the PyTorch 2.9 documentation: <code>lr=1e-3</code>, <code>weight_decay=0.1</code>, <code>momentum=0.95</code>, <code>nesterov=True</code>, <code>eps=1e-7</code>, <code>ns_steps=5</code>, and <code>adjust_lr_fn=None</code> meaning Keller's original scaling. The <code>lr=0.02</code> above follows the reference implementations' convention for the original scaling; with <code>match_rms_adamw</code>, Moonshot's claim is that your AdamW-tuned rate transfers directly — treat both as starting points for a sweep, not as constants. Adapt the name checks to your architecture: the rule is hidden matrices to Muon, everything else to AdamW, and convolutional filters can join Muon by flattening their last three dimensions.</p>
+
+<h2 id="which-approach">Which approach should you use?</h2>
+<ul>
+<li><strong>Pretraining or large-batch training of a transformer:</strong> Muon on hidden matrices plus AdamW elsewhere is now a mainstream choice, with the Moonlight result (~52% of AdamW's FLOPs to the same loss at compute-optimal scale) as the strongest public evidence. Start with <code>match_rms_adamw</code> scaling and your AdamW learning rate, then sweep.</li>
+<li><strong>Fine-tuning, small batches, small models:</strong> stay on AdamW. The overhead fraction grows as batch shrinks, the reference implementation itself warns Muon is unlikely to work well at small batch size, and our MLP measurement shows no advantage in that regime.</li>
+<li><strong>Debugging a Muon port:</strong> check, in order, the shape scaling (Step 4), that embeddings and head are excluded, that momentum is applied before orthogonalization rather than after, and the singular values of one orthogonalized update — they should land roughly in <code>[0.7, 1.3]</code>, not at exactly 1.</li>
+</ul>
+
+<h2 id="the-takeaway">The takeaway</h2>
+<p>Muon is fifteen lines of matrix multiplication wrapped around one idea: an update matrix's directions matter more than its singular values, so set the singular values to one and let every direction learn at the same rate. Five Newton–Schulz steps get you an approximately orthogonal update — top of the spectrum saturated near 1.2, bottom still climbing on extreme inputs — at under 1% extra compute in large-batch training. The two details that decide success are the shape-dependent rescaling and the parameter split. Get those right, tune the learning rate, and the mechanism that cut relative error from 24% to 0.45% in our ill-conditioned test is the same one Moonshot scaled to 5.7 trillion tokens.</p>
+
+<h2 id="sources">Sources</h2><ul>
+<li><a href="https://kellerjordan.github.io/posts/muon/" rel="nofollow">Keller Jordan — Muon: An optimizer for hidden layers in neural networks</a> — definition, tuned Newton–Schulz coefficients, design rationale, overhead analysis.</li>
+<li><a href="https://docs.pytorch.org/docs/2.9/generated/torch.optim.Muon.html" rel="nofollow">PyTorch 2.9 documentation — torch.optim.Muon</a> — constructor defaults, both learning-rate adjustment modes, parameter-split guidance.</li>
+<li><a href="https://arxiv.org/abs/2502.16982" rel="nofollow">Liu et al. — Muon is Scalable for LLM Training (arXiv:2502.16982)</a> — weight decay plus update-RMS rescaling, scaling-law efficiency, the Moonlight model.</li>
+</ul>
+</content>
+</atem:invoke>
+</atem:function_calls></div>
+<div class="post-engage"><div class="reactions" data-reactions="muon-optimizer-newton-schulz-from-scratch-measured-tutorial"></div><div class="comments" data-comments="muon-optimizer-newton-schulz-from-scratch-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/multi-head-latent-attention-mla-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Cache 576 numbers, not 32,768: build multi-head latent attention (MLA) from scratch and prove absorption is exact</h3><div class="meta">December 17, 2026</div></a><a class="rel-card" href="/articles/continuous-batching-iteration-scheduling-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Your GPU finishes early and waits: build continuous batching from scratch — static vs iteration-level scheduling, measured</h3><div class="meta">December 16, 2026</div></a><a class="rel-card" href="/articles/flow-matching-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Flow matching from scratch: train the velocity field behind FLUX and SD3 in pure NumPy — and measure why straight paths need fewer steps</h3><div class="meta">December 17, 2026</div></a><a class="rel-card" href="/articles/rmsnorm-vs-layernorm-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Delete the mean: build RMSNorm from scratch and measure it against LayerNorm</h3><div class="meta">December 16, 2026</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>What is Muon?</h3><p>Muon (MomentUm Orthogonalized by Newton-Schulz) is an optimizer for the 2D weight matrices of hidden layers. It takes the SGD-momentum update and orthogonalizes it with five Newton-Schulz steps, replacing the update with approximately its nearest semi-orthogonal matrix so all directions carry comparable weight. Embeddings, the output head, biases and norms stay on AdamW.</p><h3>How do I use Muon in PyTorch?</h3><p>PyTorch 2.9+ ships torch.optim.Muon. Split parameters: hidden-layer 2D matrices to Muon (momentum 0.95, nesterov True, ns_steps 5), everything else to AdamW, and step both optimizers. Use adjust_lr_fn=&#x27;match_rms_adamw&#x27; for Moonshot&#x27;s 0.2*sqrt(max(A,B)) update scaling so an AdamW-tuned learning rate transfers, or &#x27;original&#x27; for Keller Jordan&#x27;s scaling.</p><h3>Why does Muon need shape-dependent scaling?</h3><p>An orthogonal A x B update has per-entry RMS 1/sqrt(max(A,B)), so wide matrices get much smaller per-entry steps than square ones at the same learning rate. Moonshot&#x27;s rescaling by 0.2*sqrt(max(A,B)) pins update RMS to about 0.2 for every shape. In our measurements the scaled RMS landed between 0.15 and 0.19 across shapes from 64x1024 to 256x256.</p><h3>Does Muon always beat AdamW?</h3><p>No. Its documented wins are large-batch, large-scale training - Moonshot reported about 52% of AdamW&#x27;s FLOPs to the same loss at compute-optimal scale for the Moonlight model. On our small MLP (128-wide, batch 256, 500 steps) Muon&#x27;s best validation loss was 0.836 versus AdamW&#x27;s 0.815. On an ill-conditioned matrix regression isolating the mechanism, Muon left 0.45% relative error versus 24% for SGD-momentum and 39% for Adam.</p></section>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
