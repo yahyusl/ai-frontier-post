@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Grad, hands-on: post-train a small model locally with no account and no GPU — AI Frontier Post</title>
+<meta name="description" content="Grad turns post-training into a build tool: point the CLI at JSONL, read a priced plan, train a LoRA adapter locally, then export, merge, or serve it. Verified end to end on CPU with grad 0.5.2 — no account, no GPU.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/grad-post-training-local-sft-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Grad, hands-on: post-train a small model locally with no account and no GPU">
+<meta property="og:description" content="Grad turns post-training into a build tool: point the CLI at JSONL, read a priced plan, train a LoRA adapter locally, then export, merge, or serve it. Verified end to end on CPU with grad 0.5.2 — no account, no GPU.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/grad-post-training-local-sft-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/grad-post-training-local-sft-tutorial/cover.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="896">
+<meta property="article:published_time" content="2026-12-18">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Grad, hands-on: post-train a small model locally with no account and no GPU", "description": "Grad turns post-training into a build tool: point the CLI at JSONL, read a priced plan, train a LoRA adapter locally, then export, merge, or serve it. Verified end to end on CPU with grad 0.5.2 \u2014 no account, no GPU.", "datePublished": "2026-12-18", "dateModified": "2026-12-18", "author": {"@type": "Person", "name": "Marcus Doyle", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/grad-post-training-local-sft-tutorial/"}, "image": "https://aifrontierpost.com/articles/grad-post-training-local-sft-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is Grad?", "acceptedAnswer": {"@type": "Answer", "text": "Grad (Gradiated/grad) is an MIT-licensed, beta post-training stack: a CLI and recipes that turn JSONL examples or production traces into small task-specific models via supervised LoRA fine-tuning, model routers, and decision models. It runs locally, self-hosted on Kubernetes, or on Gradiated Cloud."}}, {"@type": "Question", "name": "Can I train with Grad locally without an account or GPU?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. A direct local run needs no login, Docker, Node.js, or Grad server. In our verified CPU run with grad 0.5.2, a 96-record dataset trained for 110 steps, exported a PEFT adapter and a merged Hugging Face model, and served behind an OpenAI-compatible loopback endpoint."}}, {"@type": "Question", "name": "What does grad train --plan show before training?", "acceptedAnswer": {"@type": "Answer", "text": "The plan prints the split, batch size, auto-selected learning rate, step count, device, and an estimated cloud cost before you commit. Our plan showed 110 steps, batch size 8, learning rate 0.00025, and about $0.10 estimated cloud cost."}}, {"@type": "Question", "name": "Is Grad production-ready?", "acceptedAnswer": {"@type": "Answer", "text": "It is explicitly in beta: APIs, CLI flags, and recipes may change between releases, several recipes are marked coming soon, and data-cleaning and eval tooling are still missing. Pin the CLI version and export adapters in PEFT format to keep an exit ramp."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Grad, hands-on: post-train a small model locally with no account and no GPU</h1>
+<p class="lede">Grad turns post-training into a build tool: point the CLI at JSONL, read a priced plan, train a LoRA adapter locally, then export, merge, or serve it. Verified end to end on CPU with grad 0.5.2 — no account, no GPU.</p>
+<div class="byline"><span class="avatar">MD</span><span class="who"><b>Marcus Doyle</b><span>Staff Writer · December 18, 2026 · 12 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Grad makes post-training feel like a build tool — validate JSONL offline, read a priced plan, train a LoRA adapter, export or serve the artifact. The full local loop runs on CPU with no account; verified with grad 0.5.2 on a 96-record dataset over 110 steps.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What it is:</b> MIT-licensed beta post-training stack (1,442 stars, Show HN December 14) for task-specific small models — SFT, routers, decision models.</li><li><b>Verified:</b> local CPU train, 110 steps, loss 6.2140 to 5.8655, eval 5.9301 to 5.8664, on the random-init test model.</li><li><b>Exits:</b> PEFT adapter, merged Hugging Face weights, or an OpenAI-compatible local server.</li><li><b>Caveats:</b> beta — flags may change, several recipes are coming soon, no data-cleaning or eval tooling yet.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/grad-post-training-local-sft-tutorial/cover.webp" alt="Diagram of the Grad local loop: JSONL data, plan, local training, artifact, export and serve"><figcaption>The local Grad loop verified in this tutorial. Diagram: AI Frontier Post.</figcaption></figure>
+<div class="article-body"><p>Most fine-tuning tutorials start with a GPU rental, a Hugging Face token, and a training script you assemble from three libraries. <a href="https://github.com/Gradiated/grad" rel="nofollow">Grad</a> (Gradiated/grad on GitHub) takes the opposite bet: post-training should feel like using a build tool. You point a CLI at a JSONL file of examples, it plans the run — split, batch size, learning rate, step count, estimated cost — trains a LoRA adapter, evaluates on a held-out slice, and hands you a versioned artifact you can export, merge, or serve behind an OpenAI-compatible endpoint. The same stack runs three ways: fully local with no account, self-hosted on Kubernetes with Postgres and S3, or on Gradiated's cloud with per-token pricing and a hard spending cap per run.</p>
+<p>The project is new and moving fast. The repository was created on November 26, 2026, reached 1,442 stars and 78 forks by December 18, and its Show HN post on December 14 drew 231 points and a front-page run. It is MIT-licensed, written mostly in Rust (CLI and server) with a Python trainer, and explicitly in beta: the README warns that APIs, CLI flags, and recipes may change between releases. The pitch is task-specific small models — routers, safety classifiers, decision models, embeddings — trained on your production traces for, in the project's words, a tiny fraction of frontier-model cost and latency. Recipes shipped today cover supervised fine-tuning (SFT), model routers, and decision models, with DPO, GRPO, distillation, cartridge, and embedding recipes marked as coming soon; a lower-level Trainer API already exposes GRPO, DAPO, Dr. GRPO, GKD, and SDFT loops for custom work.</p>
+<p>This tutorial runs the complete local loop, because that is the part you can verify today without an account, a GPU, or a cent of spend: install the CLI from a release binary, build a small classification dataset, inspect and validate it offline, read the training plan before committing to it, train on CPU, inspect the metrics and the exported adapter, merge the weights, and serve the result on loopback. Everything below was run on December 18, 2026, with grad 0.5.2 on Linux x86-64. One honesty note up front: the local smoke test uses <code>test/tiny-qwen3</code>, a tiny randomly initialized model Grad ships for pipeline checks. Its output is gibberish by design. What this tutorial verifies is the machinery — data handling, planning, training, export, serving — which is exactly the part that has to work before you point it at a real base model like <code>qwen/qwen3.5-0.8b</code>.</p>
+<h2 id="what-you-will-need">What you'll need <a href="#what-you-will-need" aria-label="Link to this section">#</a></h2>
+<ul>
+<li><strong>A Linux or macOS machine.</strong> Release archives cover Linux and macOS on x86-64 and arm64. The managed macOS training environment requires Apple silicon; Intel Macs can use the CLI, dashboard, and Cloud. We verified on Linux x86-64, CPU only.</li>
+<li><strong>Disk space.</strong> The release archive is about 31 MB, but the first local training run downloads a managed Python environment — CPython 3.13 plus PyTorch and friends, roughly 350 MB of wheels. Budget a few gigabytes free; <code>grad doctor</code> warns when free disk drops under 5 GiB.</li>
+<li><strong>No account, no API key, no GPU for this tutorial.</strong> Direct local training needs no login, Docker, Node.js, or Grad server. You will want an account (or a GPU) later, for real base models.</li>
+<li><strong>curl and tar</strong>, or Homebrew on macOS. The CLI is also on crates.io as <code>grad-cli</code>, and there are Python, TypeScript, Go, and Rust SDKs for automating runs.</li>
+</ul>
+<h2 id="step-1-install-the-cli">Step 1 — Install the CLI from a release binary <a href="#step-1-install-the-cli" aria-label="Link to this section">#</a></h2>
+<p>On macOS, Homebrew is the documented path: <code>brew install gradiated/tap/grad</code>. On Linux, download the release archive for your architecture and verify its checksum before unpacking — the project publishes a <code>.sha256</code> file beside every archive:</p>
+<pre><code class="language-bash">curl -LO https://github.com/Gradiated/grad/releases/download/v0.5.2/grad-x86_64-unknown-linux-musl.tar.gz
+curl -LO https://github.com/Gradiated/grad/releases/download/v0.5.2/grad-x86_64-unknown-linux-musl.tar.gz.sha256
+sha256sum -c grad-x86_64-unknown-linux-musl.tar.gz.sha256
+tar xzf grad-x86_64-unknown-linux-musl.tar.gz
+./grad-x86_64-unknown-linux-musl/grad --version</code></pre>
+<p>Our run printed <code>grad-x86_64-unknown-linux-musl.tar.gz: OK</code> and <code>grad 0.5.2</code>. The archive contains three binaries: <code>grad</code>, <code>grad-server</code>, and a private Valkey server for the local stack. Put <code>grad</code> on your <code>PATH</code> or call it by path, as we do below.</p>
+<p>Two defaults to know before you run anything else. First, since 0.3.0 the CLI sends anonymous usage telemetry by default — command name, version, platform, duration, outcome, and for some commands the recipe or provider, but not account details, paths, or dataset and model names, per the project's telemetry doc. Turn it off with <code>grad telemetry disable</code>, <code>DO_NOT_TRACK=1</code>, or <code>GRAD_TELEMETRY_DISABLED=1</code>; we ran with it disabled. Second, <code>grad doctor</code> is worth one run: it checks config, server reachability, the local stack, disk and GPU, and whether the Python SDK is installed, with a fix line under each warning. On our CPU-only box it reported exactly that — no API key, CPU-only mode, low free disk — and no failures.</p>
+<h2 id="step-2-build-a-dataset">Step 2 — Build a dataset Grad can validate <a href="#step-2-build-a-dataset" aria-label="Link to this section">#</a></h2>
+<p>Grad trains on records. For SFT, each record is a chat conversation in a <code>messages</code> array — the same shape your production traces already have if you log them from an OpenAI-compatible API. Records can also come from <code>.jsonl</code> or Parquet files, Hugging Face datasets, or live trace sources (Langfuse, LangSmith, Braintrust, PostHog). For this tutorial, generate a small support-ticket classifier dataset: 96 records, three labels, one system prompt, and a one-word assistant reply. Save this as <code>make_tickets.py</code> and run it, or write your own JSONL in the same shape:</p>
+<pre><code class="language-python">import json
+
+billing = ["I was charged twice for my subscription this month",
+           "Please refund the duplicate payment on my card",
+           "My invoice shows the wrong amount",
+           "Why did the price go up on my last bill",
+           "I need a copy of my receipt for taxes",
+           "The payment failed but money left my account",
+           "Can I switch to annual billing",
+           "My discount code was not applied to the charge"]
+technical = ["The app crashes when I upload a file",
+             "I get a 500 error on the dashboard",
+             "Sync stopped working after the update",
+             "The export button does nothing",
+             "Login page loops back to the start",
+             "Search results are empty since yesterday",
+             "The API returns timeout errors",
+             "Images fail to load on mobile"]
+account = ["Please change the email on my account",
+           "How do I add a teammate to my workspace",
+           "I want to delete my account and data",
+           "My name is spelled wrong in my profile",
+           "Can I transfer ownership to a colleague",
+           "Two-factor codes never arrive by text",
+           "I forgot which plan I signed up for",
+           "Please update our company address on file"]
+
+rows = []
+for label, items in [("billing", billing), ("technical", technical), ("account", account)]:
+    for text in items:
+        for suffix in ["", " Thanks.", " Can you help?", " This is urgent."]:
+            rows.append({"messages": [
+                {"role": "system", "content": "Classify the support ticket. Reply with exactly one label: billing, technical, or account."},
+                {"role": "user", "content": text + suffix},
+                {"role": "assistant", "content": label}]})
+rows = rows[::3] + rows[1::3] + rows[2::3]  # interleave the labels
+with open("tickets.jsonl", "w") as f:
+    for row in rows:
+        f.write(json.dumps(row) + "\n")
+print(len(rows))  # 96</code></pre>
+<p>Now interrogate the file before training on it. All three commands below run offline:</p>
+<pre><code class="language-bash">grad datasets inspect tickets.jsonl
+grad datasets validate tickets.jsonl --recipe sft --model test/tiny-qwen3
+grad datasets preview tickets.jsonl --model test/tiny-qwen3 --limit 1</code></pre>
+<p><code>inspect</code> reported 96 records and 288 chat messages, with the <code>messages</code> field present on every record. <code>validate</code> confirmed all 96 records pass SFT validation, then raised two warnings worth reading. It flagged that <code>test/tiny-qwen3</code> is a thinking model but 0% of our assistant turns contain <code>&lt;think&gt;</code> reasoning, and suggested passing <code>thinking='off'</code> — which we do at train time. It also warned that 87 training examples at the minimum automatic batch size of 8 gives 11 steps per epoch, below the 100 steps Grad recommends. That warning is the planner doing its job: it tells you your dataset is small before you spend anything, and the fix (more epochs or more examples) is in the message.</p>
+<p><code>preview</code> is the most useful of the three. It renders one example through the model's chat template and shows exactly which tokens are trained on:</p>
+<pre><code class="language-text">Preview for sft on test/tiny-qwen3. Token counts are estimates per example.
+Line 1  ~118 tokens  ~5.1% trained
+  context  ~65 tokens  &lt;|im_start|&gt;system\nClassify the support ticket. ...
+  context  ~39 tokens  &lt;|im_start|&gt;user\nI was charged twice for my subscription this month&lt;|im_end|&gt;\n
+  context  ~3 tokens   &lt;|im_start|&gt;assistant\n
+  context  ~4 tokens   &lt;think&gt;\n\n&lt;/think&gt;\n\n
+  train    ~6 tokens   billing&lt;|im_end|&gt;
+  context  ~1 tokens   \n</code></pre>
+<p>Only about 5% of tokens carry loss — the label and its end token — which is correct for a classifier and a good sanity check for any SFT dataset: if your trained fraction looks wrong, your records are shaped wrong. Note the empty think block in the preview: preview has no <code>--thinking</code> flag, so it renders the template default even though we train with thinking off. Minor, but exactly the kind of beta rough edge to expect.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/grad-post-training-local-sft-tutorial/img2.webp" alt="Training and eval loss over 110 steps from the verified local run"><figcaption>Loss from our verified run: 110 steps, eval loss 5.9301 to 5.8664 on the random-init test model. Chart: AI Frontier Post, from Grad metrics.jsonl.</figcaption></figure>
+<h2 id="step-3-read-the-plan">Step 3 — Read the plan before you train <a href="#step-3-read-the-plan" aria-label="Link to this section">#</a></h2>
+<p>Grad's best idea is that training is a planned, priced operation, not a script you launch and hope. Add <code>--plan</code> to see the resolved configuration without running anything. We raised epochs to 10 to clear the 100-step guidance from the validator:</p>
+<pre><code class="language-bash">grad train --local --dataset tickets.jsonl --recipe sft --name tickets \
+  --model test/tiny-qwen3 --thinking off --device cpu \
+  --epochs 10 --batch-size 8 --plan</code></pre>
+<pre><code class="language-text">Local plan for tickets on test/tiny-qwen3
+device          cpu
+records         87 train / 9 eval
+steps           110
+batch size      8
+learning rate   0.00025
+Cloud estimate  ~14s · ~$0.10
+Cost and duration estimates are for Cloud. This local run incurs no Grad charges.</code></pre>
+<p>Add <code>--json</code> and the plan becomes a full resolved config you can diff, commit, or feed to CI: LoRA adapter rank 32 with alpha 32, AdamW with betas 0.9/0.95 and grad clip 1.0, linear schedule with 3% warmup, train-on-last-assistant-turn, a by-session split with 10% eval fraction and seed 42, checkpoint every 11 steps, eval every 28. The learning rate carries its provenance too — <code>auto@3: calibrated for test/tiny-qwen3 at batch 128, sqrt batch scaling</code> — so an auto-chosen hyperparameter is auditable rather than magic. The cost model is per-token: our 100,650 estimated tokens priced at $1 per million gives the $0.10 Cloud estimate, and <code>--max-cost-usd</code> caps a Cloud run before it starts. Locally, the same plan is free, and Grad says so in the output.</p>
+<p>Device selection is explicit when you want it: <code>--device cpu</code>, <code>mps</code>, <code>cuda:0</code>, or <code>rocm:0</code>, overriding auto-detection and failing if the device is unavailable. For SFT on a supported CUDA GPU, <code>--qlora</code> trains the adapter on a frozen 4-bit NF4 base. None of that is needed here, but it is the same command when you move to a real model.</p>
+<h2 id="step-4-train-locally">Step 4 — Train locally and read the metrics <a href="#step-4-train-locally" aria-label="Link to this section">#</a></h2>
+<p>Drop <code>--plan</code>, add <code>--export peft_dir</code> so the finished run also writes a standard PEFT adapter directory, and run it:</p>
+<pre><code class="language-bash">grad train --local --dataset tickets.jsonl --recipe sft --name tickets \
+  --model test/tiny-qwen3 --thinking off --device cpu \
+  --epochs 10 --batch-size 8 --export peft_dir</code></pre>
+<p>The first run is the slow one, and not because of training. Grad reuses <code>uv</code> if you have it; otherwise it downloads a checksum-verified copy, then caches CPython 3.13 and the trainer dependencies for your device — in our run about 350 MB of wheels, dominated by the 199.8 MiB CPU PyTorch build, plus transformers, pyarrow, duckdb, and pandas. That environment is cached, so later runs start immediately. If you would rather manage the interpreter yourself, set <code>GRAD_TRAINER_PYTHON</code> to an existing trainer interpreter and Grad bypasses uv entirely.</p>
+<p>Training itself took seconds. The log prints one line per step with loss, learning rate, and cumulative tokens, with eval loss folded in at each eval point:</p>
+<pre><code class="language-text">step 56/110  loss 5.9883  eval 5.9301  lr 0.0001285  tokens 56,473
+...
+step 110/110 loss 5.8655  eval 5.8664  lr 2.3364e-06  tokens 110,910
+Saved .grad/runs/run_58f2f31f50c843ce828ca1fc78c39297/artifact.grad.tar.gz
+format  peft_lora
+export  .grad/runs/run_58f2f31f50c843ce828ca1fc78c39297/peft_dir</code></pre>
+<p>Read those numbers correctly. Step-1 loss was 6.2140; final training loss 5.8655; eval loss fell from 5.9301 at step 56 to 5.8664 at step 110, with eval token accuracy reaching 0.407. On a randomly initialized test model, that is the pipeline proving gradient flows and the adapter learns — not a classifier you would ship. The value is that the same numbers, on a real base model, are the ones you would use to judge the run, and they are all persisted: every completed run writes <code>plan.json</code>, <code>metrics.jsonl</code> (one JSON object per step, with loss, token accuracy, grad norm, learning rate, tokens, and cost), and a canonical <code>artifact.grad.tar.gz</code> bundle under <code>.grad/runs/&lt;run-id&gt;/</code>, alongside a <code>records.sha256</code> fingerprint of the training data. If a run is interrupted, repeat the command with <code>--resume .grad/runs/&lt;run-id&gt;</code>; Grad checks the resolved configuration and ordered records, then continues from the latest complete checkpoint in a new run directory, leaving the original intact.</p>
+<h2 id="step-5-export-and-serve">Step 5 — Export the adapter, merge it, and serve it <a href="#step-5-export-and-serve" aria-label="Link to this section">#</a></h2>
+<p>The <code>peft_dir</code> export is a standard PEFT layout — <code>adapter_config.json</code> plus <code>adapter_model.safetensors</code> (134,608 bytes here) — with rank 32, alpha 32, and the seven usual target modules (<code>q_proj</code>, <code>k_proj</code>, <code>v_proj</code>, <code>o_proj</code>, <code>gate_proj</code>, <code>up_proj</code>, <code>down_proj</code>). That means the adapter drops into anything that speaks PEFT, including vLLM's <code>--enable-lora</code> serving, without Grad in the loop. To merge the adapter into standalone weights instead, export from the bundle:</p>
+<pre><code class="language-bash">BUNDLE=.grad/runs/run_58f2f31f50c843ce828ca1fc78c39297/artifact.grad.tar.gz
+grad artifacts export "$BUNDLE" --format merged_hf --output ./merged
+ls merged</code></pre>
+<p>Our merged export contained <code>config.json</code>, <code>generation_config.json</code>, <code>model.safetensors</code>, <code>tokenizer.json</code>, <code>tokenizer_config.json</code>, and <code>chat_template.jinja</code> — a complete Hugging Face directory. Other formats are <code>peft_dir</code>, <code>gguf</code>, and <code>ollama</code> (the last two need llama.cpp's <code>convert_hf_to_gguf.py</code> and <code>llama-quantize</code> on your <code>PATH</code>; Ollama exports include a Modelfile), and <code>--push-to owner/new-repo</code> uploads an export to a new private Hugging Face repo.</p>
+<p>Finally, serve the bundle directly. <code>grad serve</code> exposes a loopback OpenAI-compatible endpoint — non-streaming text requests on port 8000 by default, 512-token context, up to 64 generated tokens:</p>
+<pre><code class="language-bash">grad serve "$BUNDLE"   # Serving model 'local' at http://127.0.0.1:8000/v1
+curl http://127.0.0.1:8000/v1/models
+curl http://127.0.0.1:8000/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"local","messages":[{"role":"user","content":"I was charged twice"}],"max_tokens":8}'</code></pre>
+<p>The models endpoint returned the single <code>local</code> model, and the completion endpoint answered with a well-formed <code>chat.completion</code> object and usage counts — 30 prompt tokens, 8 completion tokens. The content was gibberish, as promised by a random-init test model. The contract, though, is the real one: the same request shape your production code already sends, which is the point of the exercise.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/grad-post-training-local-sft-tutorial/img3.webp" alt="Diagram of one Grad artifact bundle exporting to PEFT, merged Hugging Face, GGUF, Ollama, and a local server"><figcaption>One canonical bundle, many exits: PEFT adapter, merged HF weights, GGUF/Ollama, or grad serve. Diagram: AI Frontier Post.</figcaption></figure>
+<h2 id="step-6-graduate-to-a-real-model">Step 6 — Graduate to a real model <a href="#step-6-graduate-to-a-real-model" aria-label="Link to this section">#</a></h2>
+<p>Everything above transfers unchanged; only the model name and the execution target change. The built-in catalog is deliberately small — <code>qwen/qwen3.5-0.8b</code>, <code>2b</code>, <code>4b</code>, <code>9b</code>, <code>qwen/qwen3.8-27b</code>, and <code>gradiated/linden-1</code> for decision models — with per-recipe defaults (9b for SFT, 2b for routers). The documented Cloud quickstart imports a Hugging Face dataset, plans, and trains the 0.8B model for about two cents:</p>
+<pre><code class="language-bash">grad login
+grad datasets import hf gradiated/yoda --split train
+grad train --plan --dataset yoda --name yoda --recipe sft \
+  --model qwen/qwen3.5-0.8b --batch-size 8 --epochs 2 --thinking off
+grad train --dataset yoda --name yoda --recipe sft \
+  --model qwen/qwen3.5-0.8b --batch-size 8 --epochs 2 --thinking off \
+  --max-cost-usd 1 --wait
+grad deploy yoda@latest</code></pre>
+<p>We did not run the Cloud path — it needs an account, and this tutorial's rule is to verify what it teaches — so treat the two-cent figure as the project's own estimate, and use <code>--plan</code> plus <code>--max-cost-usd</code> to see your number before spending it. The same caution applies to the router recipe, which is Grad's flagship: train a model that picks the cheapest candidate meeting a quality bar, from prompts with cost and quality scores or a judge rubric. The README's example pushes local support traces, plans, and submits with a $20 cap, then prints the eval report. The Python SDK mirrors the CLI one-to-one (<code>pip install grad-sdk</code>; <code>client.datasets.push</code>, <code>client.runs.plan</code>, <code>client.runs.create(...).wait()</code>), which is how you would wire training into CI.</p>
+<p>Between local-direct and Cloud sits <code>grad local</code>: a native server, dashboard, and training worker with no Docker or Node.js, downloading a checksum-verified PostgreSQL 17 on first launch and keeping its data under your XDG data directory. That is the mode that adds queued runs, evaluations, interactive trainer sessions, and artifact management on your own hardware. Self-hosting proper is Kubernetes with Postgres, S3-compatible storage, and shared Valkey for multiple API replicas.</p>
+<h2 id="when-to-use-this">When to use this vs alternatives <a href="#when-to-use-this" aria-label="Link to this section">#</a></h2>
+<p>Reach for Grad when the job is a narrow, repeated, production task — routing, classification, extraction, a decision model — and your bottleneck is the operational loop around training rather than the training math: dataset hygiene, cost estimation, eval splits, artifact versioning, deployment. The plan-before-you-pay model and the canonical bundle are the differentiators; the local-direct mode makes the whole loop testable on a laptop before any account exists.</p>
+<p>Reach elsewhere when you need control Grad deliberately hides. If you want to hand-tune a training loop on your own GPU, Unsloth or Axolotl with TRL gives you every knob and a much larger community; our QLoRA tutorial covers that path. If you want to understand training from first principles, MiniMind trains a 64M model from scratch with nothing abstracted away. And weigh the beta risk honestly: Grad is weeks old, its catalog is six models, several headline recipes are still marked coming soon, and flags may change between releases. Pin the CLI version, keep your datasets in plain JSONL, and export adapters in PEFT format — all three are exit ramps that keep a beta tool from becoming a lock-in.</p>
+<h2 id="the-takeaway">The takeaway <a href="#the-takeaway" aria-label="Link to this section">#</a></h2>
+<p>Grad's contribution is not a new training algorithm; it is the discipline around one. In a single local session, with no account and no GPU, we validated a dataset offline, saw exactly which tokens would carry loss, read a priced plan with auditable auto-hyperparameters, trained 110 steps with persisted per-step metrics, exported a standard PEFT adapter and a merged Hugging Face model, and served the bundle behind an OpenAI-compatible endpoint. That is the full post-training loop as a build tool would design it. Verify it the same way on the test model, then point the identical commands at a real base model — locally, self-hosted, or on Cloud with a spending cap — when the task is narrow enough that a small model you own beats a frontier model you rent.</p>
+<p>Sources: <a href="https://github.com/Gradiated/grad" rel="nofollow">Gradiated/grad on GitHub</a> (README and v0.5.2 release notes, checked December 18, 2026); grad 0.5.2 local inspect, validate, preview, plan, train, export, and serve runs reported above.</p>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="grad-post-training-local-sft-tutorial"></div><div class="comments" data-comments="grad-post-training-local-sft-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/gemini-skills-coding-agent-tutorial/"><span class="chip">Tutorials</span><h3>Teach your coding agent the current Gemini API: hands-on with Google&#x27;s gemini-skills</h3><div class="meta">December 18, 2026</div></a><a class="rel-card" href="/articles/muon-optimizer-newton-schulz-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Muon from scratch: orthogonalize the momentum, measured against AdamW and SGD</h3><div class="meta">December 18, 2026</div></a><a class="rel-card" href="/articles/pdfctx-document-retrieval-agents-tutorial/"><span class="chip">Tutorials</span><h3>pdfctx, hands-on: document retrieval for agents with no LLM in the index</h3><div class="meta">December 17, 2026</div></a><a class="rel-card" href="/articles/skillland-skill-md-linter-validator-tutorial/"><span class="chip">Tutorials</span><h3>Lint your agent skills before you ship them: Skillland checks SKILL.md against 63 doc-quoted rules</h3><div class="meta">December 17, 2026</div></a></div></section><section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>What is Grad?</h3><p>Grad (Gradiated/grad) is an MIT-licensed, beta post-training stack: a CLI and recipes that turn JSONL examples or production traces into small task-specific models via supervised LoRA fine-tuning, model routers, and decision models. It runs locally, self-hosted on Kubernetes, or on Gradiated Cloud.</p><h3>Can I train with Grad locally without an account or GPU?</h3><p>Yes. A direct local run needs no login, Docker, Node.js, or Grad server. In our verified CPU run with grad 0.5.2, a 96-record dataset trained for 110 steps, exported a PEFT adapter and a merged Hugging Face model, and served behind an OpenAI-compatible loopback endpoint.</p><h3>What does grad train --plan show before training?</h3><p>The plan prints the split, batch size, auto-selected learning rate, step count, device, and an estimated cloud cost before you commit. Our plan showed 110 steps, batch size 8, learning rate 0.00025, and about $0.10 estimated cloud cost.</p><h3>Is Grad production-ready?</h3><p>It is explicitly in beta: APIs, CLI flags, and recipes may change between releases, several recipes are marked coming soon, and data-cleaning and eval tooling are still missing. Pin the CLI version and export adapters in PEFT format to keep an exit ramp.</p></section>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
