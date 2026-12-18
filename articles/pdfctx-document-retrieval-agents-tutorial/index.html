@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>pdfctx, hands-on: document retrieval for agents with no LLM in the index — AI Frontier Post</title>
+<meta name="description" content="pdfctx parses a document&#x27;s own structure — headings, table rows, page numbers, bounding boxes — into one SQLite file and gives an agent 11 read-only MCP tools to search, read and cite it. No model runs at indexing time and no API key is required. We pinned 0.4.1, indexed a Markdown contract, an HTML report and a two-page PDF, and exercised the CLI, MCP server and HTTP API — including the heading-first search hit and the metrics extractor that returned nothing on our table.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/pdfctx-document-retrieval-agents-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="pdfctx, hands-on: document retrieval for agents with no LLM in the index">
+<meta property="og:description" content="pdfctx parses a document&#x27;s own structure — headings, table rows, page numbers, bounding boxes — into one SQLite file and gives an agent 11 read-only MCP tools to search, read and cite it. No model runs at indexing time and no API key is required. We pinned 0.4.1, indexed a Markdown contract, an HTML report and a two-page PDF, and exercised the CLI, MCP server and HTTP API — including the heading-first search hit and the metrics extractor that returned nothing on our table.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/pdfctx-document-retrieval-agents-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/pdfctx-document-retrieval-agents-tutorial/cover.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="896">
+<meta property="article:published_time" content="2026-12-17">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "pdfctx, hands-on: document retrieval for agents with no LLM in the index", "description": "pdfctx parses a document's own structure \u2014 headings, table rows, page numbers, bounding boxes \u2014 into one SQLite file and gives an agent 11 read-only MCP tools to search, read and cite it. No model runs at indexing time and no API key is required. We pinned 0.4.1, indexed a Markdown contract, an HTML report and a two-page PDF, and exercised the CLI, MCP server and HTTP API \u2014 including the heading-first search hit and the metrics extractor that returned nothing on our table.", "datePublished": "2026-12-17", "dateModified": "2026-12-17", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/pdfctx-document-retrieval-agents-tutorial/"}, "image": "https://aifrontierpost.com/articles/pdfctx-document-retrieval-agents-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is pdfctx?", "acceptedAnswer": {"@type": "Answer", "text": "pdfctx is an MIT-licensed Python tool (0.4.1, December 14, 2026) that indexes PDF, Word, PowerPoint, HTML and Markdown documents by their own structure \u2014 section tree, paragraphs and table rows with page numbers and bounding boxes \u2014 into a single SQLite file with BM25 search. No LLM or embedding model runs at indexing time, and no API key is required for the default path."}}, {"@type": "Question", "name": "How do I run it?", "acceptedAnswer": {"@type": "Answer", "text": "With Python 3.11 or newer: pip install \"pdfctx==0.4.1\", then pdfctx index docs and pdfctx search \"your query\" --db docs/.pdfctx/index.db. For an agent, serve the folder over MCP with uvx pdfctx==0.4.1 serve ~/Documents/contracts, or over HTTP with pdfctx serve-http docs --port 8000."}}, {"@type": "Question", "name": "Why did search return a bare heading?", "acceptedAnswer": {"@type": "Answer", "text": "Headings are indexed as blocks and can outrank the paragraph beneath them when they match more query terms. Through MCP and HTTP the hit carries a page_text field with the full page; from the CLI, follow up with pdfctx outline and read the section. This was the main rough edge in our run."}}, {"@type": "Question", "name": "Is the 97% FinanceBench figure independently verified?", "acceptedAnswer": {"@type": "Answer", "text": "No. It is the author's held-out result on 67 questions under lenient grading, matching PageIndex in the same harness; the README notes one question is 1.5 points and most differences are not statistically significant. The zero-model indexing cost is the verifiable part."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>pdfctx, hands-on: document retrieval for agents with no LLM in the index</h1>
+<p class="lede">pdfctx parses a document&#x27;s own structure — headings, table rows, page numbers, bounding boxes — into one SQLite file and gives an agent 11 read-only MCP tools to search, read and cite it. No model runs at indexing time and no API key is required. We pinned 0.4.1, indexed a Markdown contract, an HTML report and a two-page PDF, and exercised the CLI, MCP server and HTTP API — including the heading-first search hit and the metrics extractor that returned nothing on our table.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 17, 2026 · 11 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> pdfctx parses a document&#x27;s own structure — headings, table rows, page numbers, bounding boxes — into one SQLite file and gives an agent 11 read-only MCP tools to search, read and cite it. No model runs at indexing time and no API key is required. We pinned 0.4.1, indexed a Markdown contract, an HTML report and a two-page PDF, and exercised the CLI, MCP server and HTTP API — including the heading-first search hit and the metrics extractor that returned nothing on our table.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What it is:</b> <code>pdfctx</code> 0.4.1 (MIT, Python 3.11+) — structure-aware document retrieval for agents, created November 27, 2026 and at 729 stars by December 17.</li><li><b>Index:</b> headings, paragraphs and table rows with page + bounding box in one SQLite file (112 KB for our 3 documents); BM25 via FTS5, no model and no API key at indexing time.</li><li><b>Verified:</b> capex glossary query found the exact table row; 11 keyless MCP tools; HTTP search/context; forged Host rejected with 421. Heading-first hits and an empty <code>extract_metrics</code> documented.</li><li><b>Benchmark:</b> author-reported 97.0% lenient on held-out FinanceBench (n=67), same as PageIndex — treat as the author's numbers, not independent verification.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/pdfctx-document-retrieval-agents-tutorial/cover.webp" alt="pdfctx pipeline: documents into one SQLite index, then 11 read-only MCP agent tools, with no LLM in the index"><figcaption>pdfctx 0.4.1 as verified in this tutorial. Diagram: AI Frontier Post.</figcaption></figure>
+<div class="article-body"><p>Most "chat with your PDFs" stacks pay an LLM or an embedding model to read every page before the first question is ever asked. pdfctx takes the opposite bet: parse the document's own structure — headings, paragraphs, table rows, page numbers, bounding boxes — index it with BM25 in a single SQLite file, and hand an agent tools to navigate that structure. No model runs at indexing time, no API key is required, and search is local.</p>
+<p>The bet is getting attention. The repository (StanislavV01/pdfctx, MIT) was created on 27 November 2026 and reached 729 stars by 17 December, gaining 84 stars in the preceding 24 hours on one trending tracker. Version 0.4.1 shipped on 14 December. The headline claim is benchmark-shaped: on the held-out split of FinanceBench, an agent using pdfctx answered 97.0% of questions under lenient grading — the same as PageIndex, whose indexer does run a model over every page — in about 2.2 tool calls and 11.5k tokens per question. Those are the author's numbers, on 67 held-out questions, and the README is unusually candid about their limits: one question is 1.5 points, and most differences are not statistically significant. The indexing-cost difference is the part that is not in doubt.</p>
+<p>This tutorial installs pdfctx 0.4.1, indexes three documents we wrote for the purpose (a Markdown contract, an HTML annual report with a table, and a two-page PDF), and exercises the CLI, the MCP server, and the HTTP API. Every output below is from that run, on Python 3.12.3. Two behaviours surprised us and are documented where they occur: a search whose top hit is a bare heading, and a metrics extractor that returned nothing on our table.</p>
+
+<h2 id="what-you-will-need">What you'll need</h2>
+<ul>
+<li>Python 3.11 or newer (the package badge says 3.11+; we verified on 3.12.3).</li>
+<li>No API key, no GPU, no account for the default path. The installed environment, including FastAPI, the MCP SDK, Pillow, pypdfium2 and uvicorn, was 91 MB on disk.</li>
+<li>Optional: an MCP client such as Claude Code, Claude Desktop or Cursor, if you want the agent tools rather than the CLI.</li>
+<li>Optional: the <code>tesseract</code> binary if your PDFs are scans. Without it, scanned pages are reported as <code>no_text</code> instead of being OCR'd.</li>
+</ul>
+<p>Pin the version. pdfctx is three weeks old and moving quickly — v0.4 changed retrieval defaults — so the commands below are verified against 0.4.1 specifically.</p>
+<pre><code class="language-bash">python3 -m venv .venv
+.venv/bin/pip install "pdfctx==0.4.1"
+.venv/bin/pdfctx --version   # 0.4.1</code></pre>
+
+<h2 id="step-1-index-a-folder">Step 1: Index a folder</h2>
+<p>Create a folder with documents in any mix of PDF, Word, PowerPoint, HTML and Markdown, then index it. Our test corpus is deliberately small and fully known, so every result can be checked against the source:</p>
+<pre><code class="language-bash">mkdir docs
+# docs/vendor-agreement.md  — sections: Term and Termination (ninety-day
+#   termination notice period), Payment, Confidentiality
+# docs/annual-report.html   — a cash-flow table: Purchases of property
+#   and equipment (1,577) in 2025, (1,373) in 2024
+# docs/operations-handbook.pdf — two pages: deployments, incident response
+
+pdfctx index docs
+# indexed 3 document(s) into docs/.pdfctx/index.db</code></pre>
+<p>Indexing three documents took under two seconds end to end, most of it interpreter startup, and produced a single 112 KB SQLite file at <code>docs/.pdfctx/index.db</code>. That file is the whole index: BM25 lives in SQLite FTS5, and there is no server to run for the CLI path. Use <code>--db</code> to put the index somewhere else.</p>
+<p>What got stored is structure, not chunks. For PDFs, pdfctx uses PDFium (via pypdfium2) to get a bounding box for every character, rebuilds words, lines, columns and paragraphs, drops running headers and page numbers, and turns headings and bookmarks into a section tree. Tables are detected from text alignment rather than ruling lines — SEC filings draw tables with whitespace only — and each row is indexed with its headers and caption, so a row reads like <code>Purchases of PP&amp;E | 2018: (1,577) | 2017: (1,373)</code>. Word, PowerPoint, HTML and Markdown are read from their own markup into the same structure.</p>
+
+<h2 id="step-2-search-from-the-cli">Step 2: Search from the CLI</h2>
+<pre><code class="language-bash">pdfctx search "purchases of property and equipment 2025" --db docs/.pdfctx/index.db</code></pre>
+<pre><code class="language-text">p.1  [row]  Acme 2025 Annual Report › Consolidated Statement of Cash Flows  (eb404382718c:b3)
+    Purchases of property and equipment | 2025: (1,577) | 2024: (1,373)</code></pre>
+<p>The top hit is the exact table row, labelled with its section path, page, and a stable block id (<code>eb404382718c:b3</code>) you can later pass to the citation tool. The year in the query matched the column header, not just the row label — that header attachment is the core trick.</p>
+<p>The finance glossary is the second trick. Questions say "capital expenditure"; filings say "purchases of property and equipment". pdfctx ships a 29-entry glossary that expands the query with the statement's own line-item words:</p>
+<pre><code class="language-bash">pdfctx search "capital expenditure" -k 3 --db docs/.pdfctx/index.db
+# p.1  [row]  Acme 2025 Annual Report › Consolidated Statement of Cash Flows
+#     Purchases of property and equipment | 2025: (1,577) | 2024: (1,373)</code></pre>
+<p>Our document never contains the words "capital" or "expenditure", and the row still came back as the only hit. On FinanceBench, the author attributes most of the v0.2 gain over page-level BM25 to exactly this vocabulary bridge.</p>
+<p>Now the surprise. Search for the contract clause:</p>
+<pre><code class="language-bash">pdfctx search "termination notice period" --db docs/.pdfctx/index.db
+# p.1  [block]  Vendor Agreement 2026 › Term and Termination  (92533a453068:b1)
+#     Term and Termination</code></pre>
+<p>The top — and only — hit is the heading block, not the paragraph containing "ninety days". Headings are indexed as blocks and this one matches two of the three query terms, so it outranks the paragraph. The CLI prints only the matched block's text, which makes the result look useless. It is not quite: through the MCP and HTTP interfaces the same hit carries a <code>page_text</code> field with the full page, answer included, and an agent's natural next step is to read the section. But if you script against the CLI output alone, expect heading hits and plan a follow-up read. This is the single most important behaviour to know before wiring pdfctx into anything.</p>
+<p>A query with no matches prints nothing and exits 0 — there is no "no results" message to parse:</p>
+<pre><code class="language-bash">pdfctx search "nonexistent zebra quantum" --db docs/.pdfctx/index.db
+echo $?   # 0, with no output above</code></pre>
+
+<h2 id="step-3-read-the-outline">Step 3: Read the outline before you search</h2>
+<p>Agents work better when they can see a document's shape first. The outline command prints the section tree with ids:</p>
+<pre><code class="language-bash">pdfctx outline docs/vendor-agreement.md --db docs/.pdfctx/index.db</code></pre>
+<pre><code class="language-text">Vendor Agreement 2026  (1 pages, 92533a453068)
+  Vendor Agreement 2026  (p.1, 92533a453068:s0)
+    Term and Termination  (p.1, 92533a453068:s1)
+    Payment  (p.1, 92533a453068:s2)
+    Confidentiality  (p.1, 92533a453068:s3)</code></pre>
+<p>Section ids (<code>92533a453068:s1</code>) are what the MCP <code>read_section</code> tool consumes. In our run, reading that section returned the heading block followed by the paragraph block with the ninety-day clause — the reliable path from a heading hit to the actual text.</p>
+
+<h2 id="step-4-serve-it-to-an-agent-over-mcp">Step 4: Serve it to an agent over MCP</h2>
+<p>The intended interface is an MCP server over stdio. For Claude Code:</p>
+<pre><code class="language-bash">claude mcp add pdfctx -- uvx pdfctx==0.4.1 serve ~/Documents/contracts</code></pre>
+<p>For Claude Desktop, Cursor, or any client that takes JSON config:</p>
+<pre><code class="language-json">{
+  "mcpServers": {
+    "pdfctx": {
+      "command": "uvx",
+      "args": ["pdfctx==0.4.1", "serve", "/Users/me/Documents/contracts"]
+    }
+  }
+}</code></pre>
+<p>The folder is indexed on start, and files added, changed or deleted are re-indexed on the next tool call, so there is no separate watch process. We drove the server directly over JSON-RPC to see exactly what an agent gets. <code>tools/list</code> returned 11 tools: <code>list_documents</code>, <code>find_documents</code>, <code>outline</code>, <code>read_section</code>, <code>search</code>, <code>get_table</code>, <code>extract_metrics</code>, <code>cite</code>, <code>context_pack</code>, <code>plan_read</code> and <code>read_chunk</code>. A twelfth, <code>ask_document</code>, appears only when an Anthropic or OpenAI key is set — it was absent in our keyless run, as documented. All tools are read-only.</p>
+<p>Three calls show the workflow an agent is steered through (the server's own instructions say: search first, then read the section, then cite):</p>
+<ul>
+<li><code>find_documents("vendor agreement termination")</code> ranked the contract first with score 1.0, returning its title, the years it covers (2026), and a cover excerpt. This is the document-routing layer: across a large corpus, capitalised names in the question, weighted by rarity, decide which document to search. On FinanceBench the author reports the right filing as top pick for 86% of tuning questions, up from 54% before name-aware routing.</li>
+<li><code>context_pack("capital expenditure 2025", budget_tokens=500)</code> returned the best evidence grouped by section path, deduplicated, within the token budget — heading, lead-in paragraph and table together, which is what you actually want to paste into a prompt. Token counts are estimates (<code>len / 4</code>), per the README's limits section.</li>
+<li><code>cite("eb404382718c:b3")</code> returned the file, page, bounding box, section path and the verbatim table as Markdown. For our HTML source the bounding box was all zeros — HTML and Markdown blocks carry page numbers but no geometry; PDFs and PowerPoint slides carry real boxes.</li>
+</ul>
+<p><code>get_table</code> with <code>format: "csv"</code> returned clean CSV for our table, including the lead-in paragraph as context. <code>plan_read</code> split the contract into section-aligned chunks (one chunk, 113 tokens, for our small file) with a relevance score per chunk — the pattern for "list every obligation" questions where search alone loses the middle of the document.</p>
+<p>One tool did not deliver on our corpus: <code>extract_metrics(["capital expenditure"], years=[2025])</code> returned an empty values list and reported the metric missing in all three documents, even though the row is in the index and findable by search. The extractor presumably keys on recognised statement tables in filings; our three-row HTML table did not qualify. Treat <code>extract_metrics</code> as unproven until you have tested it on your own filings, and fall back to <code>search</code> plus <code>get_table</code>, which worked.</p>
+<p>Every call is appended to an audit log — which client, which tool, which blocks it received:</p>
+<pre><code class="language-bash">pdfctx audit --db docs/.pdfctx/index.db
+# 2026-12-17T23:14:53+00:00  mcp-stdio  search  {"k": 3, "query": "termination notice period"}  → 1 block(s)
+# 2026-12-17T23:14:53+00:00  mcp-stdio  cite    {"block_id": "eb404382718c:b3"}  → 1 block(s)</code></pre>
+<p>For regulated document sets, that log — plus the fact that nothing leaves the machine by default — is a substantial part of the pitch.</p>
+
+<h2 id="step-5-or-serve-http">Step 5: Or serve HTTP</h2>
+<p>If your agent stack speaks REST, or you want remote MCP:</p>
+<pre><code class="language-bash">pdfctx serve-http docs --port 8000
+curl "localhost:8000/v1/search?q=termination%20notice"
+curl -X POST localhost:8000/v1/context -H 'content-type: application/json' \
+     -d '{"query": "capital expenditure 2025", "budget_tokens": 500}'</code></pre>
+<p>Both returned the same structured results as the MCP tools, including the <code>page_text</code> field the CLI omits. MCP clients connect to <code>http://localhost:8000/mcp</code>. Every route checks <code>Host</code> and <code>Origin</code> headers against DNS-rebinding and cross-site requests: our request with a forged <code>Host: evil.example.com</code> was rejected with HTTP 421. Binding beyond localhost refuses to start until <code>PDFCTX_ALLOWED_HOSTS</code> lists the public hostnames. Uploads (<code>POST /v1/documents</code>, PDF only, 20 MB and 300-page limits) stay off unless you pass <code>--uploads</code>.</p>
+
+<h2 id="step-6-know-the-limits-and-the-upgrades">Step 6: Know the limits and the upgrades</h2>
+<ul>
+<li><strong>Lexical by default.</strong> BM25 plus a finance glossary will miss paraphrases outside that glossary. The opt-in upgrade is local dense vectors and reranking — <code>pip install "pdfctx[embed]"</code>, then <code>pdfctx serve docs --embed fastembed --rerank fastembed</code> — which downloads about 200 MB of ONNX models on first run and runs on CPU. In the author's v0.2 table, dense plus rerank beat the lexical default on recall (R@10 0.713 vs 0.673) at roughly 8.5 seconds per query versus 45 ms. We did not test the embed path; budget the download and the latency before enabling it.</li>
+<li><strong>Scans need tesseract.</strong> Without the binary, scanned pages index as <code>no_text</code>. Check <code>list_documents</code> status after indexing a real corpus — it reports <code>ok</code>, <code>no_text</code>, <code>encrypted</code> or <code>failed</code> per file.</li>
+<li><strong>Table detection is heuristic.</strong> Alignment-based parsing can split or merge rows in unusual layouts. <code>get_table</code> returns exactly what was parsed, so verify before trusting a number downstream.</li>
+<li><strong>Unusual layouts:</strong> <code>pip install "pdfctx[docling]"</code> with <code>PDFCTX_PARSER=docling</code> swaps the PDF parser for Docling, at the cost of a much heavier install.</li>
+<li><strong>Young project.</strong> Three weeks old, one author, 111 commits. The benchmark harness is in the repo (<code>bench/</code>) and the README reports held-out splits and confidence intervals, which is more rigour than most projects this size show — but pin versions and re-run your own spot checks on upgrade.</li>
+</ul>
+
+<figure class="inline-art"><img class="story-image" src="/articles/pdfctx-document-retrieval-agents-tutorial/img2.webp" alt="Bar chart: evidence page in top 10 on FinanceBench, pdfctx 0.840 versus page-level BM25 0.507, author numbers"><figcaption>Author-reported FinanceBench retrieval (v0.4, all 150 questions, one filing). Diagram: AI Frontier Post.</figcaption></figure>
+<h2 id="when-to-use-this-vs-alternatives">When to use this vs alternatives</h2>
+<p><strong>Versus PageIndex-style LLM indexing:</strong> if your corpus is filings, contracts or manuals with real heading structure, pdfctx reaches comparable answer accuracy in the author's tests with zero indexing model cost and about a third faster answers. If your documents are unstructured prose where a model's summary tree adds genuine signal, the LLM indexer may still earn its cost.</p>
+<p><strong>Versus a vector database RAG stack:</strong> pdfctx needs no embedding pipeline, no vector store, and no chunking decisions, and every hit is citable to a page and box. In exchange you give up semantic recall on paraphrased questions unless you enable the embed extra. For exact-figure and exact-clause questions — the ones with money attached — lexical structure search is often the right tool.</p>
+<p><strong>Versus page-level BM25:</strong> this is the baseline pdfctx beats most clearly: evidence page in the top 10 for 84% of FinanceBench questions versus 51% for page search (all 150 questions, one filing), with about 325 tokens of top-5 context instead of 4,615. Smaller, citable units win on both recall and cost.</p>
+<p><strong>Versus uploading documents to a chat model:</strong> fine for one document and one question. pdfctx is for a folder you query repeatedly, where the audit log and the stable block ids matter.</p>
+
+<figure class="inline-art"><img class="story-image" src="/articles/pdfctx-document-retrieval-agents-tutorial/img3.webp" alt="What we verified hands-on with pdfctx 0.4.1, and the two rough edges: heading-first hits and empty extract_metrics"><figcaption>Our hands-on run of pdfctx 0.4.1 on a three-document corpus. Diagram: AI Frontier Post.</figcaption></figure>
+<h2 id="the-takeaway">The takeaway</h2>
+<p>pdfctx is a focused, well-measured argument that document structure is an index you already have. Install it, point it at a folder, and an agent gets search, outlines, tables and citations in minutes, with nothing leaving the machine. Know the two rough edges we hit — heading-first search hits that need a section read to become useful, and an <code>extract_metrics</code> that needs testing on your own filings — and it is ready to evaluate on a real corpus today.</p>
+<h2 id="sources">Sources</h2><ul>
+<li><a href="https://github.com/StanislavV01/pdfctx" rel="nofollow">StanislavV01/pdfctx on GitHub</a> — README, benchmark harness and the 0.4.1 release tested here (MIT, 729 stars on December 17, 2026).</li>
+<li><a href="https://pypi.org/project/pdfctx/" rel="nofollow">pdfctx on PyPI</a> — the pinned package installed for this tutorial.</li>
+</ul>
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="pdfctx-document-retrieval-agents-tutorial"></div><div class="comments" data-comments="pdfctx-document-retrieval-agents-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/pageindex-vectorless-rag-tutorial/"><span class="chip">Tutorials</span><h3>PageIndex: vectorless, reasoning-based RAG you can run on your own models — hands-on</h3><div class="meta">September 29, 2026</div></a><a class="rel-card" href="/articles/weavon-rag-ingestion-pandoc-replacement-tutorial/"><span class="chip">Tutorials</span><h3>Weavon, hands-on: one 10 MB binary that converts documents, chunks them for RAG, and writes PDF without TeX</h3><div class="meta">December 13, 2026</div></a><a class="rel-card" href="/articles/leann-private-rag-smallest-vector-index-tutorial/"><span class="chip">Tutorials</span><h3>LEANN: private RAG on your laptop with a vector index 97% smaller than the usual setup</h3><div class="meta">December 11, 2026</div></a><a class="rel-card" href="/articles/ragas-local-rag-evaluation-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>RAGAS, hands-on: grade your RAG pipeline with faithfulness, context recall, and factual correctness — no API keys, all local</h3><div class="meta">December 7, 2026</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>What is pdfctx?</h3><p>pdfctx is an MIT-licensed Python tool (0.4.1, December 14, 2026) that indexes PDF, Word, PowerPoint, HTML and Markdown documents by their own structure — section tree, paragraphs and table rows with page numbers and bounding boxes — into a single SQLite file with BM25 search. No LLM or embedding model runs at indexing time, and no API key is required for the default path.</p><h3>How do I run it?</h3><p>With Python 3.11 or newer: pip install &quot;pdfctx==0.4.1&quot;, then pdfctx index docs and pdfctx search &quot;your query&quot; --db docs/.pdfctx/index.db. For an agent, serve the folder over MCP with uvx pdfctx==0.4.1 serve ~/Documents/contracts, or over HTTP with pdfctx serve-http docs --port 8000.</p><h3>Why did search return a bare heading?</h3><p>Headings are indexed as blocks and can outrank the paragraph beneath them when they match more query terms. Through MCP and HTTP the hit carries a page_text field with the full page; from the CLI, follow up with pdfctx outline and read the section. This was the main rough edge in our run.</p><h3>Is the 97% FinanceBench figure independently verified?</h3><p>No. It is the author&#x27;s held-out result on 67 questions under lenient grading, matching PageIndex in the same harness; the README notes one question is 1.5 points and most differences are not statistically significant. The zero-model indexing cost is the verifiable part.</p></section>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
