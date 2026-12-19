@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Classifier-free guidance from scratch: the guidance scale, measured — AI Frontier Post</title>
+<meta name="description" content="The guidance scale is the most-used knob in image generation and the least understood. Build classifier-free guidance with an exact noise predictor and measure where fidelity saturates, diversity dies, and samples overshoot the data.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/classifier-free-guidance-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Classifier-free guidance from scratch: the guidance scale, measured">
+<meta property="og:description" content="The guidance scale is the most-used knob in image generation and the least understood. Build classifier-free guidance with an exact noise predictor and measure where fidelity saturates, diversity dies, and samples overshoot the data.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/classifier-free-guidance-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/classifier-free-guidance-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="896">
+<meta property="article:published_time" content="2026-12-19">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Classifier-free guidance from scratch: the guidance scale, measured", "description": "The guidance scale is the most-used knob in image generation and the least understood. Build classifier-free guidance with an exact noise predictor and measure where fidelity saturates, diversity dies, and samples overshoot the data.", "datePublished": "2026-12-19", "dateModified": "2026-12-19", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/classifier-free-guidance-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/classifier-free-guidance-from-scratch-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is classifier-free guidance?", "acceptedAnswer": {"@type": "Answer", "text": "A sampling technique for conditional diffusion models: train one network to predict noise both with the condition and with a null token (by randomly dropping the condition during training), then at sampling time extrapolate from the unconditional prediction through the conditional one: eps = eps_uncond + scale*(eps_cond - eps_uncond). Scale 1 is plain conditional sampling; higher scales follow the condition more strongly at the cost of diversity."}}, {"@type": "Question", "name": "Why does high guidance scale cause artifacts?", "acceptedAnswer": {"@type": "Answer", "text": "Fidelity gains saturate while extrapolation keeps growing. In our exact-predictor measurement, class purity reached 1.000 by scale 3, but by scale 7.5 over 20% of samples landed more than 3 sigma from any true data mode, and by scale 12 it was 73%. In images that overshoot shows up as saturation and warped detail."}}, {"@type": "Question", "name": "What guidance scale should I use?", "acceptedAnswer": {"@type": "Answer", "text": "Class-conditional models do best at low scales (our measured sweet spot was 1.5-2, matching Ho and Salimans' ImageNet finding that FID is best at low guidance). Text-to-image typically uses 5-8 because text conditioning is weaker. Past the point where prompt adherence stops improving, higher scale only buys overshoot and collapsed diversity."}}, {"@type": "Question", "name": "How do negative prompts work?", "acceptedAnswer": {"@type": "Answer", "text": "They replace the unconditional prediction in the guidance formula with the prediction conditioned on the negative prompt, so sampling extrapolates away from what you don't want and toward what you do. Same geometry, different anchor."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Classifier-free guidance from scratch: the guidance scale, measured</h1>
+<p class="lede">The guidance scale is the most-used knob in image generation and the least understood. Build classifier-free guidance with an exact noise predictor and measure where fidelity saturates, diversity dies, and samples overshoot the data.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 19, 2026 · 8 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Classifier-free guidance extrapolates from an unconditional noise prediction through the conditional one. With an exact predictor on a Gaussian mixture we measured the trade: purity 0.90 at scale 1, 1.00 by scale 3 — but 20% of samples overshoot the data by scale 7.5 and 73% by scale 12.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What it is:</b> Ho &amp; Salimans (2022) sampling trick behind every guidance-scale knob; condition dropout p=0.1–0.2 at training, extrapolation at sampling.</li><li><b>Measured:</b> exact ε-predictor, 4,000 samples/class, 100 DDIM steps; sweet spot scale 1.5–2, shared mode deleted by scale 7.5.</li><li><b>Cost:</b> two model evaluations per sampling step (conditional + unconditional).</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/classifier-free-guidance-from-scratch-measured-tutorial/cover.webp" alt="Scatter plots of class-0 samples at guidance scales 1, 2 and 7.5, showing clusters sliding off their true modes at high guidance"></figure><div class="article-body"><p>Every text-to-image and text-to-video model you have used exposes the same mysterious knob: guidance scale, usually defaulting somewhere between 5 and 8. Turn it down and the model ignores your prompt; turn it up and colors saturate, faces warp, and diversity collapses into the same stereotyped output. That knob is <b>classifier-free guidance</b> (CFG), introduced by Jonathan Ho and Tim Salimans in 2022, and it is arguably the single most important sampling trick in modern generative AI. This tutorial builds it from scratch — no neural network required. Because our toy data distribution is a Gaussian mixture whose exact noise predictions are known analytically, the only thing that changes across experiments is the guidance scale itself. That lets us measure, precisely, what the knob does: where fidelity saturates, where diversity dies, and where samples start overshooting the data entirely.</p>
+<h2 id="what-youll-need">What you'll need</h2>
+<ul>
+<li>Python 3.10+ with NumPy (any recent version; the code uses only basic array ops).</li>
+<li>About 20 minutes. No GPU, no downloads, no API keys — everything runs on CPU in seconds.</li>
+<li>Basic familiarity with diffusion models: a model predicts the noise ε added to clean data x₀ to produce a noisy x<sub>t</sub>, and sampling iteratively removes that noise.</li>
+</ul>
+<h2 id="step-1">Step 1: Understand the two predictions</h2>
+<p>A conditional diffusion model predicts noise given a condition c — a class label, a text prompt: ε<sub>θ</sub>(x<sub>t</sub>, c). Plain conditional sampling (just using that prediction) often produces samples that only weakly reflect the condition. Classifier guidance fixed this by adding the gradient of a separately trained image classifier, but training a classifier on noisy images is expensive and awkward.</p>
+<p>Ho and Salimans' insight was that you don't need the classifier. During training, randomly replace the condition with a null token ∅ with probability p<sub>uncond</sub> (they found 0.1–0.2 works well; 0.5 was consistently worse). One network then learns both predictions: conditional ε<sub>θ</sub>(x<sub>t</sub>, c) and unconditional ε<sub>θ</sub>(x<sub>t</sub>, ∅). At sampling time you combine them:</p>
+<pre><code class="language-text">ε̃ = ε_uncond + s · (ε_cond − ε_uncond)</code></pre>
+<p>Here s is the guidance scale as most tools expose it (Stable Diffusion's <code>guidance_scale</code>). Note the convention trap: Ho and Salimans write the same formula with a weight w where ε̃ = ε<sub>cond</sub> + w·(ε<sub>cond</sub> − ε<sub>uncond</sub>), so s = 1 + w. In the s convention: s = 0 is pure unconditional generation, s = 1 is plain conditional sampling, and s &gt; 1 <i>extrapolates past</i> the conditional prediction, away from the unconditional one. The difference vector (ε<sub>cond</sub> − ε<sub>uncond</sub>) is exactly the direction that distinguishes "what the model expects given your prompt" from "what it expects in general" — by Bayes' rule it is proportional to the gradient of an implicit classifier log p(c | x<sub>t</sub>). Guidance amplifies that direction.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/classifier-free-guidance-from-scratch-measured-tutorial/img3.webp" alt="Vector diagram showing guidance extrapolating past the conditional noise prediction as scale increases"><figcaption>Guidance extrapolates along the conditional-minus-unconditional direction. Diagram by AI Frontier Post from our own measurements.</figcaption></figure>
+<h2 id="step-2">Step 2: Build data with an exact noise predictor</h2>
+<p>To isolate guidance from model error, we use data whose optimal ε-prediction is computable in closed form: three classes in 2D, each a mixture of three Gaussians (σ = 0.45). Crucially, the classes overlap — class 0 and class 1 share a mode at the origin, so "which class is this sample?" is genuinely ambiguous there, just as a prompt like "a dog" overlaps with generic animal images. For a noisy point x<sub>t</sub> = a·x₀ + σ<sub>t</sub>·ε, the exact prediction is a posterior-weighted average over mixture components:</p>
+<pre><code class="language-python">import numpy as np
+
+centers = {
+ 0: np.array([[-2.2, 1.4], [-2.6, -1.2], [0.0, 0.0]]),
+ 1: np.array([[ 2.2, 1.4], [ 2.6, -1.2], [0.0, 0.0]]),
+ 2: np.array([[ 0.0, 2.8], [-0.4, -2.8], [0.6, 0.4]]),
+}
+weights = {c: np.array([.4, .4, .2]) for c in centers}
+SIG = 0.45
+
+def eps_pred(x, a, sig, cls=None):
+    """Exact E[eps | x_t] for the mixture. cls=None = unconditional."""
+    comps, ws = [], []
+    classes = [cls] if cls is not None else [0, 1, 2]
+    for c in classes:
+        for mu, w in zip(centers[c], weights[c]):
+            comps.append(mu); ws.append(w / len(classes))
+    comps, ws = np.array(comps), np.array(ws)
+    var = (a * SIG) ** 2 + sig ** 2
+    d2 = ((x[:, None, :] - a * comps[None]) ** 2).sum(-1)
+    logp = np.log(ws)[None] - d2 / (2 * var)
+    logp -= logp.max(1, keepdims=True)
+    r = np.exp(logp); r /= r.sum(1, keepdims=True)
+    return (r[:, :, None] * (sig / var) * (x[:, None, :] - a * comps[None])).sum(1)</code></pre>
+<p>This function is our "perfectly trained model": called with a class it returns the conditional prediction, called with <code>None</code> the unconditional one — the same two outputs a real network produces after condition dropout.</p>
+<h2 id="step-3">Step 3: Sample with guidance (DDIM)</h2>
+<p>Sampling uses deterministic DDIM steps on a cosine schedule (a² + σ² = 1). The only guidance-specific line is the combination of the two predictions; everything else is a standard sampler:</p>
+<pre><code class="language-python">def sample(cls, scale, n=4000, steps=100, seed=7):
+    r = np.random.default_rng(seed)
+    x = r.standard_normal((n, 2))
+    u_prev = 1.0
+    for u in np.linspace(1, 0, steps + 1)[1:]:
+        a, sig = np.cos(np.pi / 2 * u_prev), np.sin(np.pi / 2 * u_prev)
+        a_n, sig_n = np.cos(np.pi / 2 * u), np.sin(np.pi / 2 * u)
+        e_c = eps_pred(x, a, sig, cls)      # conditional
+        e_u = eps_pred(x, a, sig, None)     # unconditional (null token)
+        e = e_u + scale * (e_c - e_u)       # classifier-free guidance
+        x0 = (x - sig * e) / max(a, 1e-4)   # predicted clean data
+        x = a_n * x0 + sig_n * e            # DDIM step
+        u_prev = u
+    return x</code></pre>
+<p>Sanity check first: at scale 1 (plain conditional sampling) the samples should reproduce the true class distribution. They do — class 0's sample mean is (−1.902, 0.037) against the true mean (−1.920, 0.080), and mode shares come out at 0.38/0.41/0.21 versus the true 0.4/0.4/0.2. The sampler and predictor are correct, so any deviation at other scales is guidance, pure and simple.</p>
+<h2 id="step-4">Step 4: Sweep the scale and measure</h2>
+<p>For each scale we draw 4,000 samples per class and measure four things: <b>class purity</b> (fraction whose highest-posterior class is the requested one), <b>mean distance to the nearest true mode</b> of that class, <b>mode coverage</b> (fraction of the class's modes holding ≥1% of samples), and <b>overshoot</b> (fraction landing more than 3σ from every mode — off the data manifold entirely).</p>
+<table>
+<thead><tr><th>Scale</th><th>Purity</th><th>Dist. to mode</th><th>Coverage</th><th>Overshoot &gt;3σ</th><th>Shared-mode share</th></tr></thead>
+<tbody>
+<tr><td>0</td><td>0.333</td><td>1.670</td><td>1.00</td><td>0.536</td><td>0.563</td></tr>
+<tr><td>0.5</td><td>0.637</td><td>0.851</td><td>1.00</td><td>0.200</td><td>0.373</td></tr>
+<tr><td>1</td><td>0.900</td><td>0.551</td><td>1.00</td><td>0.007</td><td>0.207</td></tr>
+<tr><td>1.5</td><td>0.974</td><td>0.495</td><td>1.00</td><td>0.003</td><td>0.093</td></tr>
+<tr><td>2</td><td>0.996</td><td>0.498</td><td>1.00</td><td>0.004</td><td>0.039</td></tr>
+<tr><td>3</td><td>1.000</td><td>0.587</td><td>0.78</td><td>0.011</td><td>0.009</td></tr>
+<tr><td>5</td><td>1.000</td><td>0.833</td><td>0.67</td><td>0.050</td><td>0.001</td></tr>
+<tr><td>7.5</td><td>1.000</td><td>1.103</td><td>0.67</td><td>0.203</td><td>0.000</td></tr>
+<tr><td>12</td><td>1.000</td><td>1.486</td><td>0.67</td><td>0.727</td><td>0.000</td></tr>
+</tbody>
+</table>
+<figure class="inline-art"><img class="story-image" src="/articles/classifier-free-guidance-from-scratch-measured-tutorial/img2.webp" alt="Line chart: class purity saturates near scale 2 while overshoot fraction explodes past scale 5"><figcaption>Measured sweep over guidance scale, 4,000 samples per class. Chart by AI Frontier Post.</figcaption></figure>
+<p>Three regimes are visible. <b>Below 1</b>, you interpolate toward unconditional: at scale 0 purity is exactly chance (0.333) and most samples land far from the requested class's modes. <b>Between 1.5 and 2</b> is the sweet spot in this toy: purity jumps to 0.97–1.00, samples sit closest to true modes (distance 0.495, better than plain conditional sampling's 0.551), and overshoot is near zero. <b>Above 3</b>, purity has nothing left to gain — it is already 1.000 — but the costs compound: the shared center mode is abandoned (its share falls from the true 0.20 to 0.009 at scale 3 and zero by 7.5), coverage drops, and samples increasingly overshoot past the modes altogether, reaching 20% beyond 3σ at scale 7.5 and 73% at scale 12. The cover image shows this directly: at scale 7.5 the clusters have slid off their true centers, pushed outward along the guidance direction.</p>
+<p>Why does the shared mode die first? Because it is the mode where conditional and unconditional predictions agree most — the origin looks the same to every class — so the difference vector points away from it. Guidance systematically deletes the parts of the distribution that are <i>least distinctive</i> of the condition. In image terms: the generic, ambiguous, but perfectly valid outputs are the first casualties, which is why high guidance makes every output a stereotype.</p>
+<h2 id="step-5">Step 5: Negative prompts are the same trick</h2>
+<p>Once you see the formula, negative prompting stops being magic. Replace the unconditional prediction with the prediction conditioned on what you <i>don't</i> want:</p>
+<pre><code class="language-python">e = eps_pred(x, a, sig, negative_cls) \
+    + scale * (eps_pred(x, a, sig, cls) - eps_pred(x, a, sig, negative_cls))</code></pre>
+<p>Now the extrapolation direction is "away from the negative condition, toward the positive one." Same geometry, different anchor. This is also why guidance doubles sampling cost in real systems: every step needs two model evaluations (usually batched together), conditional and unconditional.</p>
+<h2 id="which-approach">Which scale should you use?</h2>
+<ul>
+<li><b>Class-conditional models:</b> small scales. Ho and Salimans swept w (recall s = 1 + w) on ImageNet and found the best FID at low guidance, with FID worsening monotonically as guidance grew even as Inception Score climbed — the fidelity–diversity trade-off in one curve. Our toy's sweet spot (s ≈ 1.5–2) matches that regime.</li>
+<li><b>Text-to-image:</b> higher scales (commonly 5–8) because text conditioning is weaker and higher-dimensional than a class label; the prompt needs more amplification to register. But the same saturation applies — past the point where prompt adherence stops improving, you are only buying overshoot: saturation, artifacts, collapsed diversity.</li>
+<li><b>Debugging:</b> if outputs ignore the prompt, raise the scale; if they look stereotyped or fried, lower it. If a valid-but-generic region of the output space never appears, guidance is probably deleting it — exactly the shared-mode effect measured above.</li>
+</ul>
+<h2 id="takeaway">The takeaway</h2>
+<p>Classifier-free guidance is one line of arithmetic — extrapolate from the unconditional prediction through the conditional one — enabled by one training trick, randomly dropping the condition so a single network learns both. Measured exactly, its behavior is a clean trade: fidelity gains saturate quickly (purity 0.90 → 1.00 by scale 3 here), while diversity loss and manifold overshoot grow without bound. The guidance scale is not a quality dial; it is an exchange rate between following the condition and covering the distribution, and the measurements above show exactly where the exchange stops being worth it.</p>
+<p>Sources: Ho &amp; Salimans, <a href="https://arxiv.org/pdf/2207.12598" rel="nofollow">Classifier-Free Diffusion Guidance</a> (arXiv:2207.12598); all measurements are our own, from the code in this tutorial (seed 7, 4,000 samples per class, 100 DDIM steps).</p>
+</content>
+</atem:invoke>
+</atem:function_calls></div><section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/flow-matching-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Flow matching from scratch: train the velocity field behind FLUX and SD3 in pure NumPy — and measure why straight paths need fewer steps</h3><div class="meta">December 17, 2026 · 12 min read</div></a><a class="rel-card" href="/articles/mamba-selective-state-space-s6-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Mamba from scratch: build the selective state space (S6) scan and measure why it forgets on purpose</h3><div class="meta">December 18, 2026 · 14 min read</div></a><a class="rel-card" href="/articles/dpo-direct-preference-optimization-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>DPO from scratch: train a policy on preferences with one loss, measured</h3><div class="meta">December 19, 2026 · 12 min read</div></a><a class="rel-card" href="/articles/muon-optimizer-newton-schulz-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Muon from scratch: orthogonalize the momentum, measured against AdamW and SGD</h3><div class="meta">December 18, 2026 · 12 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>What is classifier-free guidance?</h3><p>A sampling technique for conditional diffusion models: train one network to predict noise both with the condition and with a null token (by randomly dropping the condition during training), then at sampling time extrapolate from the unconditional prediction through the conditional one: eps = eps_uncond + scale*(eps_cond - eps_uncond). Scale 1 is plain conditional sampling; higher scales follow the condition more strongly at the cost of diversity.</p><h3>Why does high guidance scale cause artifacts?</h3><p>Fidelity gains saturate while extrapolation keeps growing. In our exact-predictor measurement, class purity reached 1.000 by scale 3, but by scale 7.5 over 20% of samples landed more than 3 sigma from any true data mode, and by scale 12 it was 73%. In images that overshoot shows up as saturation and warped detail.</p><h3>What guidance scale should I use?</h3><p>Class-conditional models do best at low scales (our measured sweet spot was 1.5-2, matching Ho and Salimans' ImageNet finding that FID is best at low guidance). Text-to-image typically uses 5-8 because text conditioning is weaker. Past the point where prompt adherence stops improving, higher scale only buys overshoot and collapsed diversity.</p><h3>How do negative prompts work?</h3><p>They replace the unconditional prediction in the guidance formula with the prediction conditioned on the negative prompt, so sampling extrapolates away from what you don't want and toward what you do. Same geometry, different anchor.</p></section>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
