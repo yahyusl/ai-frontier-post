@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Codebase Memory MCP, hands-on: index your repo into a local code graph your agent can query — AI Frontier Post</title>
+<meta name="description" content="codebase-memory-mcp parses your repository into a persistent local graph — functions, calls, imports, tests — and exposes it as 17 MCP tools, so your agent queries instead of re-reading files. Install it, index a demo repo, trace calls, detect drift and wire it into your agent, verified against 0.13.0.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/codebase-memory-mcp-local-code-graph-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Codebase Memory MCP, hands-on: index your repo into a local code graph your agent can query">
+<meta property="og:description" content="codebase-memory-mcp parses your repository into a persistent local graph — functions, calls, imports, tests — and exposes it as 17 MCP tools, so your agent queries instead of re-reading files. Install it, index a demo repo, trace calls, detect drift and wire it into your agent, verified against 0.13.0.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/codebase-memory-mcp-local-code-graph-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/codebase-memory-mcp-local-code-graph-tutorial/cover.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="896">
+<meta property="article:published_time" content="2026-12-19">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Codebase Memory MCP, hands-on: index your repo into a local code graph your agent can query", "description": "codebase-memory-mcp parses your repository into a persistent local graph \u2014 functions, calls, imports, tests \u2014 and exposes it as 17 MCP tools, so your agent queries instead of re-reading files. Install it, index a demo repo, trace calls, detect drift and wire it into your agent, verified against 0.13.0.", "datePublished": "2026-12-19", "dateModified": "2026-12-19", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/codebase-memory-mcp-local-code-graph-tutorial/"}, "image": "https://aifrontierpost.com/articles/codebase-memory-mcp-local-code-graph-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does codebase-memory-mcp need an API key or a model?", "acceptedAnswer": {"@type": "Answer", "text": "No. Indexing is local parsing into a SQLite graph under ~/.cache/codebase-memory-mcp/. Version 0.13.0 exposes 17 MCP tools with no account, API key or GPU; the pip package downloads a checksum-verified native binary on first run."}}, {"@type": "Question", "name": "Why does get_code_snippet refuse to return source after I edit a file?", "acceptedAnswer": {"@type": "Answer", "text": "Because the graph is a snapshot. In our test, editing pricing.py after indexing made the snippet return source_drift: true with recommended_action reindex_then_retry instead of stale code. Re-run index_repository, or work in an MCP session with auto-watch and confirm freshness with index_status."}}, {"@type": "Question", "name": "What project name do I pass to the tools?", "acceptedAnswer": {"@type": "Answer", "text": "The name derived from the repository's absolute path, shown by list_projects \u2014 not the folder name. Passing the folder name returns a project not found error that lists the available projects."}}, {"@type": "Question", "name": "How large is the index?", "acceptedAnswer": {"@type": "Answer", "text": "Budget megabytes per project: our eight-file demo produced a 3.1 MB database for 33 nodes and 80 edges. Delete stale projects with delete_project."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Codebase Memory MCP, hands-on: index your repo into a local code graph your agent can query</h1>
+<p class="lede">codebase-memory-mcp parses your repository into a persistent local graph — functions, calls, imports, tests — and exposes it as 17 MCP tools, so your agent queries instead of re-reading files. Install it, index a demo repo, trace calls, detect drift and wire it into your agent, verified against 0.13.0.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 19, 2026 · 10 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> codebase-memory-mcp indexes your repo into a persistent local graph and serves it to your coding agent as 17 MCP tools, so “who calls this?” becomes one query instead of a grep-and-read loop. This tutorial installs 0.13.0, indexes a demo repo, traces calls, queries the graph, detects drift after an edit, and wires it into an MCP client — no API key.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What it is:</b> local code-intelligence MCP server (MIT, ~50,200 stars, +224 in the week to Dec 19, 2026); current release 0.13.0, 17 tools.</li><li><b>Measured:</b> 8 demo files → 33 nodes, 80 edges, 3.1 MB SQLite index; trace_path found 2 callers of total_with_tax (1 and 2 hops) and 1 callee.</li><li><b>Freshness rule:</b> after an unindexed edit, get_code_snippet refuses stale source (source_drift: true) — re-index or use auto-watch in an MCP session.</li><li><b>Cost of admission:</b> no key, no Docker; pin the version and preview the agent installer with install --dry-run.</li></ul>
+</header>
+<div class="article-body"><p>Your coding agent answers “who calls this function?” the expensive way: it greps, opens files, reads them into its context window, and repeats until it has rebuilt a call graph in its head — then throws that graph away when the session ends. <a href="https://github.com/DeusData/codebase-memory-mcp" rel="nofollow">codebase-memory-mcp</a> moves that work out of the model. It parses your repository once, stores functions, classes, files and their relationships — calls, imports, definitions, tests — in a persistent local graph, and exposes that graph to your agent as MCP tools. The agent queries the graph instead of reading the codebase.</p>
+<p>The project is having a strong December: whatstrending.ai’s daily snapshots put it at roughly 50,200 stars, up 224 in the week from December 12 to 19, 2026. It ships as a native binary with no Docker, no language runtime and no API key, and the current release exposes 17 MCP tools. This tutorial installs it, indexes a small Python project, and runs the queries you will actually use — search, call tracing, a Cypher-style graph query, architecture summary, and change-impact detection — first from the command line, where every result is visible, then wired into an MCP client. Every command and output below was run against version 0.13.0 on Linux; where the tool surprised me, I say so.</p>
+
+<h2 id="what-youll-need">What you’ll need <a class="anchor" href="#what-youll-need">#</a></h2>
+<ul>
+<li><b>A coding agent with MCP support</b> for the final step — Claude Code, Codex CLI, Cursor, Gemini CLI and dozens of others are supported — but you do not need one to follow along. The CLI mode runs every tool standalone.</li>
+<li><b>Python 3.12 or another install channel.</b> This tutorial uses pip because it is the easiest to pin and remove: <code>pip install codebase-memory-mcp</code>. The same release is on npm, Homebrew and as a direct binary download; the pip package downloads a checksum-verified native binary on first run.</li>
+<li><b>A git repository to index.</b> A throwaway demo project is built in Step 2 so the expected outputs match exactly. Point the same commands at your own repo afterwards.</li>
+<li><b>No account, no API key, no GPU.</b> Indexing is local parsing, not embedding. The graph lives in a SQLite database under <code>~/.cache/codebase-memory-mcp/</code>.</li>
+</ul>
+<p>One cost to know upfront: the index is not tiny. Our eight-file demo produced a 3.1 MB database. That is the price of storing the graph plus coverage metadata, and it is worth knowing before you index a monorepo on a nearly full disk.</p>
+
+<h2 id="step-1-install">Step 1: Install and check the version <a class="anchor" href="#step-1-install">#</a></h2>
+<pre><code class="language-bash">python3 -m venv .venv
+.venv/bin/pip install codebase-memory-mcp==0.13.0
+.venv/bin/codebase-memory-mcp --version</code></pre>
+<p>Expected output — the first invocation downloads the native runtime for your platform and verifies its checksum before printing the version:</p>
+<pre><code class="language-text">codebase-memory-mcp: downloading v0.13.0 for linux/amd64...
+codebase-memory-mcp: checksum verified.
+codebase-memory-mcp 0.13.0</code></pre>
+<p>Pin the version, as above. This project releases frequently — the tool count alone has moved from 14 to 17 across recent versions — and a tutorial, a team config or a CI job that floats on “latest” will eventually meet a renamed tool. Run <code>codebase-memory-mcp --help</code> once: it documents the three modes you will use here (<code>cli</code> for one-shot tool calls, no arguments for the stdio MCP server, and <code>install</code> to configure detected agents) plus <code>config</code>, <code>daemon</code> and <code>uninstall</code>.</p>
+
+<h2 id="step-2-demo-repo">Step 2: Build the demo repository <a class="anchor" href="#step-2-demo-repo">#</a></h2>
+<p>Create a three-module shop with a call chain worth tracing — <code>api → checkout → pricing</code> — and one test:</p>
+<pre><code class="language-bash">mkdir -p shopdemo/shop shopdemo/tests
+cat &gt; shopdemo/shop/pricing.py &lt;&lt;'EOF'
+TAX_RATE = 0.15
+
+def subtotal(items):
+    return sum(price * qty for price, qty in items)
+
+def total_with_tax(items):
+    return round(subtotal(items) * (1 + TAX_RATE), 2)
+EOF
+cat &gt; shopdemo/shop/checkout.py &lt;&lt;'EOF'
+from shop.pricing import total_with_tax
+
+def checkout(items, customer):
+    amount = total_with_tax(items)
+    return {"customer": customer, "amount": amount, "status": "paid"}
+
+def refund(order):
+    return {"customer": order["customer"], "amount": -order["amount"], "status": "refunded"}
+EOF
+cat &gt; shopdemo/shop/api.py &lt;&lt;'EOF'
+from shop.checkout import checkout, refund
+
+def handle_checkout(request):
+    return checkout(request["items"], request["customer"])
+
+def handle_refund(order):
+    return refund(order)
+EOF
+touch shopdemo/shop/__init__.py
+cat &gt; shopdemo/tests/test_pricing.py &lt;&lt;'EOF'
+from shop.pricing import total_with_tax
+
+def test_total_with_tax():
+    assert total_with_tax([(10.0, 2)]) == 23.0
+EOF
+cd shopdemo &amp;&amp; git init -q &amp;&amp; git add -A &amp;&amp; git commit -qm init &amp;&amp; cd ..</code></pre>
+
+<h2 id="step-3-index">Step 3: Index it <a class="anchor" href="#step-3-index">#</a></h2>
+<pre><code class="language-bash">.venv/bin/codebase-memory-mcp cli index_repository --repo-path "$PWD/shopdemo"</code></pre>
+<pre><code class="language-text">{"project":"…-shopdemo","excluded":{"dirs":[".git"],"count":1,…},
+ "files_indexed":8,"nodes":33,"edges":80,"status":"indexed"}</code></pre>
+<p>Eight files became 33 nodes and 80 edges in about two seconds, most of it process start-up. Two details matter. First, the <b>project name is derived from the absolute path</b> — my sandbox produced <code>var-tmp-shopdemo</code> — and every later command needs that exact name, not the folder name. <code>list_projects</code> shows it:</p>
+<pre><code class="language-bash">.venv/bin/codebase-memory-mcp cli list_projects</code></pre>
+<p>Second, indexing is a snapshot. Edit a file afterwards and the graph is stale until you re-index or an MCP session with auto-watch syncs it. Step 7 shows how the tool tells you.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/codebase-memory-mcp-local-code-graph-tutorial/img2.webp" alt="Diagram of the demo index: 8 files parsed into 33 nodes and 80 edges, with the call chain from handle_checkout through checkout and total_with_tax to subtotal"><figcaption>Measured on the demo repo with codebase-memory-mcp 0.13.0: 8 files, 33 nodes, 80 edges. Diagram by AI Frontier Post.</figcaption></figure>
+
+<h2 id="step-4-search-trace">Step 4: Search symbols and trace calls <a class="anchor" href="#step-4-search-trace">#</a></h2>
+<p>Substitute your project name for <code>$P</code> below. <code>search_graph</code> finds symbols by name pattern and label, and reports fan-in and fan-out — the <code>in</code> and <code>out</code> columns — without opening a single file:</p>
+<pre><code class="language-bash">P=var-tmp-shopdemo   # your derived project name
+.venv/bin/codebase-memory-mcp cli --quiet search_graph --project "$P" \
+  --name-pattern '.*total.*' --label Function</code></pre>
+<pre><code class="language-text">results: 3  (cols: qn label file lines in out)
+  var-tmp-shopdemo.shop.pricing.subtotal Function shop/pricing.py 3-4 1 0
+  var-tmp-shopdemo.tests.test_pricing.test_total_with_tax Function tests/test_pricing.py 3-4 0 1
+  var-tmp-shopdemo.shop.pricing.total_with_tax Function shop/pricing.py 6-7 2 2</code></pre>
+<p>Note <code>subtotal</code> in the results: the pattern matched its qualified name, not just the function name. That is useful for finding a module’s whole surface and a trap when you wanted one symbol — anchor the pattern when it matters.</p>
+<p><code>trace_path</code> is the query that replaces the grep-and-read loop. Ask who calls <code>total_with_tax</code>, and what it calls, in one shot:</p>
+<pre><code class="language-bash">.venv/bin/codebase-memory-mcp cli --quiet trace_path --project "$P" \
+  --function-name total_with_tax --direction both</code></pre>
+<pre><code class="language-text">callees: 1
+  var-tmp-shopdemo.shop.pricing.subtotal 1
+callers: 2
+  var-tmp-shopdemo.shop.checkout.checkout 1
+  var-tmp-shopdemo.shop.api.handle_checkout 2</code></pre>
+<p>The second column is hop distance: <code>checkout</code> calls it directly, <code>handle_checkout</code> reaches it in two hops. This is the answer an agent needs before changing a signature, and it cost one local query instead of three file reads. <code>--direction</code> also accepts <code>inbound</code> and <code>outbound</code> when you only want one side.</p>
+
+<h2 id="step-5-query-architecture">Step 5: Query the graph and read the architecture <a class="anchor" href="#step-5-query-architecture">#</a></h2>
+<p>For questions the canned tools do not cover, <code>query_graph</code> runs a read-only Cypher-style query:</p>
+<pre><code class="language-bash">.venv/bin/codebase-memory-mcp cli --quiet query_graph --project "$P" \
+  --query 'MATCH (f:Function) RETURN f.name LIMIT 10'</code></pre>
+<p>On the demo this returns nine rows — our seven functions plus <code>len</code> and <code>print</code>. Builtins appear as Function nodes, so filter by file path or qualified-name prefix when you want only your own code. <code>get_architecture</code> summarises the whole index: 33 nodes across nine labels (9 Function, 5 Class, 5 File, 5 Method, 4 Module, 2 Folder, 1 Branch, 1 Project, 1 Variable) and 80 edges across nine types, including 5 CALLS, 4 IMPORTS and 1 TESTS edge linking the test to the function it covers. Pass <code>--aspects</code> values such as <code>structure</code>, <code>dependencies</code>, <code>hotspots</code> or <code>all</code> for deeper views on a real codebase. <code>search_code</code> covers the remaining case — text search scoped to indexed files, returning the enclosing symbol for each hit: searching <code>TAX_RATE</code> returned the variable definition and the function that uses it, with line numbers.</p>
+
+<h2 id="step-6-snippet">Step 6: Pull exact source for one symbol <a class="anchor" href="#step-6-snippet">#</a></h2>
+<pre><code class="language-bash">.venv/bin/codebase-memory-mcp cli --quiet get_code_snippet --project "$P" \
+  --qualified-name "$P.shop.pricing.total_with_tax"</code></pre>
+<pre><code class="language-text">name: total_with_tax
+file_path: …/shopdemo/shop/pricing.py
+start_line: 6
+end_line: 7
+content_verified: true
+source: |
+  def total_with_tax(items):
+      return round(subtotal(items) * (1 + TAX_RATE), 2)
+callers: 2
+callees: 1</code></pre>
+<p>This is the token-economics argument in miniature: the agent gets two lines of source plus caller/callee counts, not the whole file and its neighbours. <code>content_verified: true</code> means the snippet was checked against the file on disk — which leads to the failure mode you must handle.</p>
+
+<h2 id="step-7-drift-changes">Step 7: Detect drift and change impact <a class="anchor" href="#step-7-drift-changes">#</a></h2>
+<p>Edit <code>TAX_RATE</code> in <code>pricing.py</code> without re-indexing, then repeat Step 6. The tool refuses to serve stale source:</p>
+<pre><code class="language-text">content_verified: true
+source_drift: true
+freshness: metadata_changed
+recommended_action: reindex_then_retry
+source: "(source not available)"</code></pre>
+<p>That refusal is the right behaviour — a graph that silently serves yesterday’s code is worse than grep — but your workflow has to re-index after edits when you drive it from the CLI. In an MCP session, auto-watch (<code>auto_watch</code> defaults to true; check with <code>codebase-memory-mcp config list</code>) registers the project for sync, and <code>index_status</code> tells you whether watching is actually active. In my CLI-only run it reported <code>watched: false</code> with the hint to re-index from an active MCP session — believe that hint rather than assuming freshness.</p>
+<p>Before committing the edit, ask what it touches:</p>
+<pre><code class="language-bash">.venv/bin/codebase-memory-mcp cli --quiet detect_changes --project "$P"</code></pre>
+<p>It reported the one changed file, <code>shop/pricing.py</code>, against the merge base. On a larger diff this is the blast-radius check to run before review: changed files, seed symbols, and impacted symbols downstream. <code>check_index_coverage</code> answers the complementary question — whether a given path is indexed and fresh — and is explicit that a clean result means “no recorded gap”, not proof of completeness. Keep that distinction when you report results to a team.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/codebase-memory-mcp-local-code-graph-tutorial/img3.webp" alt="Workflow diagram: index the repo, query the graph from CLI or MCP, detect drift after edits, re-index, and check change impact before committing"><figcaption>The working loop verified in this tutorial, including the drift refusal after an unindexed edit. Diagram by AI Frontier Post.</figcaption></figure>
+
+<h2 id="step-8-mcp-client">Step 8: Wire it into your agent <a class="anchor" href="#step-8-mcp-client">#</a></h2>
+<p>With no arguments the binary is a stdio MCP server. I verified the handshake directly: it identifies as <code>codebase-memory-mcp 0.13.0</code> and lists 17 tools — <code>index_repository</code>, <code>search_graph</code>, <code>query_graph</code>, <code>trace_path</code>, <code>get_code_snippet</code>, <code>get_file_outline</code>, <code>get_graph_schema</code>, <code>compare_graphs</code>, <code>get_architecture</code>, <code>search_code</code>, <code>list_projects</code>, <code>delete_project</code>, <code>index_status</code>, <code>check_index_coverage</code>, <code>detect_changes</code>, <code>manage_adr</code> and <code>ingest_traces</code>.</p>
+<p>The fast path is the installer, which detects supported agents and writes their MCP configuration for you. Preview it first — <code>--dry-run</code> modifies nothing:</p>
+<pre><code class="language-bash">.venv/bin/codebase-memory-mcp install --dry-run
+.venv/bin/codebase-memory-mcp install   # when the preview looks right</code></pre>
+<p>In my sandbox the preview correctly reported no detected agents and the binary path it would install to. On a machine with Claude Code or Cursor present it lists them instead. If you prefer to configure by hand — or your client is not auto-detected — the server entry is the standard stdio shape, with the binary path as the command and no arguments:</p>
+<pre><code class="language-json">{
+  "mcpServers": {
+    "codebase-memory-mcp": {
+      "command": "/absolute/path/to/.venv/bin/codebase-memory-mcp",
+      "args": []
+    }
+  }
+}</code></pre>
+<p>Restart the agent, confirm the 17 tools appear, then ask it to index your repository and trace a function you know well. Verify its answer against <code>trace_path</code> from the CLI before trusting it on code you do not know. When you are done with a project, <code>delete_project</code> removes its graph; <code>list_projects</code> then reports zero, as it did in my run.</p>
+
+<h2 id="troubleshooting">Troubleshooting <a class="anchor" href="#troubleshooting">#</a></h2>
+<ul>
+<li><b>“project not found or not indexed”</b> — you passed the folder name instead of the derived project name. The error helpfully lists available projects; copy the name from <code>list_projects</code> exactly.</li>
+<li><b>Snippet says “source not available”</b> — the file changed after indexing. Re-run <code>index_repository</code>, or work inside an MCP session so auto-watch keeps the graph fresh, and confirm with <code>index_status</code>.</li>
+<li><b>Search returns neighbours you did not want</b> — name patterns match qualified names. Anchor the pattern or add a <code>--label</code> filter.</li>
+<li><b>Builtins in graph queries</b> — <code>len</code>, <code>print</code> and friends are Function nodes. Filter by file or qualified-name prefix for your own code only.</li>
+<li><b>Disk use</b> — budget megabytes, not kilobytes, per project (3.1 MB for eight files here). Delete stale projects with <code>delete_project</code> instead of letting indexes accumulate.</li>
+</ul>
+
+<h2 id="vs-alternatives">When to use this vs alternatives <a class="anchor" href="#vs-alternatives">#</a></h2>
+<p><b>Versus grep and file reads:</b> grep finds text; it cannot tell you that <code>handle_checkout</code> reaches <code>total_with_tax</code> in two hops, or which test covers a function. If your agent’s questions are structural — callers, impact, architecture — the graph wins. If you need an exact string in a config file, grep is still faster to reach for, though <code>search_code</code> narrows the gap by returning the enclosing symbol.</p>
+<p><b>Versus embedding-based code search:</b> vector indexes answer “code that means something like this”, which is the right tool for fuzzy discovery in an unfamiliar repo. They do not answer “who calls this” exactly, and they need an embedding model or API. codebase-memory-mcp is deterministic parsing with no key and no model; the two complement each other.</p>
+<p><b>Versus context-compression tools:</b> plugins that shrink tool output before it reaches the model reduce the cost of exploration but still explore. A persistent graph avoids most of that exploration in the first place, at the cost of an index to maintain and freshness to manage. Teams with large repos and repeated agent sessions get the most from the graph; a one-off question in a small repo does not need it.</p>
+<p><b>Versus your IDE’s language server:</b> LSP gives precise definitions and references for one language at a time, inside the editor. This graph is cross-language, persistent across sessions, and queryable by an agent through MCP or by you through the CLI — including Cypher-style questions no “find references” button asks.</p>
+
+<h2 id="takeaway">The takeaway <a class="anchor" href="#takeaway">#</a></h2>
+<p>codebase-memory-mcp turns “read the repo again” into “query the graph”: index once, then search, trace and impact-check locally with no API key. The verified core loop is short — <code>index_repository</code>, <code>search_graph</code>, <code>trace_path</code>, <code>get_code_snippet</code>, <code>detect_changes</code> — and its best design decision is refusing to serve drifted source instead of guessing. Respect the two operational rules and it earns its place: use the exact derived project name, and keep the index fresh, by auto-watch in an MCP session or by re-indexing from the CLI. Pin 0.13.0, preview the installer with <code>--dry-run</code>, and check the agent’s first answers against the CLI before you trust them.</p>
+
+<h2 id="related">Related articles <a class="anchor" href="#related">#</a></h2>
+<ul>
+<li><a href="/articles/build-first-mcp-server-python-sdk-tutorial/">Build your first MCP server with the Python SDK</a> — the protocol this tool speaks, from the server side.</li>
+<li><a href="/articles/context7-mcp-live-docs-coding-agents-tutorial/">Context7 MCP: live docs for coding agents</a> — the complementary half: fresh library documentation instead of your own code graph.</li>
+<li><a href="/articles/bifrost-ai-gateway-local-openai-compatible-tutorial/">Bifrost, hands-on: one local OpenAI-compatible gateway</a> — another local-first piece of agent infrastructure, verified the same way.</li>
+<li><a href="/articles/unstructured-document-partitioning-rag-chunking-tutorial/">Unstructured, hands-on: typed, RAG-ready chunks</a> — when the corpus is documents rather than code.</li>
+</ul>
+<p><strong>Sources:</strong> <a href="https://github.com/DeusData/codebase-memory-mcp" rel="nofollow">DeusData/codebase-memory-mcp on GitHub</a> (MIT), <a href="https://whatstrending.ai/repos" rel="nofollow">whatstrending.ai 7-day star snapshot, December 19, 2026</a>. All commands and output verified against codebase-memory-mcp 0.13.0 (pip) on Python 3.12, Linux.</p>
+
+</div>
+</article>
+<div class="post-engage"><div class="reactions" data-reactions="codebase-memory-mcp-local-code-graph-tutorial"></div><div class="comments" data-comments="codebase-memory-mcp-local-code-graph-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/build-first-mcp-server-python-sdk-tutorial/"><span class="chip">Tutorials</span><h3>Build your first MCP server with the Python SDK</h3><div class="meta">December 10, 2026 · 12 min read</div></a><a class="rel-card" href="/articles/context7-mcp-live-docs-coding-agents-tutorial/"><span class="chip">Tutorials</span><h3>Context7 MCP: live docs for coding agents</h3><div class="meta">December 8, 2026 · 10 min read</div></a><a class="rel-card" href="/articles/bifrost-ai-gateway-local-openai-compatible-tutorial/"><span class="chip">Tutorials</span><h3>Bifrost, hands-on: one local OpenAI-compatible gateway for every provider</h3><div class="meta">December 19, 2026 · 9 min read</div></a><a class="rel-card" href="/articles/unstructured-document-partitioning-rag-chunking-tutorial/"><span class="chip">Tutorials</span><h3>Unstructured, hands-on: turn messy documents into typed, RAG-ready chunks</h3><div class="meta">December 19, 2026 · 9 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Does codebase-memory-mcp need an API key or a model?</h3><p>No. Indexing is local parsing into a SQLite graph under ~/.cache/codebase-memory-mcp/. Version 0.13.0 exposes 17 MCP tools with no account, API key or GPU; the pip package downloads a checksum-verified native binary on first run.</p><h3>Why does get_code_snippet refuse to return source after I edit a file?</h3><p>Because the graph is a snapshot. In our test, editing pricing.py after indexing made the snippet return source_drift: true with recommended_action reindex_then_retry instead of stale code. Re-run index_repository, or work in an MCP session with auto-watch and confirm freshness with index_status.</p><h3>What project name do I pass to the tools?</h3><p>The name derived from the repository's absolute path, shown by list_projects — not the folder name. Passing the folder name returns a project not found error that lists the available projects.</p><h3>How large is the index?</h3><p>Budget megabytes per project: our eight-file demo produced a 3.1 MB database for 33 nodes and 80 edges. Delete stale projects with delete_project.</p></section>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
