@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Freeze the model, train two thin matrices: LoRA from scratch, measured — AI Frontier Post</title>
+<meta name="description" content="LoRA fine-tunes a model by freezing every pretrained weight and training only a low-rank correction, W = W0 + (alpha/r)BA. We build it in NumPy, measure the parameter collapse, train A and B to recover a target update, prove merging is exact, and show the honest limit: a random update is not low-rank, so the method is a bet about real fine-tuning.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/lora-low-rank-adaptation-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Freeze the model, train two thin matrices: LoRA from scratch, measured">
+<meta property="og:description" content="LoRA fine-tunes a model by freezing every pretrained weight and training only a low-rank correction, W = W0 + (alpha/r)BA. We build it in NumPy, measure the parameter collapse, train A and B to recover a target update, prove merging is exact, and show the honest limit: a random update is not low-rank, so the method is a bet about real fine-tuning.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/lora-low-rank-adaptation-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/lora-low-rank-adaptation-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-20">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Freeze the model, train two thin matrices: LoRA from scratch, measured", "description": "LoRA fine-tunes a model by freezing every pretrained weight and training only a low-rank correction, W = W0 + (alpha/r)BA. We build it in NumPy, measure the parameter collapse, train A and B to recover a target update, prove merging is exact, and show the honest limit: a random update is not low-rank, so the method is a bet about real fine-tuning.", "datePublished": "2026-12-20", "dateModified": "2026-12-20", "author": {"@type": "Person", "name": "Marcus Doyle", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/lora-low-rank-adaptation-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/lora-low-rank-adaptation-from-scratch-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Freeze the model, train two thin matrices: LoRA from scratch, measured</h1>
+<p class="lede">LoRA fine-tunes a model by freezing every pretrained weight and training only a low-rank correction, W = W0 + (alpha/r)BA. We build it in NumPy, measure the parameter collapse, train A and B to recover a target update, prove merging is exact, and show the honest limit: a random update is not low-rank, so the method is a bet about real fine-tuning.</p>
+<div class="byline"><span class="avatar">MD</span><span class="who"><b>Marcus Doyle</b><span>Tutorials &amp; Reviews Lead · December 20, 2026 · 10 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> LoRA replaces the full weight update ΔW (d×k numbers) with a product BA of two thin matrices (r(d+k) numbers, r ≪ d,k), scaled by alpha/r. B starts at zero so training begins exactly at the pretrained model. Measured here: r=4 on a 64×64 weight trains 512 parameters instead of 4,096 (12.5%), recovers a rank-4 target update to MSE 1.7e-09, and merges back into W0 with max error 8.9e-15 — zero inference overhead. Hu et al. (2021) reported 10,000× fewer trainable parameters and 3× less GPU memory on GPT-3 175B.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> a LoRA layer in NumPy, its hand-derived gradients, a training loop that touches only A and B, a merge step, and a rank-energy measurement.</li><li><b>Verified here:</b> every Python block run on Python 3.12 / NumPy 1.26.4; all figures are actual outputs.</li><li><b>Honest limits:</b> the toy target update is low-rank by construction — Step 6 measures what happens when it is not. Quality-at-scale claims are cited from the paper.</li><li><b>Cost:</b> free. No GPU, no API key.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/lora-low-rank-adaptation-from-scratch-measured-tutorial/cover.webp" alt="Bar chart of LoRA trainable parameters as a percentage of full fine-tuning for a 64 by 64 weight: rank 1 is 3.1 percent, rank 4 is 12.5 percent, rank 16 is 50 percent, rank 64 is 200 percent"><figcaption>Chart created for this tutorial from its own measurements: trainable parameters r(d+k) versus dk for a 64×64 weight. Past r = dk/(d+k) = 32, LoRA trains more numbers than full fine-tuning.</figcaption></figure>
+<div class="article-body">
+<p>Fine-tuning used to mean copying the whole model. Every task got its own full set of weights, its own optimizer state, and its own multi-hundred-gigabyte checkpoint — the LoRA paper's motivating example is GPT-3 175B, where a task checkpoint is 350 GB and training with Adam needs about 1.2 TB of GPU memory. Low-Rank Adaptation, published by Edward Hu and colleagues at Microsoft in 2021, asks a sharper question: when you adapt a pretrained model to a task, how many independent directions does the weight change actually need? Their hypothesis — that the update ΔW has low <em>intrinsic rank</em> — turned into the default fine-tuning method for open models, image models, and most adapter ecosystems since. This tutorial builds the mechanism by hand so the three knobs you will actually turn — rank r, alpha, and target modules — stop being folklore.</p>
+
+<h2 id="what-you-need">What you'll need</h2>
+<ul>
+<li><strong>Python 3.10+</strong> with NumPy (<code>pip install numpy</code>). That is the whole stack for Steps 1–6.</li>
+<li><strong>Optional:</strong> Hugging Face <code>peft</code> + <code>transformers</code> for the production snippet in Step 7. Defaults quoted there are from the PEFT documentation.</li>
+<li><strong>Background:</strong> matrix multiplication and what a gradient step is. Everything LoRA-specific is built here.</li>
+</ul>
+
+<h2 id="step-1">Step 1: The one idea — factor the update, freeze the weight</h2>
+<p>Take one pretrained weight matrix W0 of shape d×k (output width d, input width k). Full fine-tuning learns an update ΔW with all d·k entries free. LoRA constrains that update to a product of two thin matrices:</p>
+<pre><code class="language-text">W = W0 + (alpha / r) * B @ A
+B: d x r      A: r x k      r &lt;&lt; min(d, k)
+forward:  h = W0 @ x + (alpha / r) * B @ (A @ x)</code></pre>
+<p>Read the forward pass as two parallel paths. The frozen path computes exactly what the pretrained model always computed. The adapter path squeezes the input x down to r numbers through A, then expands back to d numbers through B. The update ΔW = BA therefore has rank at most r: it can only move the weight along r independent directions. The trainable count collapses from d·k to r(d+k). W0 receives no gradient, holds no optimizer state, and is shared unchanged across every task you adapt.</p>
+<p>Two details in that formula carry most of the practical behavior. First, the scale alpha/r: alpha is a constant you set once, and dividing by r means changing the rank does not silently change the effective step size, so a learning rate tuned at one rank transfers to another. Hu et al. set alpha to the first rank they tried and never retuned it; PEFT defaults are r=8, lora_alpha=8, i.e. a scale of exactly 1. Second, the initialization, which is Step 2.</p>
+
+<h2 id="step-2">Step 2: Initialize so training starts at the pretrained model</h2>
+<p>A is initialized from a random Gaussian; B is initialized to all zeros. The product BA is therefore exactly zero at step 0 — the adapted model is bit-for-bit the pretrained model, and training perturbs it from there rather than from a random offset. Verify both the zero start and the parameter arithmetic:</p>
+<pre><code class="language-python">import numpy as np
+rng = np.random.default_rng(0)
+
+d_in, d_out, r, alpha = 64, 64, 4, 8
+W0 = rng.normal(0, 0.1, (d_out, d_in))     # frozen pretrained weight
+A  = rng.normal(0, 0.01, (r, d_in))        # random Gaussian
+B  = np.zeros((d_out, r))                  # zeros: update starts at 0
+
+print("init delta norm:", np.linalg.norm((alpha / r) * (B @ A)))
+full, lora = d_in * d_out, r * (d_in + d_out)
+print(f"full FT params {full}, LoRA r={r} params {lora}, ratio {lora/full:.3f}")
+for rr in [1, 2, 4, 8, 16, 64]:
+    print(rr, rr * (d_in + d_out), f"{rr * (d_in + d_out) / full:.1%}")</code></pre>
+<pre><code class="language-text">init delta norm: 0.0
+full FT params 4096, LoRA r=4 params 512, ratio 0.125
+1 128 3.1%
+2 256 6.2%
+4 512 12.5%
+8 1024 25.0%
+16 2048 50.0%
+64 8192 200.0%</code></pre>
+<p>The last line is the sanity check people skip: LoRA only saves parameters while r &lt; dk/(d+k). For a square 64×64 weight that break-even is r=32; at r=64 you train twice as many numbers as full fine-tuning for a strictly less expressive update. The savings explode at real widths because dk grows quadratically while r(d+k) grows linearly: at width 4,096, r=8 on the query and value projections of a 32-layer model is 2 · 8 · 8,192 · 32 ≈ 4.19M trainable parameters — against a 7B-parameter base. That is the arithmetic behind the paper's headline: adapting GPT-3 175B at r=4 on query/value trained 4.7M parameters, and the per-task checkpoint shrank from 350 GB to 35 MB.</p>
+
+<h2 id="step-3">Step 3: Derive the gradients — only A and B move</h2>
+<p>With loss L and upstream gradient G = dL/d(ΔW), the chain rule through ΔW = (alpha/r)BA gives two lines:</p>
+<pre><code class="language-text">dL/dB = (alpha / r) * G @ A.T
+dL/dA = (alpha / r) * B.T @ G</code></pre>
+<p>Notice the asymmetry the zero initialization creates: at step 0, B=0, so dL/dA = 0 — A does not move on the first step. Only B learns first, pulled by the random projection A; once B is nonzero, A starts receiving gradient. This is why A must be random and B zero, not the reverse and not both zero (both zero is a saddle: neither gradient ever becomes nonzero). It also explains a common observation in real LoRA training: the adapter's effective rank grows gradually over early steps rather than jumping.</p>
+
+<h2 id="step-4">Step 4: Train only A and B to recover a target update</h2>
+<p>Now the end-to-end test. Invent a task whose ideal update is genuinely rank-4 (a hidden A*, B* pair), generate targets from W0 plus that update, and train a fresh adapter with plain gradient descent — W0 never touched:</p>
+<pre><code class="language-python">x = rng.normal(size=(32, d_in))
+A_star = rng.normal(0, 0.3, (r, d_in))
+B_star = rng.normal(0, 0.3, (d_out, r))
+y = x @ (W0 + (alpha / r) * (B_star @ A_star)).T   # task targets
+
+A = rng.normal(0, 0.01, (r, d_in)); B = np.zeros((d_out, r))
+lr = 0.05
+for step in range(2001):
+    pred = x @ (W0 + (alpha / r) * (B @ A)).T
+    err = pred - y
+    loss = (err ** 2).mean()
+    if step % 500 == 0:
+        print(step, round(float(loss), 6))
+    g = 2 * err / err.size          # dL/dpred
+    gdW = g.T @ x                   # dL/d(delta W)
+    B -= lr * (alpha / r) * (gdW @ A.T)
+    A -= lr * (alpha / r) * (B.T @ gdW)</code></pre>
+<pre><code class="language-text">0 9.278094
+500 0.002423
+1000 1.1e-05
+1500 0.0
+2000 0.0</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/lora-low-rank-adaptation-from-scratch-measured-tutorial/img2.webp" alt="Log-scale line chart of training loss falling from 9.28 at step 0 to 0.0024 at step 500 and about 1e-5 at step 1000, training only the LoRA matrices A and B"><figcaption>Chart created for this tutorial from its own measurements: MSE while training only A and B (512 parameters) against a rank-4 target update; W0 frozen throughout.</figcaption></figure>
+<p>Loss falls from 9.28 to ~1e-5 by step 1,000 and to 1.7e-09 by the end, using 512 trainable parameters where full fine-tuning would move 4,096. Be clear about what this proves and what it does not: the target was rank-4 by construction, so an r=4 adapter <em>can</em> represent it exactly, and gradient descent finds it. The empirical claim of LoRA is that real task updates are close enough to low-rank for this to work on real models — that part comes from the paper's experiments (matching or beating full fine-tuning on RoBERTa, DeBERTa, GPT-2 and GPT-3 175B benchmarks), not from this toy. Step 6 measures the failure mode when the bet is wrong.</p>
+
+<h2 id="step-5">Step 5: Merge — inference cost returns to exactly the base model</h2>
+<p>Adapter methods that insert new layers (the older bottleneck adapters) add latency forever. LoRA's update is the same shape as the weight, so after training you fold it in once:</p>
+<pre><code class="language-python">W_merged = W0 + (alpha / r) * (B @ A)
+diff = np.abs(x @ W_merged.T
+              - (x @ W0.T + (alpha / r) * ((x @ A.T) @ B.T))).max()
+print("merge max diff:", diff)          # 8.881784197001252e-15
+print("final loss:", float(((x @ W_merged.T - y) ** 2).mean()))</code></pre>
+<pre><code class="language-text">merge max diff: 8.881784197001252e-15
+final loss: 1.743475113962697e-09</code></pre>
+<p>The merged model and the two-path model agree to floating-point noise (8.9e-15). Deployment is then a choice, not a constraint: merge for a standalone model with base-model latency, or keep A/B separate to hot-swap tasks on one shared base, scale the adapter strength by multiplying alpha, or serve many adapters from one copy of W0. The checkpoint you store per task is just A and B — at r=8, width 4,096, query+value, 32 layers, that 4.19M-parameter adapter is about 8 MB in fp16.</p>
+
+<h2 id="step-6">Step 6: The honest limit — a random update is not low-rank</h2>
+<p>LoRA works because real fine-tuning updates concentrate in few directions. A random matrix does the opposite. Measure how much of a random 64×64 update's energy (sum of squared singular values) the best rank-r approximation captures:</p>
+<pre><code class="language-python">M = rng.normal(size=(64, 64))
+s = np.linalg.svd(M, compute_uv=False)
+tot = (s ** 2).sum()
+for rr in [1, 2, 4, 8, 16, 32]:
+    print(f"rank {rr}: captures {(s[:rr] ** 2).sum() / tot:.1%} of update energy")</code></pre>
+<pre><code class="language-text">rank 1: captures 6.0% of update energy
+rank 2: captures 11.5% of update energy
+rank 4: captures 21.8% of update energy
+rank 8: captures 38.2% of update energy
+rank 16: captures 62.7% of update energy
+rank 32: captures 89.5% of update energy</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/lora-low-rank-adaptation-from-scratch-measured-tutorial/img3.webp" alt="Bar chart of update energy captured by the best rank-r approximation of a random 64 by 64 matrix: rank 4 captures 21.8 percent, rank 8 captures 38.2 percent, rank 32 captures 89.5 percent"><figcaption>Chart created for this tutorial from its own measurements: singular-value energy of a random full-rank update. LoRA's bet is that real task updates look nothing like this.</figcaption></figure>
+<p>If task updates looked like this, r=4 would capture a fifth of the change and LoRA would fail. The paper's evidence is that they do not: even r=1–4 was competitive on their tasks, and increasing r past a point stopped helping — the signature of a low intrinsic rank. Your practical reading: when a LoRA run underfits, the fix order is usually (1) more target modules, (2) higher rank, (3) higher alpha or learning rate — because the bottleneck is often <em>which</em> weights can move, not how many directions each one gets. And when the target behavior is far from the base model (new language, new modality, heavy format shift), expect to need larger r or full fine-tuning; that is the random-matrix regime knocking.</p>
+
+<h2 id="step-7">Step 7: The production version — PEFT in six lines</h2>
+<p>Everything above is what Hugging Face PEFT wraps. The configuration surface is exactly the knobs from Steps 1–2, with documented defaults r=8, lora_alpha=8, lora_dropout=0.0:</p>
+<pre><code class="language-python">from peft import LoraConfig, get_peft_model
+
+config = LoraConfig(
+    r=16,                       # rank: directions per adapted weight
+    lora_alpha=32,              # scale = alpha/r = 2
+    lora_dropout=0.05,
+    target_modules=["q_proj", "v_proj"],   # which weights get adapters
+    task_type="CAUSAL_LM",
+)
+model = get_peft_model(base_model, config)
+model.print_trainable_parameters()   # verify the Step-2 arithmetic</code></pre>
+<p>Three production notes. First, always read <code>print_trainable_parameters()</code> output and check it against your own r(d+k) estimate per module — a misspelled target module silently adapts nothing, and this is how you catch it. Second, <code>target_modules="all-linear"</code> adapts every linear layer except the output head; it is the common modern default when memory allows, per the fix order in Step 6. Third, PEFT offers <code>use_rslora=True</code>, which changes the scale from alpha/r to alpha/sqrt(r) (rank-stabilized LoRA); if you enable it, your alpha intuition from this tutorial shifts by a sqrt(r) factor, so retune rather than copy values.</p>
+
+<h2 id="which">Which approach should you use?</h2>
+<ul>
+<li><strong>Adapting an open model to a task or style?</strong> LoRA, r=8–16, alpha = 2r, target all-linear if memory allows, else q/v projections. Merge for deployment or keep adapters swappable.</li>
+<li><strong>Many tasks, one base model?</strong> LoRA unmerged — one copy of W0 in memory, megabytes of A/B per task, hot-swap per request.</li>
+<li><strong>Behavior far from the base model, or LoRA underfits at r=64?</strong> Full fine-tuning. You are in the regime where the update is not low-rank, and paying dk is the honest price.</li>
+<li><strong>Quantized base model?</strong> QLoRA-style setups freeze a 4-bit base and train LoRA adapters on top — same A/B mechanics, smaller frozen footprint. The merge step then needs care with dequantization.</li>
+</ul>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>LoRA is one factorization with three disciplined choices: freeze W0, constrain the update to rank r through BA, initialize B to zero so you start exactly at the pretrained model, and scale by alpha/r so rank and step size decouple. Measured here: 12.5% of the parameters at r=4 recovering a rank-4 update to 1.7e-09 MSE, an exact merge (8.9e-15), and the boundary condition — a random update gives rank 4 only 21.8% of its energy, which is why LoRA is an empirical bet about real fine-tuning, one Hu et al. validated up to GPT-3 175B at 10,000× fewer trainable parameters. Build it once by hand and every <code>lora_alpha</code> in every config you read becomes arithmetic you can check.</p>
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="lora-low-rank-adaptation-from-scratch-measured-tutorial"></div><div class="comments" data-comments="lora-low-rank-adaptation-from-scratch-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/rmsnorm-vs-layernorm-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Delete the mean: build RMSNorm from scratch and measure it against LayerNorm</h3><div class="meta">December 16, 2026 &middot; Tutorials</div></a><a class="rel-card" href="/articles/grouped-query-attention-gqa-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Share the KV heads, keep the quality: grouped-query attention (GQA) from scratch, measured end to end</h3><div class="meta">December 15, 2026 &middot; Tutorials</div></a><a class="rel-card" href="/articles/swiglu-gated-ffn-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>The gate is the point: build SwiGLU from scratch and measure it against ReLU and GELU at equal parameters</h3><div class="meta">December 15, 2026 &middot; Tutorials</div></a><a class="rel-card" href="/articles/flash-attention-online-softmax-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>FlashAttention is not an approximation: build online-softmax tiling from scratch and prove it exact</h3><div class="meta">December 14, 2026 &middot; Tutorials</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>What is LoRA in one formula?</h3><p>W = W0 + (alpha/r) B A, where W0 is the frozen pretrained weight, A is r by k, B is d by r, and only A and B train. At inference the correction can be merged into W0, so the deployed model has the same architecture and latency as the base model.</p><h3>Why is B initialized to zero?</h3><p>So the update BA starts at exactly zero and training begins from the pretrained model unchanged. A gets a random Gaussian initialization so gradients can flow into B from the first step.</p><h3>What rank should I use?</h3><p>Start at r=8 or 16 (Hugging Face PEFT defaults to r=8, lora_alpha=8). The original paper found r as low as 1-4 competitive on its tasks; raise r when the target behavior is far from the base model, and spend parameters on more target modules before very high rank on few modules.</p><h3>Does LoRA reduce inference cost?</h3><p>Not below the base model — merged LoRA has identical inference cost. What it reduces is training memory, optimizer state, and per-task checkpoint size: you store only A and B per task instead of a full model copy.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li>Hu et al., LoRA: Low-Rank Adaptation of Large Language Models (2021) — method, alpha/r scaling, zero-B initialization, GPT-3 175B results (10,000x fewer trainable parameters, 3x less GPU memory, 350GB to 35MB checkpoint). <a href="https://arxiv.org/abs/2106.09685" rel="nofollow">arxiv.org</a></li><li>Hugging Face PEFT documentation, LoraConfig — defaults r=8, lora_alpha=8, lora_dropout=0.0, target_modules semantics, rsLoRA scaling option. <a href="https://huggingface.co/docs/peft/v0.19.0/package_reference/lora" rel="nofollow">huggingface.co</a></li></ul></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
