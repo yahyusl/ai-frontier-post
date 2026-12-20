@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Langfuse, hands-on: trace an LLM pipeline, score every run, and catch regressions before users do — AI Frontier Post</title>
+<meta name="description" content="Langfuse gained 308 stars in the week to Dec 20. Wire its Python SDK v5 into a retrieval pipeline: nested OpenTelemetry traces with usage and cost, numeric and boolean scores, a versioned prompt with a monitored fallback, and a dataset experiment that flags regressions — every payload captured and verified against langfuse 5.3.0.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/langfuse-llm-observability-tracing-scores-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Langfuse, hands-on: trace an LLM pipeline, score every run, and catch regressions before users do">
+<meta property="og:description" content="Langfuse gained 308 stars in the week to Dec 20. Wire its Python SDK v5 into a retrieval pipeline: nested OpenTelemetry traces with usage and cost, numeric and boolean scores, a versioned prompt with a monitored fallback, and a dataset experiment that flags regressions — every payload captured and verified against langfuse 5.3.0.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/langfuse-llm-observability-tracing-scores-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/langfuse-llm-observability-tracing-scores-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-20">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Langfuse, hands-on: trace an LLM pipeline, score every run, and catch regressions before users do", "description": "Langfuse gained 308 stars in the week to Dec 20. Wire its Python SDK v5 into a retrieval pipeline: nested OpenTelemetry traces with usage and cost, numeric and boolean scores, a versioned prompt with a monitored fallback, and a dataset experiment that flags regressions \u2014 every payload captured and verified against langfuse 5.3.0.", "datePublished": "2026-12-20", "dateModified": "2026-12-20", "author": {"@type": "Person", "name": "Sofia Almeida"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/langfuse-llm-observability-tracing-scores-tutorial/", "image": "https://aifrontierpost.com/articles/langfuse-llm-observability-tracing-scores-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is Langfuse, in one sentence?", "acceptedAnswer": {"@type": "Answer", "text": "An open-source LLM engineering platform \u2014 OpenTelemetry tracing, prompt management, scores, datasets and experiments \u2014 that you can use as Langfuse Cloud or self-host."}}, {"@type": "Question", "name": "Which SDK and server versions pair together?", "acceptedAnswer": {"@type": "Answer", "text": "Python SDK v5 needs Python 3.11+ and Langfuse Cloud or a self-hosted server at 4.59.0 or newer. Self-hosting Langfuse v3 means staying on Python SDK v4."}}, {"@type": "Question", "name": "Why did my script send no traces?", "acceptedAnswer": {"@type": "Answer", "text": "The exporter batches asynchronously. Short-lived scripts, CLI tools and serverless handlers must call langfuse.flush() before exiting, or the last spans are lost."}}, {"@type": "Question", "name": "Are boolean scores stored as true/false?", "acceptedAnswer": {"@type": "Answer", "text": "No \u2014 in SDK 5.3.0 a boolean True score is sent as value 1.0 with dataType BOOLEAN, so averages read as pass rates."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Langfuse, hands-on: trace an LLM pipeline, score every run, and catch regressions before users do</h1>
+<p class="lede">Langfuse gained 308 stars in the week to Dec 20. Wire its Python SDK v5 into a retrieval pipeline: nested OpenTelemetry traces with usage and cost, numeric and boolean scores, a versioned prompt with a monitored fallback, and a dataset experiment that flags regressions — every payload captured and verified against langfuse 5.3.0.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 20, 2026 · 10 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Langfuse (+308 stars in the week to Dec 20, 2026) traces LLM pipelines over OpenTelemetry, scores every run, versions prompts and runs dataset experiments. Verified here against langfuse 5.3.0 with a mock server and in-memory span exporter: nested retriever/generation spans with usage and cost, numeric + boolean scores, prompt fallback on 404, and a 4-item experiment scoring mean_exact_match 1.000.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> a traced retrieval pipeline, per-run scores, a versioned prompt with fallback, and a regression experiment.</li><li><b>Verified here:</b> every Python block run on Python 3.12.3 / langfuse 5.3.0; spans and score payloads captured, not assumed.</li><li><b>Honest limits:</b> the self-hosted server (Postgres, ClickHouse, Redis) was not stood up; UI behaviour is documented, payloads are measured.</li><li><b>Cost:</b> free Cloud tier or self-host; the stub model spends nothing.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/langfuse-llm-observability-tracing-scores-tutorial/cover.webp" alt="Trace tree diagram: answer span with retrieve and generate children, plus grounded and has_citation scores"><figcaption>Diagram created for this tutorial from its own sandbox run: the captured trace tree, usage, cost and scores.</figcaption></figure>
+<div class="article-body">
+
+<p>Langfuse gained 308 stars in the seven days to December 20, 2026, taking it to about 38,800 stars — steady growth for a project that has quietly become the default answer to a specific question: what did your LLM application actually do on that request, what did it cost, and was the answer any good? It is an open-source (MIT) LLM engineering platform built on OpenTelemetry: tracing, prompt management, scores, datasets and experiments in one place, usable as Langfuse Cloud or self-hosted. This tutorial wires the current Python SDK (v5) into a small retrieval pipeline, scores every run, versions the prompt with a fallback, and then runs a dataset experiment that catches a regression before your users do.</p>
+<p>One disclosure up front, because it shapes what "verified" means here. The self-hosted server is a multi-service stack (web, worker, Postgres, ClickHouse, Redis, object storage) that Langfuse sizes at roughly 4 vCPU and 16 GB RAM for a single-VM Compose deployment — too heavy to stand up just to write a tutorial. So every code block below was run against <strong>langfuse 5.3.0</strong> on Python 3.12.3 with the SDK pointed at a local mock server and an in-memory OpenTelemetry span exporter. That proves the exact spans, attributes and score payloads the SDK emits; it does not prove anything about the Langfuse UI. Where the tutorial says "you will see X in Langfuse", that is the documented server behaviour for the payloads we captured, not a screenshot claim.</p>
+<h2 id="what-you-will-need">What you'll need <a class="anchor" href="#what-you-will-need">#</a></h2>
+<ul>
+<li>Python 3.11 or newer. SDK v5 requires it; on Python 3.10, pip resolves the older v4 line instead, and several APIs below differ.</li>
+<li>A Langfuse project: either a free Langfuse Cloud account, or a self-hosted server at version 4.59.0 or newer (the minimum SDK v5 supports). If you self-host Langfuse v3, stay on Python SDK v4.</li>
+<li>Your project's public and secret keys. The secret key is server-side only — never ship it to a browser or mobile app.</li>
+<li>Optionally, an LLM provider key. The examples use a deterministic stub "model" so you can run everything before spending anything; swapping in a real call is one function.</li>
+</ul>
+<h2 id="step-1-install-and-authenticate">Step 1: Install and authenticate <a class="anchor" href="#step-1-install-and-authenticate">#</a></h2>
+<pre><code class="language-bash">python3 -m venv .venv &amp;&amp; . .venv/bin/activate
+pip install "langfuse==5.3.0"
+export LANGFUSE_PUBLIC_KEY="pk-lf-..."
+export LANGFUSE_SECRET_KEY="sk-lf-..."
+export LANGFUSE_BASE_URL="https://cloud.langfuse.com"   # EU; US is https://us.cloud.langfuse.com
+# Self-hosted: LANGFUSE_BASE_URL="http://localhost:3000"  (host root, no /api/public suffix)</code></pre>
+<p>The SDK reads environment variables, not a <code>.env</code> file — load the file into your shell first (<code>set -a; . ./.env; set +a</code>) if that is where the keys live. The base URL is the host root; appending <code>/api/public</code> is the classic first-run mistake, because the SDK builds those paths itself. Verify the credentials before instrumenting anything:</p>
+<pre><code class="language-python">from langfuse import get_client
+
+langfuse = get_client()          # singleton; reads the LANGFUSE_* env vars
+print(langfuse.auth_check())     # True, or raises naming the problem</code></pre>
+<p><code>auth_check()</code> is a blocking call that lists the projects your keys can see and raises if there are none. Use it at startup or in a smoke test, not in a request path. In our sandbox run it returned <code>True</code> against the mock and issued exactly one request: <code>GET /api/public/projects</code>.</p>
+<h2 id="step-2-trace-a-pipeline">Step 2: Trace a pipeline with @observe <a class="anchor" href="#step-2-trace-a-pipeline">#</a></h2>
+<p>The unit of work is an <em>observation</em> — a span, generation, retriever, tool, agent, chain, evaluator or guardrail — and a <em>trace</em> is the tree of observations from one request. The <code>@observe</code> decorator turns a function into an observation, captures its arguments and return value, and nests automatically through OpenTelemetry context propagation. Here is a complete, runnable support-answer pipeline:</p>
+<pre><code class="language-python">from langfuse import get_client, observe, propagate_attributes
+
+langfuse = get_client()
+
+DOCS = [
+    {"id": "refund",   "text": "Refunds land in 5 business days."},
+    {"id": "shipping", "text": "Shipping takes 2-4 days."},
+]
+
+@observe(as_type="retriever")
+def retrieve(question: str) -&gt; list[dict]:
+    hits = [d for d in DOCS
+            if any(w in d["text"].lower() for w in question.lower().split())]
+    langfuse.update_current_span(metadata={"hits": len(hits)})
+    return hits or DOCS[:1]
+
+@observe(as_type="generation")
+def generate(question: str, docs: list[dict]) -&gt; str:
+    answer = f"Based on {docs[0]['id']}: {docs[0]['text']}"   # stub model
+    langfuse.update_current_generation(
+        model="stub-1",
+        usage_details={"input": 42, "output": 18, "total": 60},
+        cost_details={"input": 0.000042, "output": 0.000036, "total": 0.000078},
+        metadata={"temperature": 0},
+    )
+    return answer
+
+@observe()
+def answer(question: str) -&gt; str:
+    with propagate_attributes(
+        user_id="user-7", session_id="sess-1",
+        tags=["tutorial", "rag"], metadata={"channel": "web"},
+        trace_name="support-answer",
+    ):
+        docs = retrieve(question)
+        result = generate(question, docs)
+        print("trace_id:", langfuse.get_current_trace_id())
+        return result
+
+print(answer("When do refunds land?"))
+langfuse.flush()   # short-lived scripts must flush, or the last spans are lost</code></pre>
+<p>Run it and you get the answer plus a 32-hex-character trace ID. Capturing the exported spans in our sandbox shows exactly three observations sharing that trace ID: <code>answer</code> (type <code>span</code>, the root), with <code>retrieve</code> (type <code>retriever</code>, metadata <code>hits=1</code>) and <code>generate</code> (type <code>generation</code>, model <code>stub-1</code>, usage <code>{input: 42, output: 18, total: 60}</code>, cost total <code>0.000078</code>) as its children. Every span also carried <code>user.id=user-7</code>, <code>session.id=sess-1</code>, the two tags and the trace name — that is what <code>propagate_attributes</code> is for: attributes that belong to the whole trace, set once, instead of repeated on every observation.</p>
+<p>Three details matter in production. First, <code>usage_details</code> and <code>cost_details</code> are how cost reporting happens: if your provider returns token counts, pass them through (the <code>langfuse.openai</code> drop-in client does this automatically for OpenAI calls); if you omit them, the generation shows latency but no cost. Second, <code>flush()</code> is mandatory in scripts, CLI tools and serverless handlers — the exporter batches asynchronously, and a process that exits first silently drops its last traces. Third, capture is on by default: arguments and return values are stored. For functions handling secrets or personal data, turn it off per function with <code>@observe(capture_input=False, capture_output=False)</code> — we verified the resulting span carries neither input nor output attributes — and consider the client's <code>mask</code> hook for systematic redaction.</p>
+<p>Errors are recorded without extra code. A decorated function that raises produces a span with level <code>ERROR</code> and the exception message as its status message, and the exception still propagates to your caller. The SDK is designed not to break your application: its own failures are caught and logged rather than raised into your code path.</p>
+<h2 id="step-3-score-every-run">Step 3: Score every run <a class="anchor" href="#step-3-score-every-run">#</a></h2>
+<p>A trace tells you what happened; a <em>score</em> tells you whether it was good. Scores attach to a trace (or a single observation, a session, or a dataset run) and come in numeric, boolean and categorical flavours. Add two to the pipeline, inside the trace:</p>
+<pre><code class="language-python">        langfuse.score_current_trace(
+            name="grounded", value=1.0, data_type="NUMERIC",
+            comment="answer cites retrieved doc",
+        )
+        langfuse.score_current_trace(
+            name="has_citation", value=True, data_type="BOOLEAN",
+        )</code></pre>
+<p>In the sandbox these produced two <code>POST /api/public/scores</code> calls carrying the trace ID, the score name, value and data type. One gotcha worth knowing: the boolean <code>True</code> went over the wire as <code>1.0</code> with <code>dataType: "BOOLEAN"</code> — booleans are stored numerically, so dashboards and averages treat them as 0/1 rates, which is usually what you want for a pass rate.</p>
+<p>Scores do not have to be created inside the trace. A human reviewer, an offline judge job or a user-feedback endpoint can score later by ID — which is why Step 2 prints the trace ID; in a real service you would return it in a response header or store it next to the conversation:</p>
+<pre><code class="language-python">langfuse.create_score(
+    trace_id="9407e169ec4d9b4d0308c2d3e3974b6f",   # the ID from Step 2
+    name="human_thumbs_up", value=1.0, data_type="BOOLEAN",
+    comment="reviewed later",
+)</code></pre>
+<p>Name scores like metrics, not like sentences — <code>grounded</code>, <code>has_citation</code>, <code>exact_match</code> — because you will filter, average and alert on them. Put the explanation in <code>comment</code>.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/langfuse-llm-observability-tracing-scores-tutorial/img2.webp" alt="Experiment summary: four sentiment items each scoring exact_match 1.0, mean 1.000"><figcaption>Diagram created for this tutorial from its own sandbox run: the four-item experiment and its scores.</figcaption></figure>
+<h2 id="step-4-version-the-prompt">Step 4: Version the prompt, with a fallback <a class="anchor" href="#step-4-version-the-prompt">#</a></h2>
+<p>Prompt management moves the template out of your code into versioned, labelled objects (<code>production</code>, <code>staging</code>) that you fetch by name and compile with variables. The SDK caches prompts client-side (60-second TTL by default), so fetching is not a network call on the request path after the first one. The part tutorials usually skip is failure: if the prompt does not exist yet, or the API is unreachable on a cold start, <code>get_prompt</code> raises unless you give it a fallback.</p>
+<pre><code class="language-python">prompt = langfuse.get_prompt(
+    "support-answer",
+    fallback="Answer using {{context}}. Question: {{question}}",
+)
+print(prompt.is_fallback)   # True until you create the prompt in Langfuse
+compiled = prompt.compile(
+    context="Refunds in 5 days.", question="When?",
+)
+print(compiled)
+# Answer using Refunds in 5 days.. Question: When?</code></pre>
+<p>That is the exact output from our run, where the mock returned 404 for <code>GET /api/public/v2/prompts/support-answer</code>: the SDK logged the miss, returned the fallback, and <code>compile()</code> substituted both <code>{{variables}}</code>. (The double full stop is ours — the context string already ended with one. Langfuse does simple variable substitution only: no conditionals, loops or filters.) Once you create a <code>support-answer</code> prompt in the UI or via <code>create_prompt</code>, the same code fetches the <code>production</code>-labelled version, <code>is_fallback</code> flips to <code>False</code>, and passing the prompt object to your generation links the trace to the exact prompt version that produced it — which is what makes per-version latency, cost and score comparisons possible. Log <code>is_fallback</code> at startup; a service silently running on its fallback prompt for a week is a real failure mode.</p>
+<h2 id="step-5-run-an-experiment">Step 5: Run an experiment and catch a regression <a class="anchor" href="#step-5-run-an-experiment">#</a></h2>
+<p>Scores on live traffic tell you about the past. Experiments tell you whether a change is safe before it ships: run a task function over a dataset — local data or a Langfuse-hosted dataset — score each item with evaluators, and aggregate with run-level evaluators. Every item execution is traced, so a failing item is one click from its full trace.</p>
+<pre><code class="language-python">from langfuse import Evaluation
+
+def task(*, item, **kwargs):
+    text = item["input"].lower()
+    return "positive" if any(w in text for w in ("love", "great", "fast")) else "negative"
+
+def exact(*, input, output, expected_output, **kwargs):
+    return Evaluation(
+        name="exact_match",
+        value=1.0 if output == expected_output else 0.0,
+        data_type="NUMERIC",
+    )
+
+def mean_run(*, item_results, **kwargs):
+    vals = [e.value for r in item_results
+            for e in r.evaluations if e.name == "exact_match"]
+    return Evaluation(name="mean_exact_match",
+                      value=sum(vals) / len(vals), data_type="NUMERIC")
+
+data = [
+    {"input": "I love the fast shipping",  "expected_output": "positive"},
+    {"input": "The box arrived broken",    "expected_output": "negative"},
+    {"input": "Great support, thanks",     "expected_output": "positive"},
+    {"input": "Terrible wait times",       "expected_output": "negative"},
+]
+
+result = langfuse.run_experiment(
+    name="sentiment-baseline", data=data, task=task,
+    evaluators=[exact], run_evaluators=[mean_run], max_concurrency=2,
+)
+print(result.format())
+langfuse.flush()</code></pre>
+<p>Our run printed a summary with <code>exact_match: 1.000</code> averaged over the four items and <code>mean_exact_match: 1.000</code> as the run evaluation, plus a URL for the experiment in your project. Behind that summary, the SDK created four item traces (each with task, evaluator and evaluation observations, tagged with the experiment name and ID) and posted five scores: one <code>exact_match</code> per item trace and the run-level score against the dataset run. Now break it on purpose — delete <code>"great"</code> from the keyword list, or flip an expected output — and the average drops to 0.750 with the failing item's trace showing exactly which input regressed. That loop, run in CI against a hosted dataset of real failure cases, is the practical core of LLM regression testing. Two operational notes: <code>max_concurrency</code> defaults to 50, which will happily hammer a rate-limited model API — set it deliberately; and evaluators can be LLM-as-judge calls, but start with deterministic checks where you can, because they are free, fast and never flaky.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/langfuse-llm-observability-tracing-scores-tutorial/img3.webp" alt="Table of SDK calls and the HTTP payloads captured against a local mock server"><figcaption>Diagram created for this tutorial from its own sandbox run: captured SDK requests and span behaviour.</figcaption></figure>
+<h2 id="when-to-use-this">When to use this vs the alternatives <a class="anchor" href="#when-to-use-this">#</a></h2>
+<p>Langfuse's centre of gravity is the full loop — traces, prompts, scores, datasets, experiments — in one open-source system you can self-host, with OpenTelemetry underneath so other instrumentations show up in the same traces. Choose it when data residency matters (traces contain prompts and outputs, which are often your most sensitive data), when you want prompt versioning and evaluation next to tracing rather than in separate tools, or when you are framework-agnostic: the SDK instruments plain functions, so it does not care whether the inside is LangChain, CrewAI or hand-rolled code.</p>
+<p>Look elsewhere when: you only need generic distributed tracing with no LLM semantics (plain OpenTelemetry plus your existing APM is less to run); you are all-in on one framework whose native platform gives you tighter integration (LangSmith for LangChain shops); or you cannot operate the self-hosted stack and cannot send trace data to a cloud — the Compose deployment's ClickHouse-backed footprint is the honest cost of self-hosting, and pretending otherwise leads to an under-provisioned instance. Also mind the version matrix: SDK v5 needs server 4.59.0+, and older custom integrations posting to <code>/api/public/ingestion</code> stopped being accepted on Langfuse Cloud in November 2026 except for scores — if you have legacy v2 SDK code (<code>langfuse.decorators</code>, <code>langfuse_context</code>), it needs migration, not a version bump.</p>
+<h2 id="the-takeaway">The takeaway <a class="anchor" href="#the-takeaway">#</a></h2>
+<p>Instrument first, optimise second. One decorator per pipeline stage, trace-level attributes set once, usage and cost passed through, a score on every run, prompts fetched by label with a fallback you monitor, and an experiment in CI over the cases that once broke — that is the whole discipline, and Langfuse packages it into one system whose wire format is plain OpenTelemetry. Start with the stub pipeline above against a free Cloud project, confirm the trace tree and scores land, then replace the stub with your real model call and your real failure cases. The first time an experiment catches a regression your code review missed, the setup has paid for itself.</p>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="langfuse-llm-observability-tracing-scores-tutorial"></div><div class="comments" data-comments="langfuse-llm-observability-tracing-scores-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/crewai-role-playing-agent-crew-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>CrewAI, hands-on: build a two-agent crew you can test offline, then point at a real model</h3><div class="meta">December 20, 2026 &middot; 10 min read</div></a><a class="rel-card" href="/articles/openspans-agent-trace-router-redaction-tutorial/"><span class="chip">Tutorials</span><h3>OpenSpans, hands-on: route agent traces to two places, redact PII for only one</h3><div class="meta">December 17, 2026 &middot; 10 min read</div></a><a class="rel-card" href="/articles/bifrost-ai-gateway-local-openai-compatible-tutorial/"><span class="chip">Tutorials</span><h3>Bifrost, hands-on: one local OpenAI-compatible gateway for every provider</h3><div class="meta">December 19, 2026 &middot; 10 min read</div></a><a class="rel-card" href="/articles/agent-evals-tutorial/"><span class="chip">Tutorials</span><h3>Testing agents: task-based evals for tool-using models</h3><div class="meta">September 19, 2026 &middot; 10 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>What is Langfuse, in one sentence?</h3><p>An open-source LLM engineering platform — OpenTelemetry tracing, prompt management, scores, datasets and experiments — that you can use as Langfuse Cloud or self-host.</p><h3>Which SDK and server versions pair together?</h3><p>Python SDK v5 needs Python 3.11+ and Langfuse Cloud or a self-hosted server at 4.59.0 or newer. Self-hosting Langfuse v3 means staying on Python SDK v4.</p><h3>Why did my script send no traces?</h3><p>The exporter batches asynchronously. Short-lived scripts, CLI tools and serverless handlers must call langfuse.flush() before exiting, or the last spans are lost.</p><h3>Are boolean scores stored as true/false?</h3><p>No — in SDK 5.3.0 a boolean True score is sent as value 1.0 with dataType BOOLEAN, so averages read as pass rates.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li>whatstrending.ai — 7-day star gains to Dec 20, 2026 (langfuse/langfuse +308, ~38.8k stars). <a href="https://whatstrending.ai/repos" rel="nofollow">whatstrending.ai</a></li><li>Langfuse documentation — Python &amp; JS/TS observability SDKs: install, credentials, version requirements. <a href="https://langfuse.com/docs/observability/sdk/overview" rel="nofollow">langfuse.com</a></li><li>Langfuse documentation — Experiments via SDK: local and hosted datasets, evaluators, run evaluators. <a href="https://langfuse.com/docs/evaluation/experiments/experiments-via-sdk" rel="nofollow">langfuse.com</a></li><li>Langfuse Python SDK reference — get_client, observe, propagate_attributes, scores, prompts. <a href="https://python.reference.langfuse.com/langfuse" rel="nofollow">python.reference.langfuse.com</a></li></ul></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
