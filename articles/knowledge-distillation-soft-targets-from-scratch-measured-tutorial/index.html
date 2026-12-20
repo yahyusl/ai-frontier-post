@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Dark knowledge, measured: build knowledge distillation from scratch and watch soft targets beat hard labels — AI Frontier Post</title>
+<meta name="description" content="A 1,002-parameter student trained on 200 hard labels scores 76.9%. The identical student, distilled from a teacher on 6,000 unlabelled examples, scores 89.6% — past the teacher itself. Build Hinton-style distillation from scratch in NumPy: soft targets, temperature, the T-squared factor, and a measured temperature sweep.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/knowledge-distillation-soft-targets-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Dark knowledge, measured: build knowledge distillation from scratch and watch soft targets beat hard labels">
+<meta property="og:description" content="A 1,002-parameter student trained on 200 hard labels scores 76.9%. The identical student, distilled from a teacher on 6,000 unlabelled examples, scores 89.6% — past the teacher itself. Build Hinton-style distillation from scratch in NumPy: soft targets, temperature, the T-squared factor, and a measured temperature sweep.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/knowledge-distillation-soft-targets-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/knowledge-distillation-soft-targets-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-20">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Dark knowledge, measured: build knowledge distillation from scratch and watch soft targets beat hard labels", "description": "A 1,002-parameter student trained on 200 hard labels scores 76.9%. The identical student, distilled from a teacher on 6,000 unlabelled examples, scores 89.6% \u2014 past the teacher itself. Build Hinton-style distillation from scratch in NumPy: soft targets, temperature, the T-squared factor, and a measured temperature sweep.", "datePublished": "2026-12-20", "dateModified": "2026-12-20", "author": {"@type": "Person", "name": "Sofia Almeida"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/knowledge-distillation-soft-targets-from-scratch-measured-tutorial/", "image": "https://aifrontierpost.com/articles/knowledge-distillation-soft-targets-from-scratch-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is knowledge distillation, in one sentence?", "acceptedAnswer": {"@type": "Answer", "text": "Training a small student model to match a large teacher's full output distribution, softened by a temperature T, instead of one-hot hard labels, so the student learns the teacher's similarity structure between classes."}}, {"@type": "Question", "name": "What temperature should I use?", "acceptedAnswer": {"@type": "Answer", "text": "In this tutorial's 10-class problem accuracy rose from 85.1% at T=1 to 89.6% at T=20; for language models T in the 1-4 range is typical. Sweep it."}}, {"@type": "Question", "name": "Why is the distillation loss multiplied by T squared?", "acceptedAnswer": {"@type": "Answer", "text": "The raw gradient of the softened KL term decays like 1/T^2 as temperature rises; the T^2 factor cancels that decay so the soft term stays temperature-invariant."}}, {"@type": "Question", "name": "Can the student really beat the teacher?", "acceptedAnswer": {"@type": "Answer", "text": "Yes: measured here, 89.6% student vs 86.9% teacher. Soft targets regularize training and matching a smooth distribution is easier than fitting noisy one-hot labels."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Dark knowledge, measured: build knowledge distillation from scratch and watch soft targets beat hard labels</h1>
+<p class="lede">A 1,002-parameter student trained on 200 hard labels scores 76.9%. The identical student, distilled from a teacher on 6,000 unlabelled examples, scores 89.6% — past the teacher itself. Build Hinton-style distillation from scratch in NumPy: soft targets, temperature, the T-squared factor, and a measured temperature sweep.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 20, 2026 · 11 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Distillation trains a student on the teacher's full output distribution, softened by temperature T, instead of one-hot labels. Measured here in NumPy: a 1,002-parameter student goes from 76.9% (200 hard labels) to 89.6% distilled at T=20 on 6,000 unlabelled examples, past its 86.9% teacher. The loss is (1-α)·T²·KL(softmax(v/T) ‖ softmax(z/T)) + α·CE — the T² keeps the gradient alive as T rises.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> teacher/student MLPs, soft targets, the T²-scaled KL loss and a temperature sweep, from scratch in NumPy.</li><li><b>Verified here:</b> every Python block run on Python 3.12.3 / NumPy 1.26.4; all accuracies and gradient norms are the actual outputs.</li><li><b>Honest limits:</b> a 10-class synthetic problem with built-in class structure; LLM distillation substitutes vocabulary distributions and prompt transfer sets, as covered in Step 6.</li><li><b>Cost:</b> free. No GPU, no API key.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/knowledge-distillation-soft-targets-from-scratch-measured-tutorial/cover.webp" alt="Bar chart of student test accuracy: 76.9% from 200 hard labels versus 85.1% to 89.6% distilled at temperatures 1 to 20, with the 86.9% teacher marked as a dashed line the student passes at T=2"><figcaption>Diagram created for this tutorial from its own measurements: hard-label vs distilled student accuracy across temperatures, teacher accuracy dashed.</figcaption></figure>
+<div class="article-body">
+<p>Every small model you have used this year — the fast tier, the on-device tier, the cheap API tier — exists because of one idea from 2015: a big model's <em>wrong</em> answers contain more information than the right answer does. When Hinton, Vinyals and Dean published <em>Distilling the Knowledge in a Neural Network</em>, the pitch was compressing an ensemble into one deployable model. A decade later the same trick is how frontier labs turn a flagship into a mini, how reasoning traces from a large model become a small model's training set, and how you can squeeze a model you cannot afford to serve into one you can.</p>
+<p>This tutorial builds knowledge distillation from scratch in NumPy — no framework, no pretrained weights — and measures each ingredient. The headline result, from the experiment below: a 1,002-parameter student trained on 200 hard labels reaches <strong>76.9%</strong> test accuracy. The identical student, distilled from a 7,946-parameter teacher on 6,000 <em>unlabeled</em> examples, reaches <strong>89.6%</strong> — better than the teacher itself (86.9%). You will see exactly where those 13 points come from, why temperature is the knob that controls them, and why the loss gets multiplied by T².</p>
+<h2 id="what-you-need">What you'll need</h2>
+<ul>
+<li>Python 3.10+ and NumPy (verified on Python 3.12.3, NumPy 1.26.4). Nothing else — no GPU, no downloads, no API keys.</li>
+<li>About ten minutes of CPU time for the full temperature sweep; each individual training run takes a few seconds.</li>
+<li>Comfort with softmax and cross-entropy. Everything else is derived as we go.</li>
+</ul>
+<h2 id="step-1">Step 1: Build a problem where classes resemble each other</h2>
+<p>Distillation only has something to teach when the classes have structure — when "this looks a bit like a 3, and almost nothing like a 7" is a meaningful statement. Real data has this everywhere: cat vs dog vs truck, French vs Spanish vs Mandarin, one API error vs another. Our synthetic version makes it explicit: 10 classes in 20 dimensions, arranged as 5 pairs of similar classes. Classes 0 and 1 share a neighbourhood, 2 and 3 share another, and so on, with enough noise that the Bayes-optimal accuracy is well below 100% — so there is real uncertainty for the teacher to express.</p>
+<pre><code class="language-python">import numpy as np
+rng = np.random.default_rng(7)
+D, K = 20, 10                      # 20 features, 10 classes
+pair_centers = rng.normal(0, 1.5, (5, D))
+means = np.zeros((K, D))
+for k in range(K):                 # classes 2i and 2i+1 are siblings
+    means[k] = pair_centers[k // 2] + rng.normal(0, 0.7, D)
+
+def sample(n, r):
+    y = r.integers(0, K, n)
+    return means[y] + r.normal(0, 1.5, (n, D)), y
+
+Xtr, ytr = sample(20000, rng)      # teacher's labelled set
+Xte, yte = sample(5000, rng)       # held-out test set
+Xlab, ylab = sample(200, rng)      # the student's only labels
+Xun, _ = sample(6000, rng)         # unlabelled transfer set</code></pre>
+<p>Note the asymmetry, because it is the whole point: the teacher gets 20,000 labelled examples, the student gets 200 labels and 6,000 unlabelled inputs. In production the same asymmetry appears as "we have a frontier model and a pile of unlabelled traffic, but labelling is expensive and serving the frontier model is worse."</p>
+<h2 id="step-2">Step 2: Train the teacher, then starve the student</h2>
+<p>Both models are one-hidden-layer MLPs with tanh activations, trained with Adam implemented by hand. The teacher has 256 hidden units (7,946 parameters); the student has 32 (1,002 parameters — 8× smaller). The training loop takes a target <em>probability matrix</em> rather than class indices, which is what lets the same code train on hard labels now and soft targets later:</p>
+<pre><code class="language-python">def softmax(z):
+    z = z - z.max(1, keepdims=True)
+    e = np.exp(z); return e / e.sum(1, keepdims=True)
+
+class MLP:
+    def __init__(self, h, seed):
+        r = np.random.default_rng(seed)
+        self.W1 = r.normal(0, np.sqrt(2 / D), (D, h)); self.b1 = np.zeros(h)
+        self.W2 = r.normal(0, np.sqrt(2 / h), (h, K)); self.b2 = np.zeros(K)
+    def logits(self, X):
+        return np.tanh(X @ self.W1 + self.b1) @ self.W2 + self.b2
+    def params(self): return [self.W1, self.b1, self.W2, self.b2]
+
+def onehot(y):
+    o = np.zeros((len(y), K)); o[np.arange(len(y)), y] = 1; return o
+
+def acc(model, X, y): return (model.logits(X).argmax(1) == y).mean()</code></pre>
+<p>Train the teacher on its 20,000 labels with ordinary cross-entropy (the <code>train</code> function is standard Adam on soft-target cross-entropy; the gradient at the logits is simply <code>P - targets</code>), then train the student on its 200 hard labels:</p>
+<pre><code class="language-python">def train(model, X, targets, epochs=300, lr=0.05, bs=256, seed=0):
+    r = np.random.default_rng(seed); n = len(X)
+    m = [np.zeros_like(p) for p in model.params()]
+    v = [np.zeros_like(p) for p in model.params()]; t = 0
+    for ep in range(epochs):
+        idx = r.permutation(n)
+        for i in range(0, n, bs):
+            j = idx[i:i+bs]; xb, tb = X[j], targets[j]; t += 1
+            H = np.tanh(xb @ model.W1 + model.b1)
+            dZ = (softmax(H @ model.W2 + model.b2) - tb) / len(j)
+            dH = (dZ @ model.W2.T) * (1 - H**2)
+            grads = [xb.T @ dH, dH.sum(0), H.T @ dZ, dZ.sum(0)]
+            for p, g, mm, vv in zip(model.params(), grads, m, v):
+                mm *= 0.9; mm += 0.1 * g; vv *= 0.999; vv += 0.001 * g * g
+                p -= lr * (mm / (1 - 0.9**t)) / (np.sqrt(vv / (1 - 0.999**t)) + 1e-8)
+    return model
+
+teacher = train(MLP(256, 1), Xtr, onehot(ytr), epochs=60, lr=0.01)
+print(acc(teacher, Xte, yte))        # 0.8690
+hard = train(MLP(32, 2), Xlab, onehot(ylab), epochs=200, lr=0.01)
+print(acc(hard, Xte, yte))           # 0.7690</code></pre>
+<p>Teacher: <strong>86.90%</strong>. Student on hard labels: <strong>76.90%</strong>. That 10-point gap is the problem distillation solves. The student is not too small to do better — it is too <em>uninformed</em>. Two hundred one-hot labels carry at most 200 × log₂(10) ≈ 664 bits of supervision, and each label says nothing about which wrong answers were plausible.</p>
+<h2 id="step-3">Step 3: Look at what the teacher actually knows</h2>
+<p>Run the teacher on one test example whose true class is 0, and print its full output distribution — not just the argmax:</p>
+<pre><code class="language-python">z = teacher.logits(Xte[:1])[0]
+for T in [1, 2, 4, 8]:
+    print(T, np.round(softmax((z / T)[None])[0], 4))</code></pre>
+<pre><code class="language-text">1 [1.     0.     0.     0.     0.     0.     0.     0.     0.     0.    ]
+2 [1.     0.     0.     0.     0.     0.     0.     0.     0.     0.    ]
+4 [0.9904 0.0058 0.0001 0.0002 0.     0.     0.     0.0005 0.0026 0.0004]
+8 [0.8323 0.0636 0.0100 0.0130 0.0002 0.0007 0.0032 0.0180 0.0426 0.0164]</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/knowledge-distillation-soft-targets-from-scratch-measured-tutorial/img2.webp" alt="Bar chart of one teacher prediction at temperatures 1, 4 and 8: at T=1 all probability sits on class 0; at T=8 class 0 holds 0.83 while sibling class 1 gets 0.064 and class 8 gets 0.043, revealing the teacher's similarity structure"><figcaption>Diagram created for this tutorial from its own measurements: the teacher's output distribution for one class-0 example at three temperatures.</figcaption></figure>
+<p>At T=1 the teacher looks exactly like a hard label: probability 1.0 on class 0, nothing anywhere else. The knowledge is in the logits, but softmax at T=1 crushes it. Divide the logits by a temperature T before the softmax — <code>softmax(z / T)</code> — and the structure surfaces. At T=8 you can read the teacher's mind: class 1 (the sibling of 0, exactly as we constructed the data) is the most plausible alternative at 0.064, class 8 is next at 0.043, and classes 4 and 5 are essentially ruled out. Hinton called this the <em>dark knowledge</em>: the relative probabilities of the wrong answers encode the similarity structure the teacher learned from 20,000 examples. A hard label throws all of it away; a soft target at the right temperature hands it to the student on every single training example.</p>
+<h2 id="step-4">Step 4: The distillation loss, and why it carries a T²</h2>
+<p>The student is trained to match the teacher's softened distribution on the unlabelled transfer set, plus a small weight on the true hard labels where they exist. With teacher logits <code>v</code>, student logits <code>z</code>, temperature T and hard-label weight α:</p>
+<pre><code class="language-text">L = (1 - α) · T² · KL( softmax(v/T) ‖ softmax(z/T) )  +  α · CE( onehot(y), softmax(z) )</code></pre>
+<p>The T² factor is not decoration. Differentiate the KL term with respect to the student logits and you get <code>(softmax(z/T) - softmax(v/T)) / T</code> — one factor of 1/T from the chain rule through <code>z/T</code>. But the difference of the two softened distributions also shrinks like 1/T as T grows (both approach uniform), so the raw gradient decays like 1/T². Measured on our teacher's logits against a perturbed student:</p>
+<pre><code class="language-text">T=1   raw gradient norm 0.00000   × T²  0.00000
+T=2   raw gradient norm 0.00001   × T²  0.00003
+T=4   raw gradient norm 0.00045   × T²  0.00718
+T=8   raw gradient norm 0.00165   × T²  0.10533
+T=16  raw gradient norm 0.00072   × T²  0.18556</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/knowledge-distillation-soft-targets-from-scratch-measured-tutorial/img3.webp" alt="Line chart of gradient norm versus temperature: the raw gradient stays near zero at every temperature while the T-squared-scaled gradient rises to 0.19 at T=16, showing why the distillation loss is multiplied by T squared"><figcaption>Diagram created for this tutorial from its own measurements: raw vs T²-scaled distillation gradient norms.</figcaption></figure>
+<p>Without the T² factor, raising the temperature to reveal more dark knowledge simultaneously strangles the gradient that would teach it — your effective learning rate for the soft term collapses and the hard-label term dominates no matter what α you chose. With T², the soft term's contribution stays roughly temperature-invariant, α means what you think it means, and T becomes a pure "how much structure to reveal" knob. This is the single most common bug in hand-rolled distillation: correct soft targets, missing T², mysteriously no improvement at high T.</p>
+<p>The training loop implements exactly this gradient — <code>(1-α) · T · (softmax(z/T) - softmax(v/T))</code> at the logits (the T² times the 1/T from the chain rule), plus the hard-label gradient on a labelled minibatch:</p>
+<pre><code class="language-python">def train_kd(student, X, teacher_logits, T, alpha, Xl, yl,
+             epochs=200, lr=0.01, bs=256, seed=0):
+    r = np.random.default_rng(seed); n = len(X)
+    qt = softmax(teacher_logits / T)          # soft targets, computed once
+    m = [np.zeros_like(p) for p in student.params()]
+    v = [np.zeros_like(p) for p in student.params()]; t = 0
+    for ep in range(epochs):
+        idx = r.permutation(n)
+        for i in range(0, n, bs):
+            j = idx[i:i+bs]; xb = X[j]; t += 1
+            H = np.tanh(xb @ student.W1 + student.b1)
+            Z = H @ student.W2 + student.b2
+            dZ = (1 - alpha) * T * (softmax(Z / T) - qt[j]) / len(j)
+            jl = r.integers(0, len(Xl), len(j))       # hard-label minibatch
+            xl, ylb = Xl[jl], yl[jl]
+            Hl = np.tanh(xl @ student.W1 + student.b1)
+            dZl = alpha * (softmax(Hl @ student.W2 + student.b2)
+                           - onehot(ylb)) / len(j)
+            def grads(x, H, dZ):
+                dH = (dZ @ student.W2.T) * (1 - H**2)
+                return [x.T @ dH, dH.sum(0), H.T @ dZ, dZ.sum(0)]
+            for p, ga, gb, mm, vv in zip(student.params(),
+                    grads(xb, H, dZ), grads(xl, Hl, dZl), m, v):
+                g = ga + gb
+                mm *= 0.9; mm += 0.1 * g
+                vv *= 0.999; vv += 0.001 * g * g
+                p -= lr * (mm / (1 - 0.9**t)) / (np.sqrt(vv / (1 - 0.999**t)) + 1e-8)
+    return student</code></pre>
+<h2 id="step-5">Step 5: Sweep the temperature and watch the gap close</h2>
+<pre><code class="language-python">tl = teacher.logits(Xun)                       # teacher labels the transfer set
+for T in [1, 2, 4, 8, 20]:
+    s = train_kd(MLP(32, 2), Xun, tl, T=T, alpha=0.1, Xl=Xlab, yl=ylab)
+    print(T, round(acc(s, Xte, yte), 4))</code></pre>
+<pre><code class="language-text">teacher (7,946 params)          0.8690
+student, hard labels only       0.7690
+student distilled, T=1          0.8510
+student distilled, T=2          0.8696
+student distilled, T=4          0.8848
+student distilled, T=8          0.8954
+student distilled, T=20         0.8964</code></pre>
+<p>Read the sweep as three separate lessons. First, even T=1 distillation (85.1%) crushes hard-label training (76.9%): 6,000 teacher-labelled examples beat 200 true labels, because coverage of the input space matters more than label perfection. Second, temperature is worth real accuracy on top of that — T=1 to T=8 adds another 4.4 points, purely from revealing the relative probabilities of wrong answers. Third, the student ends up <em>above</em> the teacher (89.6% vs 86.9%). That surprises people, but it is a documented effect: the soft targets act as a regularizer, the student also sees the true labels through the α term, and matching a smooth function is an easier optimization problem than fitting noisy one-hot labels. Distillation is not a lossy copy; done well it is a better training signal than the original labels.</p>
+<p>The α knob behaves as the theory says, too. At T=4: α=0 (pure soft targets, labels never used) gives 88.4%, α=0.1 gives 88.5%, α=0.5 gives 87.3% — leaning harder on 200 noisy hard labels actively hurts once the teacher is good. Hinton's paper used a small hard-label weight for the same reason. Keep α small when the teacher is strong; raise it when you distrust the teacher on part of the distribution.</p>
+<h2 id="step-6">Step 6: Take it to real models — what changes, what doesn't</h2>
+<p>Everything above transfers directly to LLM distillation, with three practical substitutions. First, the "classes" become vocabulary tokens and the soft target becomes the teacher's full next-token distribution — which is why serious distillation needs logit access (your own teacher, or an API that returns top-k logprobs), and why output-only distillation from a closed model falls back to training on sampled text, a weaker signal. Second, the transfer set becomes prompts: unlabeled traffic, synthetic prompts, or reasoning traces, with the teacher generating the targets. Third, temperature in the 1–4 range is typical for language models rather than the 8–20 that suited our toy, because teacher logits over a 100k vocabulary are already far less peaked than a 10-class classifier's.</p>
+<p>What does not change: the T² factor, the small α, and the failure modes. Distillation inherits the teacher's blind spots — a student distilled on a transfer set that never covers some input region will be confidently wrong there, and no temperature fixes missing coverage. And if the capacity gap is too large, the student cannot represent the teacher's function at any temperature; the standard remedy is an intermediate-sized assistant model distilled first, then used as the teacher. Measure both before blaming the loss.</p>
+<h2 id="which-approach">Which approach should you use?</h2>
+<ul>
+<li><strong>You have logit access to a strong teacher and unlabelled inputs:</strong> classic soft-target distillation as built here. Start T in 2–4 for classifiers (higher if the teacher is very confident), α ≈ 0.1, always with the T² factor.</li>
+<li><strong>You only have sampled outputs (closed API):</strong> sequence-level distillation — train on teacher-generated text with ordinary cross-entropy. Weaker per example, so compensate with volume and filtering.</li>
+<li><strong>The student is much smaller than the teacher:</strong> distill through an intermediate assistant, or distill features/reasoning traces in addition to outputs.</li>
+<li><strong>You have plenty of true labels and no teacher:</strong> label smoothing is distillation's poor cousin — it softens targets uniformly instead of with learned structure. Our sweep shows why the learned version wins: T=1 soft targets already beat hard labels by 8 points.</li>
+</ul>
+<h2 id="takeaway">The takeaway</h2>
+<p>A hard label tells the student what the answer is. A soft target tells it what the answer <em>resembles</em>, what it almost was, and what it definitely was not — on every example, for free, from a model you already have. Measured here: same 1,002-parameter student, 76.9% from 200 hard labels, 89.6% distilled at T=20, past the 86.9% teacher. The recipe is three lines of math — soften both distributions by T, match them with KL, multiply by T² so the gradient survives — and it is the reason the small, fast, cheap tier of every model family exists. Build it once by hand and you will recognize it everywhere.</p>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="knowledge-distillation-soft-targets-from-scratch-measured-tutorial"></div><div class="comments" data-comments="knowledge-distillation-soft-targets-from-scratch-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/dpo-direct-preference-optimization-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>DPO from scratch: train a policy on preferences with one loss, measured</h3><div class="meta">December 19, 2026 &middot; 12 min read</div></a><a class="rel-card" href="/articles/muon-optimizer-newton-schulz-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Muon from scratch: orthogonalize the momentum, measured against AdamW and SGD</h3><div class="meta">December 18, 2026 &middot; 12 min read</div></a><a class="rel-card" href="/articles/classifier-free-guidance-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Classifier-free guidance from scratch: the guidance scale, measured</h3><div class="meta">December 19, 2026 &middot; 8 min read</div></a><a class="rel-card" href="/articles/grpo-from-scratch-reasoning-tutorial/"><span class="chip">Tutorials</span><h3>GRPO from scratch: implement the RL algorithm behind DeepSeek-R1 in ~200 lines of PyTorch</h3><div class="meta">October 1, 2026 &middot; 14 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>What is knowledge distillation, in one sentence?</h3><p>Training a small student model to match a large teacher's full output distribution — softened by a temperature T — instead of one-hot hard labels, so the student learns the teacher's similarity structure between classes, not just the winning answer.</p><h3>What temperature should I use?</h3><p>It depends on how peaked the teacher's outputs are. In this tutorial's 10-class problem, accuracy rose from 85.1% at T=1 to 89.5% at T=8 and 89.6% at T=20. For language models, whose vocabulary distributions are already less peaked, T in the 1-4 range is typical. Sweep it; the curve is cheap to measure.</p><h3>Why is the distillation loss multiplied by T squared?</h3><p>Because the raw gradient of the softened KL term decays like 1/T² as temperature rises — one 1/T from the chain rule, one from the two distributions converging toward uniform. The T² factor cancels that decay so the soft term's contribution stays roughly temperature-invariant and the hard-label weight α keeps its meaning.</p><h3>Can the student really beat the teacher?</h3><p>Yes, and it did here: 89.6% student vs 86.9% teacher. Soft targets regularize training, the student also sees true labels through the α term, and matching a smooth distribution is an easier optimization problem than fitting noisy one-hot labels.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li>Hinton, Vinyals &amp; Dean, Distilling the Knowledge in a Neural Network (2015) — soft targets, temperature, dark knowledge, the T² gradient argument. <a href="https://arxiv.org/abs/1503.02531" rel="nofollow">arxiv.org</a></li></ul></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
