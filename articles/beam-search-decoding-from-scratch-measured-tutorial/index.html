@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Beam search from scratch, measured: why greedy decoding fails and what beam width actually buys you — AI Frontier Post</title>
+<meta name="description" content="Greedy decoding finds the exact optimum 9% of the time; beam 8 gets 65.7%, beam 32 still only 89.7%. Build beam search in pure Python, verify it against an exact dynamic-programming optimum, then fix its two classic pathologies: length bias and repetition loops.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/beam-search-decoding-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Beam search from scratch, measured: why greedy decoding fails and what beam width actually buys you">
+<meta property="og:description" content="Greedy decoding finds the exact optimum 9% of the time; beam 8 gets 65.7%, beam 32 still only 89.7%. Build beam search in pure Python, verify it against an exact dynamic-programming optimum, then fix its two classic pathologies: length bias and repetition loops.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/beam-search-decoding-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/beam-search-decoding-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-20">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Beam search from scratch, measured: why greedy decoding fails and what beam width actually buys you", "description": "Greedy decoding finds the exact optimum 9% of the time; beam 8 gets 65.7%, beam 32 still only 89.7%. Build beam search in pure Python, verify it against an exact dynamic-programming optimum, then fix its two classic pathologies: length bias and repetition loops.", "datePublished": "2026-12-20", "dateModified": "2026-12-20", "author": {"@type": "Person", "name": "Sofia Almeida"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/beam-search-decoding-from-scratch-measured-tutorial/", "image": "https://aifrontierpost.com/articles/beam-search-decoding-from-scratch-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is beam search, in one sentence?", "acceptedAnswer": {"@type": "Answer", "text": "Beam search keeps the B highest-scoring partial sequences at every decoding step instead of committing to one, expanding each by the full vocabulary and pruning back to B, so a locally second-best token can still win once its continuation proves stronger."}}, {"@type": "Question", "name": "Does a wider beam guarantee the best sequence?", "acceptedAnswer": {"@type": "Answer", "text": "No. Beam search is approximate: measured here against an exact dynamic-programming optimum on 300 random models, beam 8 found the true optimum 65.7% of the time and beam 32 still missed 10.3% of the time, because the optimal prefix can fall outside the beam early."}}, {"@type": "Question", "name": "Why does beam search produce short outputs?", "acceptedAnswer": {"@type": "Answer", "text": "Every token adds a negative log-probability, so raw sequence score always decreases with length and short finished hypotheses win. Length normalization, dividing by ((5+length)/6)^alpha with alpha around 0.6-0.7 in GNMT, counteracts the bias."}}, {"@type": "Question", "name": "Why don't chat models use beam search?", "acceptedAnswer": {"@type": "Answer", "text": "For open-ended generation the highest-probability sequence is bland and repetitive, a failure Holtzman et al. documented in 2019; sampling with temperature and top-p produces better text. Beam search remains the right tool where one correct answer exists: translation, speech recognition, OCR and structured extraction."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Beam search from scratch, measured: why greedy decoding fails and what beam width actually buys you</h1>
+<p class="lede">Greedy decoding finds the exact optimum 9% of the time; beam 8 gets 65.7%, beam 32 still only 89.7%. Build beam search in pure Python, verify it against an exact dynamic-programming optimum, then fix its two classic pathologies: length bias and repetition loops.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 20, 2026 · 12 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Beam search keeps the B best partial sequences instead of committing to one token at a time. Measured here against an exact dynamic-programming optimum on 300 random models: greedy decoding finds the true optimum 9.0% of the time, beam 4 reaches 42.3%, beam 8 65.7%, and beam 32 — at 420× greedy's expansions — still misses 10.3%. Raw beam scores also favor short outputs and repetition loops; GNMT length normalization (alpha ≈ 0.6–0.7) and no-repeat-ngram blocking fix those two pathologies.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> greedy decoding, beam search, an exact DP optimum to grade it against, length normalization and ngram blocking — pure Python, no dependencies.</li><li><b>Verified here:</b> every Python block run on Python 3.12.3; all percentages and gaps are the actual outputs, reproducible from the printed seeds.</li><li><b>Honest limits:</b> a random bigram model stands in for a transformer; the search mechanics and pathologies transfer, the exact percentages do not.</li><li><b>Cost:</b> free. No GPU, no API key.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/beam-search-decoding-from-scratch-measured-tutorial/cover.webp" alt="Bar chart: percentage of 300 random models where the decoder finds the exact optimum — greedy 9.0%, beam 2 24.7%, beam 4 42.3%, beam 8 65.7%, beam 16 82.0%, beam 32 89.7%"><figcaption>Diagram created for this tutorial from its own measurements: exact-optimum rate by beam width, graded against dynamic programming.</figcaption></figure>
+<div class="article-body">
+<p>Every autoregressive model faces the same problem at generation time: it produces a probability distribution over the next token, but you need one sequence. The naive solution — always take the most probable token, called <strong>greedy decoding</strong> — feels optimal and is not. The most probable first token can lead into a dead end where every continuation is unlikely, while the second-best first token opens onto a highway. Greedy never looks back, so it never finds out.</p>
+<p><strong>Beam search</strong> is the classic fix, and it still runs inside production machine translation, speech recognition, OCR and structured-extraction systems today — anywhere there is one right answer and the model must find its most probable sequence. It keeps the B best partial sequences (the <em>beam</em>) at every step, expands each by the full vocabulary, and prunes back to B. Simple. But how much does the width actually buy you? When does it still fail? And why does a naive implementation produce outputs that are too short, or stuck repeating themselves?</p>
+<p>This tutorial answers those questions with measurements instead of folklore. You will build greedy decoding and beam search from scratch in pure Python, build an <em>exact</em> optimum with dynamic programming to grade them against — something you can only do on a toy model, which is exactly why the toy is valuable — and then reproduce and fix beam search's two classic pathologies. Headline result: on 300 random models, greedy finds the true optimum 9.0% of the time, beam 8 finds it 65.7% of the time, and beam 32, at 420 times greedy's work, still misses one time in ten.</p>
+<h2 id="what-you-need">What you'll need</h2>
+<ul>
+<li>Python 3.10 or newer. No libraries at all — the standard library is enough (verified on Python 3.12.3). The full experiment runs in a few seconds.</li>
+<li>Comfort with logarithms: sequence scores here are sums of log-probabilities, so higher (closer to zero) is better, and a gap of 1 nat means the found sequence is e<sup>−1</sup> ≈ 0.37 times as probable as the optimum.</li>
+<li>Optionally, Wu et al.'s GNMT paper (arXiv:1609.08144) open beside you for Step 4, and the Hugging Face <code>GenerationConfig</code> docs for Step 6.</li>
+</ul>
+<h2 id="step-1">Step 1: A model small enough to grade exactly</h2>
+<p>To measure search quality you need ground truth: the provably best sequence. With a real transformer that is unreachable — the space is vocabulary<sup>length</sup> — so we use a random <em>bigram</em> model: a 16-token vocabulary where the distribution over the next token depends only on the previous token. Token 0 is EOS (end of sequence), given a low base rate as in real text. The crucial property is not realism; it is that the state is just (previous token, steps remaining), which makes the exact optimum computable by dynamic programming in Step 3.</p>
+<pre><code class="language-python">import math, random, statistics
+from functools import lru_cache
+
+def make_model(rng, V=16):
+    P = []
+    for _ in range(V):
+        w = [rng.random() ** 2 for _ in range(V)]
+        w[0] *= 0.12                      # EOS (token 0) is rare, as in real text
+        s = sum(w); P.append([x / s for x in w])
+    return P</code></pre>
+<p><code>P[prev][t]</code> is the probability of token <code>t</code> after token <code>prev</code>; row 0 doubles as the start state. Squaring the uniform draws makes distributions skewed — a few likely tokens, a long tail — which is the regime where search decisions actually matter. Each of our 300 trials draws a fresh model, so the results describe the <em>decoders</em>, not one lucky matrix.</p>
+<h2 id="step-2">Step 2: Greedy and beam, fixed length first</h2>
+<p>Start with the cleanest version of the problem: generate exactly L = 12 tokens, no early EOS exit. Fixed length removes the length bias we will study separately in Step 4, so any gap to the optimum is pure search error. Greedy commits to the argmax at each step. Beam search keeps <code>width</code> hypotheses, expands each by every token, scores by cumulative log-probability, and keeps the best <code>width</code>:</p>
+<pre><code class="language-python">def greedy_fixed(P, L=12):
+    seq, prev, score = [], 0, 0.0
+    for _ in range(L):
+        nxt = max(range(1, len(P)), key=lambda t: P[prev][t])
+        score += math.log(P[prev][nxt]); seq.append(nxt); prev = nxt
+    return seq, score
+
+def beam_fixed(P, width, L=12):
+    beams, expansions = [([], 0.0)], 0
+    for _ in range(L):
+        cands = []
+        for seq, score in beams:
+            prev = seq[-1] if seq else 0
+            for t in range(1, len(P)):
+                expansions += 1
+                cands.append((seq + [t], score + math.log(P[prev][t])))
+        cands.sort(key=lambda x: -x[1])
+        beams = cands[:width]
+    return beams[0][0], beams[0][1], expansions</code></pre>
+<p>Two details carry over to every real implementation. First, scores are <em>sums of log-probabilities</em>, never products of probabilities: products underflow to zero within a few dozen tokens, sums do not. Second, the work per step is width × vocabulary expansions — in a transformer each expansion is a forward pass for that hypothesis (batched, but still width times the KV-cache memory), which is why beam width is a serving-cost decision, not just a quality knob.</p>
+<h2 id="step-3">Step 3: Grade against the exact optimum</h2>
+<p>Dynamic programming gives the true best sequence: the best completion from state (prev, remaining) is the best over all next tokens of log P(t|prev) plus the best completion after t. Memoized recursion solves it exactly:</p>
+<pre><code class="language-python">def exact_fixed(P, L=12):
+    @lru_cache(None)
+    def best(prev, rem):
+        if rem == 0: return 0.0, ()
+        return max((math.log(P[prev][t]) + best(t, rem - 1)[0],
+                    (t,) + best(t, rem - 1)[1]) for t in range(1, len(P)))
+    s, seq = best(0, L)
+    return list(seq), s
+
+for name, decode in [("greedy", lambda P: (*greedy_fixed(P), 12))] + [
+        (f"beam{w}", lambda P, w=w: beam_fixed(P, w)) for w in (2, 4, 8, 16, 32)]:
+    rng = random.Random(7); exact, gaps = 0, []
+    for _ in range(300):
+        P = make_model(rng)
+        _, opt = exact_fixed(P)
+        _, score, _ = decode(P)
+        exact += abs(score - opt) < 1e-9; gaps.append(opt - score)
+    print(f"{name:7s} exact {exact}/300 ({exact/300:.1%})  "
+          f"mean gap {statistics.mean(gaps):.4f} nats  max gap {max(gaps):.3f}")</code></pre>
+<pre><code class="language-text">greedy  exact 27/300  (9.0%)   mean gap 1.4242 nats  max gap 6.166
+beam2   exact 74/300  (24.7%)  mean gap 0.6921 nats  max gap 5.799
+beam4   exact 127/300 (42.3%)  mean gap 0.3329 nats  max gap 4.904
+beam8   exact 197/300 (65.7%)  mean gap 0.1280 nats  max gap 4.821
+beam16  exact 246/300 (82.0%)  mean gap 0.0518 nats  max gap 4.821
+beam32  exact 269/300 (89.7%)  mean gap 0.0190 nats  max gap 0.982</code></pre>
+<p>Read this table three ways. First, greedy is genuinely bad at its own objective: it finds the most probable sequence only 9.0% of the time, and its typical output is e<sup>−1.42</sup> ≈ 0.24 times as probable as the optimum. Local argmax is a poor proxy for sequence argmax. Second, beam width buys optimality with sharply diminishing returns: each doubling roughly halves the mean gap (0.69 → 0.33 → 0.13 → 0.05 → 0.02 nats) while doubling the compute. Beam 4 to 8 is usually the sweet spot, which is why production translation systems historically settled on widths of 4–8. Third, and most important: <strong>beam search never guarantees the optimum</strong>. Even at width 32, one model in ten has its optimal prefix pruned early — note the max gap stays above 4.8 nats through beam 16, meaning some failures are catastrophic, not marginal. This is called <em>search error</em>, and it is distinct from model error: the model knew a better sequence; the decoder threw it away.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/beam-search-decoding-from-scratch-measured-tutorial/img3.webp" alt="Line chart of mean log-probability gap to the exact optimum versus candidate expansions per decode on a log scale: greedy 1.424 nats at 12 expansions, beam 8 0.128 at 1,335, beam 32 0.019 at 5,040"><figcaption>Diagram created for this tutorial from its own measurements: mean gap to the exact optimum against expansions per decode.</figcaption></figure>
+<p>The cost side deserves the same precision. Greedy scores 12 candidates total. Beam 8 scores 1,335; beam 32 scores 5,040 — 420 times greedy's expansions to move the exact rate from 9.0% to 89.7%. In a transformer the per-expansion cost is far higher and the vocabulary is 100,000+, but the shape of the trade-off is the same, and it is why nobody runs beam 32 in production.</p>
+<h2 id="step-4">Step 4: Pathology one — raw scores hate length</h2>
+<p>Now allow EOS and variable length, and a structural bias appears. Every token adds a <em>negative</em> log-probability, so a finished hypothesis's raw score only decreases as it grows. Comparing finished hypotheses of different lengths by raw score therefore favors short ones — in the extreme, the empty sequence. Our earlier fixed-length setup hid this; real decoders cannot.</p>
+<p>The standard fix, from Google's GNMT system (Wu et al., 2016), is <strong>length normalization</strong>: rank finished hypotheses by score / lp(|Y|), where lp(|Y|) = ((5 + |Y|)/6)<sup>α</sup>. At α = 0 you get raw score; larger α increasingly rewards length. GNMT found α between 0.6 and 0.7 best on development data, and the original Transformer used α = 0.6 with beam 4. The +5 softens the penalty for short outputs, so the same α bites less than the simpler |Y|<sup>α</sup> form. Here is the full variable-length decoder with a finished pool and normalized reranking:</p>
+<pre><code class="language-python">def beam_search(P, width, max_len=10, alpha=0.0, no_repeat_ngram=0):
+    beams, finished = [([], 0.0)], []
+    for _ in range(max_len):
+        cands = []
+        for seq, score in beams:
+            prev = seq[-1] if seq else 0
+            for t, p in enumerate(P[prev]):
+                if no_repeat_ngram and t != 0 and len(seq) >= no_repeat_ngram - 1:
+                    ngram = tuple(seq[-(no_repeat_ngram - 1):] + [t])
+                    seen = {tuple(seq[i:i + no_repeat_ngram])
+                            for i in range(len(seq) - no_repeat_ngram + 1)}
+                    if ngram in seen: continue
+                ns = score + math.log(p)
+                if t == 0: finished.append((seq + [t], ns))   # EOS: park it
+                else: cands.append((seq + [t], ns))
+        if not cands: break
+        cands.sort(key=lambda x: -x[1])
+        beams = cands[:width]
+    finished += beams
+    def norm(item):
+        seq, s = item
+        return s / (((5 + len(seq)) / 6) ** alpha) if alpha else s
+    best = max(finished, key=norm)
+    return best[0], best[1]</code></pre>
+<p>Note the finished pool: when a hypothesis emits EOS it leaves the beam and waits to be reranked at the end, because a short finished hypothesis and a long still-growing one are not comparable until both are done. Sweeping α over 200 fresh models (beam 8, max length 10) shows what the knob does:</p>
+<pre><code class="language-text">alpha=0.0  mean chosen length 1.39
+alpha=0.3  mean chosen length 1.45
+alpha=0.6  mean chosen length 1.61
+alpha=0.7  mean chosen length 1.65
+alpha=1.0  mean chosen length 2.08
+alpha=1.5  mean chosen length 9.23
+alpha=2.0  mean chosen length 10.00</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/beam-search-decoding-from-scratch-measured-tutorial/img2.webp" alt="Line chart of mean chosen sequence length against length-normalization alpha: 1.39 tokens at alpha 0, 1.61 at 0.6, 2.08 at 1.0, then a cliff to 9.23 at 1.5 and the 10-token cap at 2.0, with the GNMT 0.6 to 0.7 band shaded"><figcaption>Diagram created for this tutorial from its own measurements: chosen length versus GNMT alpha, beam 8, 200 random models.</figcaption></figure>
+<p>Two lessons. At α = 0 the decoder returns near-empty sequences (mean length 1.39 including EOS) — the length bias in its purest form. And the response to α is gentle, then a cliff: past α ≈ 1.0 the normalization over-rewards length and the decoder runs to the length cap. That cliff is why α is tuned on held-out data rather than set to 1.0 on principle, and why GNMT's 0.6–0.7 band sits where it does. On a real model, where EOS probability is context-dependent and tiny mid-sentence, the numbers differ but the shape — short bias at 0, runaway past ~1 — is the same.</p>
+<h2 id="step-5">Step 5: Pathology two — the repetition loop</h2>
+<p>Beam search maximizes probability, and few things are more probable than repeating a token the model already likes. Build a trap: token 1 follows itself with probability 0.90, while a sensible path 2 → 3 → 4 → EOS exists. Plain beam 4 walks straight into the loop and never emits EOS:</p>
+<pre><code class="language-text">beam4 plain            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1]  score -1.439
+beam4 no-repeat-bigram [2, 3, 4, 0]                    score -1.935
+exact optimum          [1, 1, 1, 1, 1, 1, 1, 1, 1, 1]  score -1.439</code></pre>
+<p>The uncomfortable line is the third: the loop <em>is</em> the exact optimum. The decoder is not broken; the objective is. This is the core finding of Holtzman et al.'s <em>Curious Case of Neural Text Degeneration</em> (2019): for open-ended text, the highest-probability sequence is bland, generic and repetitive, because human text does not live at the mode of the distribution. The practical patch inside beam search is <strong>no-repeat-ngram blocking</strong> — forbid any ngram from occurring twice, implemented above via <code>no_repeat_ngram=2</code> — which forces the decoder onto the sensible path at a lower raw score. It works, but notice what it admits: you are now deliberately returning a sequence the model rates worse, because the model's ranking was the problem.</p>
+<h2 id="step-6">Step 6: The same knobs in Hugging Face</h2>
+<p>Everything above maps directly onto <code>GenerationConfig</code> in Hugging Face Transformers. <code>num_beams</code> (default 1, meaning no beam search) is the width from Step 2; beam search activates when <code>num_beams &gt; 1</code> and <code>do_sample=False</code>. <code>length_penalty</code> (default 1.0) is α in the power form |Y|<sup>α</sup> rather than GNMT's softened version — positive values promote longer sequences, since the negative log-likelihood is divided by length<sup>α</sup>. <code>no_repeat_ngram_size</code> (default 0, off) is Step 5's blocking. <code>early_stopping</code> (default False) controls whether search stops once <code>num_beams</code> hypotheses have finished, or continues until better completions become unlikely. A translation-style configuration is therefore:</p>
+<pre><code class="language-python">from transformers import GenerationConfig
+
+config = GenerationConfig(
+    num_beams=4,
+    length_penalty=0.6,        # power form: gentler than it looks, tune it
+    no_repeat_ngram_size=3,
+    early_stopping=True,
+    max_new_tokens=128,
+)
+# outputs = model.generate(**inputs, generation_config=config)</code></pre>
+<p>Tune <code>length_penalty</code> on a development set with your real metric — BLEU, chrF, word error rate, exact-match — never by inspecting a few outputs, and remember from Step 4 that the response curve has a cliff. If outputs come back truncated, raise it in small steps; if they ramble to the token cap, you have crossed the cliff.</p>
+<h2 id="which-approach">Which approach should you use?</h2>
+<ul>
+<li><strong>One correct answer exists</strong> — translation, speech recognition, OCR, captioning against a reference, structured extraction: use beam search, width 4–8, length normalization tuned on held-out data, ngram blocking if you see loops. Search error is your enemy and width is how you buy it down.</li>
+<li><strong>Open-ended text</strong> — chat, writing, brainstorming: do not use beam search. The mode of the distribution is degenerate, as Step 5 showed in miniature. Sample with temperature and top-p or min-p instead.</li>
+<li><strong>Deterministic single answer, low stakes</strong> — classification-style generation, short factual completions: greedy is fine and cheapest, but know from Step 3 that you are accepting the locally-best path, which matched the sequence optimum only 9.0% of the time in our measurement.</li>
+<li><strong>You need the true optimum</strong> — constrained decoding over a small state space, grammar-constrained generation, scoring a fixed candidate set: use exact methods (dynamic programming, exhaustive scoring of candidates, constrained search) rather than widening the beam and hoping. Beam 32 still missed 10.3% here.</li>
+</ul>
+<h2 id="takeaway">The takeaway</h2>
+<p>Beam search is a width-for-optimality trade with a measurable exchange rate: in this experiment each doubling of width roughly halved the mean gap to the exact optimum, beam 8 captured most of the practical gain, and no width eliminated search error. Its two pathologies are objective problems, not implementation bugs — raw log-probability prefers short sequences, so you normalize by length with a tuned α; the mode of the distribution repeats itself, so you block repeated ngrams or, for open-ended text, abandon mode-seeking entirely and sample. Build the exact optimum on a toy first, as you did here, and you will never again have to guess what a decoder setting is doing.</p>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="beam-search-decoding-from-scratch-measured-tutorial"></div><div class="comments" data-comments="beam-search-decoding-from-scratch-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/speculative-decoding-draft-target-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Draft cheap, verify in parallel: build speculative decoding from scratch and prove the output distribution is exact</h3><div class="meta">December 20, 2026 &middot; 11 min read</div></a><a class="rel-card" href="/articles/temperature-top-p-min-p-sampling-measured-tutorial/"><span class="chip">Tutorials</span><h3>Temperature is not creativity: build the LLM sampler from scratch — temperature, top-p and min-p, measured</h3><div class="meta">December 14, 2026 &middot; 14 min read</div></a><a class="rel-card" href="/articles/outlines-structured-generation-local-llm-tutorial/"><span class="chip">Tutorials</span><h3>Stop parsing broken LLM JSON: guaranteed-valid structured output with Outlines, locally</h3><div class="meta">November 16, 2026 &middot; 18 min read</div></a><a class="rel-card" href="/articles/continuous-batching-iteration-scheduling-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Your GPU finishes early and waits: build continuous batching from scratch — static vs iteration-level scheduling, measured</h3><div class="meta">December 16, 2026 &middot; 11 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>What is beam search, in one sentence?</h3><p>Beam search keeps the B highest-scoring partial sequences at every decoding step instead of committing to one, expanding each by the full vocabulary and pruning back to B, so a locally second-best token can still win once its continuation proves stronger.</p><h3>Does a wider beam guarantee the best sequence?</h3><p>No. Beam search is approximate: measured here against an exact dynamic-programming optimum on 300 random models, beam 8 found the true optimum 65.7% of the time and beam 32 still missed 10.3% of the time, because the optimal prefix can fall outside the beam early.</p><h3>Why does beam search produce short outputs?</h3><p>Every token adds a negative log-probability, so raw sequence score always decreases with length and short finished hypotheses win. Length normalization, dividing by ((5+length)/6)^alpha with alpha around 0.6-0.7 in GNMT, counteracts the bias.</p><h3>Why don&#x27;t chat models use beam search?</h3><p>For open-ended generation the highest-probability sequence is bland and repetitive, a failure Holtzman et al. documented in 2019; sampling with temperature and top-p produces better text. Beam search remains the right tool where one correct answer exists: translation, speech recognition, OCR and structured extraction.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li>Wu et al., Google's Neural Machine Translation System (2016) — length normalization lp(Y) = ((5+|Y|)/6)^alpha, alpha 0.6–0.7 in practice, and the coverage penalty. <a href="https://arxiv.org/abs/1609.08144" rel="nofollow">arxiv.org</a></li><li>Holtzman et al., The Curious Case of Neural Text Degeneration (ICLR 2020) — why likelihood-maximizing decoding degenerates and nucleus sampling replaced it for open-ended text. <a href="https://arxiv.org/abs/1904.09751" rel="nofollow">arxiv.org</a></li><li>Hugging Face Transformers, GenerationConfig documentation — num_beams, length_penalty, no_repeat_ngram_size and early_stopping semantics and defaults. <a href="https://huggingface.co/docs/transformers/v4.43.2/main_classes/text_generation" rel="nofollow">huggingface.co</a></li></ul></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
