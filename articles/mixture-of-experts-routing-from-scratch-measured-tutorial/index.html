@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Most parameters, few FLOPs: build Mixture-of-Experts routing from scratch and measure the collapse — AI Frontier Post</title>
+<meta name="description" content="A Mixture-of-Experts layer decouples parameter count from per-token compute: a learned router sends each token to a few of many expert networks. We build top-k gating, expert capacity, and the Switch load-balancing loss in NumPy, train it, and measure what happens without the balancing term: one expert takes 30.1% of tokens, another dies at 0.2%, and accuracy barely notices.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/mixture-of-experts-routing-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Most parameters, few FLOPs: build Mixture-of-Experts routing from scratch and measure the collapse">
+<meta property="og:description" content="A Mixture-of-Experts layer decouples parameter count from per-token compute: a learned router sends each token to a few of many expert networks. We build top-k gating, expert capacity, and the Switch load-balancing loss in NumPy, train it, and measure what happens without the balancing term: one expert takes 30.1% of tokens, another dies at 0.2%, and accuracy barely notices.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/mixture-of-experts-routing-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/mixture-of-experts-routing-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-21">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Most parameters, few FLOPs: build Mixture-of-Experts routing from scratch and measure the collapse", "description": "A Mixture-of-Experts layer decouples parameter count from per-token compute: a learned router sends each token to a few of many expert networks. We build top-k gating, expert capacity, and the Switch load-balancing loss in NumPy, train it, and measure what happens without the balancing term: one expert takes 30.1% of tokens, another dies at 0.2%, and accuracy barely notices.", "datePublished": "2026-12-21", "dateModified": "2026-12-21", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/mixture-of-experts-routing-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/mixture-of-experts-routing-from-scratch-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Most parameters, few FLOPs: build Mixture-of-Experts routing from scratch and measure the collapse</h1>
+<p class="lede">A Mixture-of-Experts layer decouples parameter count from per-token compute: a learned router sends each token to a few of many expert networks. We build top-k gating, expert capacity, and the Switch load-balancing loss in NumPy, train it, and measure what happens without the balancing term: one expert takes 30.1% of tokens, another dies at 0.2%, and accuracy barely notices.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 21, 2026 · 9 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> An MoE layer replaces one feed-forward network with N experts and a router that sends each token to top-k of them, decoupling parameter count from per-token compute. Built and trained in NumPy here: without a balancing loss the router collapses (30.1% of tokens to one expert, one expert dead at 0.2%, load entropy 0.852) at unchanged 91.8% accuracy; the Switch auxiliary loss at alpha=0.01 restores balance (max share 17.7%, entropy 0.969, 91.7%); capacity factor absorbs jitter (1.45% dropped at 1.0, 0% at 1.25) but not collapse (37.2% dropped even at 2.0).</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> a top-k router, expert-capacity dropping simulation, the Switch load-balancing loss, and a hand-gradient training loop for an 8-expert MoE classifier.</li><li><b>Verified here:</b> every Python block run on Python 3.12 / NumPy 1.26.4; all figures are actual outputs, seeds fixed.</li><li><b>Honest limits:</b> linear experts on a 4-cluster toy; balance is nearly free at this scale and the k ranking does not transfer to language. Scale claims are cited from the papers.</li><li><b>Cost:</b> free. No GPU, no API key.</li></ul>
+<figure class="hero-art"><img class="story-image" src="/articles/mixture-of-experts-routing-from-scratch-measured-tutorial/cover.webp" alt="Grouped bar chart of expert token share after training eight experts: without a balancing loss expert 6 takes 30.1 percent and expert 3 is dead at 0.2 percent; with the Switch loss at alpha 0.01 the shares spread between 5.2 and 17.7 percent around the even 12.5 percent line"><figcaption>Chart created for this tutorial from its own measurements: expert load after 800 training steps, with and without the auxiliary balancing loss.</figcaption></figure>
+<div class="article-body">
+<p>Almost every frontier model you can name is now a Mixture-of-Experts (MoE) model, and the reason is one decoupling: in a dense Transformer, more parameters means more arithmetic per token. In an MoE layer, you replace the single feed-forward network with <em>N</em> expert networks and a small learned <em>router</em> that sends each token to only <em>k</em> of them. Parameters scale with <em>N</em>; per-token compute scales with <em>k</em>. A model can hold hundreds of billions of weights while each token only pays for a few billion.</p>
+<p>That bargain has exactly three moving parts, and this tutorial builds and measures all three: <strong>top-k gating</strong> (which experts a token visits), <strong>expert capacity</strong> (what happens when too many tokens pick the same expert), and the <strong>auxiliary load-balancing loss</strong> (how you stop the router from collapsing onto a few favorites and starving the rest). Everything runs in NumPy on a CPU. Every number below is an actual output from the code shown.</p>
+
+<h2 id="what-you-need"><a href="#what-you-need">#</a> What you&rsquo;ll need</h2>
+<ul>
+<li>Python 3.12 and NumPy (we used 1.26.4). No GPU, no API key, no downloads.</li>
+<li>Comfort with softmax and matrix shapes. Gradients are derived by hand and shown, but you can treat the training loop as a black box on first read.</li>
+<li>About ten minutes. The full training sweep takes under a minute.</li>
+</ul>
+
+<h2 id="step-1-router"><a href="#step-1-router">#</a> Step 1: The router is one matrix and a softmax</h2>
+<p>For a token vector <code>x</code> of dimension <code>d</code> and <code>N</code> experts, the router is a single weight matrix <code>W_r</code> of shape <code>(N, d)</code>. It produces one logit per expert, and a softmax turns those into routing probabilities:</p>
+<pre><code class="language-text">p(x) = softmax(W_r @ x)          # shape (N,), sums to 1
+y    = sum over top-k experts of g_i * E_i(x)</code></pre>
+<p>Two design choices hide in that second line. First, <em>k</em>: the original MoE work used top-2; the Switch Transformer (Fedus, Zoph &amp; Shazeer, 2021) showed top-1 works and halves the expert buffer. Second, the gate weights <code>g_i</code>: either use the raw probabilities of the chosen experts (Switch multiplies the single expert&rsquo;s output by its probability, which is also what gives the router a gradient, since the argmax itself is not differentiable), or renormalize the top-k probabilities to sum to 1, as Mixtral-style top-2 routing does. We use renormalized top-2 in the training experiment and say so wherever it matters.</p>
+<pre><code class="language-python">import numpy as np
+
+def softmax(a):
+    a = a - a.max(axis=1, keepdims=True)
+    e = np.exp(a)
+    return e / e.sum(axis=1, keepdims=True)
+
+def route(X, W_r, b, k=2):
+    p = softmax(X @ W_r.T + b)                       # (T, N) probabilities
+    idx = np.argpartition(-p, k - 1, axis=1)[:, :k]  # (T, k) chosen experts
+    pk = np.take_along_axis(p, idx, axis=1)
+    g = pk / pk.sum(axis=1, keepdims=True)           # renormalized gates
+    return p, idx, g</code></pre>
+<p>Note what the router does <em>not</em> see: other tokens. Routing is a per-token decision, which is precisely why load balance is a problem &mdash; nothing in this code stops every token in the batch from choosing expert 6.</p>
+
+<h2 id="step-2-collapse"><a href="#step-2-collapse">#</a> Step 2: Train it without a balancing loss and watch an expert die</h2>
+<p>Our toy task: 2,048 points in 6 dimensions drawn from 4 Gaussian clusters (centers fixed, noise &sigma;=0.8), classified into their cluster. The MoE layer has 8 linear experts, each producing 4 class logits; top-2 routing mixes their outputs. Router and experts train jointly with Adam (learning rate 0.05, 800 full-batch steps), gradients derived by hand through the renormalized gates and the softmax. Test set: 1,024 fresh points.</p>
+<p>With no balancing term at all, here is the measured outcome:</p>
+<pre><code class="language-text">alpha=0 k=2: acc 0.918  max share 0.301  dead (&lt;1%) 1  load entropy 0.852
+shares [0.151 0.238 0.048 0.002 0.127 0.074 0.301 0.059]</code></pre>
+<p>Accuracy is fine &mdash; 91.8%. The load is not. Expert 6 takes 30.1% of all routed tokens, expert 1 takes 23.8%, and expert 3 is effectively dead at 0.2%: it receives almost no tokens, so it receives almost no gradient, so it never improves, so the router never picks it. That feedback loop is <em>expert collapse</em>, and it is self-reinforcing. The cover chart shows this distribution against the balanced version from Step 4. The uncomfortable part: the task loss does not care. Collapse is invisible in accuracy and catastrophic for hardware utilization, because in a real deployment each expert lives on its own device and the step time is set by the most loaded one.</p>
+<p>We also measured load entropy, normalized so 1.0 means perfectly even: 0.852 without balancing. Keep that number; it is the scoreboard for the next two steps.</p>
+
+<h2 id="step-3-capacity"><a href="#step-3-capacity">#</a> Step 3: Expert capacity &mdash; the mechanical backstop</h2>
+<p>Experts run as batched matrix multiplies, so each needs a fixed-size buffer. The Switch formulation sizes it as:</p>
+<pre><code class="language-text">expert capacity = (tokens per batch / number of experts) * capacity factor</code></pre>
+<p>Tokens that arrive after an expert&rsquo;s buffer fills are <em>dropped</em>: they skip the expert computation and pass through the residual connection unchanged. The capacity factor is your headroom knob &mdash; 1.0 means &ldquo;exactly the even share,&rdquo; 1.25 leaves 25% slack. We simulated 8,192 tokens routed to 8 experts, once with balanced random logits and once with a skewed router (a +2 logit bias toward expert 0, +1 toward expert 1, which sends 62.2% of tokens to expert 0):</p>
+<pre><code class="language-python">rng = np.random.default_rng(7)
+T, N = 8192, 8
+logits = rng.normal(0, 1, (T, N)); logits[:, 0] += 2.0; logits[:, 1] += 1.0
+counts = np.bincount(logits.argmax(axis=1), minlength=N)
+# counts [5099 1455 298 262 274 237 282 285]
+for cf in [1.0, 1.25, 2.0]:
+    cap = int(T / N * cf)
+    dropped = np.maximum(counts - cap, 0).sum()
+    print(cf, cap, dropped, f"{dropped / T:.2%}")</code></pre>
+<pre><code class="language-text">1.0  1024  4506  55.00%
+1.25 1280  3994  48.75%
+2.0  2048  3051  37.24%</code></pre>
+<p>With balanced logits the same simulation drops 1.45% of tokens at capacity factor 1.0 and 0% at 1.25 &mdash; which is why 1.25 is a common training setting. But against a collapsed router, even doubling the buffer still drops 37.2% of tokens. Capacity is a backstop against jitter, not a cure for collapse. The cure has to act on the router itself, during training. That is the auxiliary loss.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/mixture-of-experts-routing-from-scratch-measured-tutorial/img2.webp" alt="Bar chart of dropped-token percentage versus capacity factor: a balanced router drops 1.45 percent at factor 1.0 and zero at 1.25, while a skewed router sending 62 percent of tokens to one expert drops 55.0, 48.8 and 37.2 percent at factors 1.0, 1.25 and 2.0"><figcaption>Chart created for this tutorial from its own measurements: 8,192 tokens, 8 experts, seeded simulation. Capacity headroom absorbs jitter; it cannot absorb collapse.</figcaption></figure>
+
+<h2 id="step-4-aux-loss"><a href="#step-4-aux-loss">#</a> Step 4: The load-balancing loss, derived and measured</h2>
+<p>The Switch auxiliary loss is one line. Let <code>f_i</code> be the fraction of tokens dispatched to expert <code>i</code> in the batch, and <code>P_i</code> the average router probability assigned to expert <code>i</code>. Then, per MoE layer:</p>
+<pre><code class="language-text">L_aux = alpha * N * sum_i ( f_i * P_i )</code></pre>
+<p>Why this shape? <code>f_i</code> is not differentiable (it comes from argmax/top-k choices), so it is treated as a constant; the gradient flows through <code>P_i</code> and equals <code>alpha * N * f_i</code> &mdash; the router is pushed down hardest exactly on the most overloaded experts. The factor <code>N</code> normalizes the loss so that under perfectly uniform routing (<code>f_i = P_i = 1/N</code>) it equals exactly <code>alpha</code>, whatever <code>N</code> is. Check the extremes with <code>N=8</code>, <code>alpha=0.01</code> (the value the Switch paper settled on after sweeping 1e-1 to 1e-5):</p>
+<pre><code class="language-python">def aux_loss(f, P, alpha=0.01):
+    return alpha * len(f) * np.sum(np.array(f) * np.array(P))
+
+print(aux_loss([1/8]*8, [1/8]*8))                    # uniform
+print(aux_loss([1]+[0]*7, [0.9]+[0.1/7]*7))          # total collapse
+print(aux_loss([.4,.2,.1,.1,.05,.05,.05,.05],
+               [.35,.2,.12,.1,.06,.06,.05,.06]))     # skewed</code></pre>
+<pre><code class="language-text">0.01
+0.072
+0.01708</code></pre>
+<p>Collapse costs 7.2&times; the uniform loss. Small numbers, deliberately: this term is a nudge added to the real task loss, not a competitor to it. In the training loop it enters as an extra gradient on the router probabilities before the softmax Jacobian:</p>
+<pre><code class="language-python">if alpha &gt; 0:
+    f = np.bincount(idx.reshape(-1), minlength=N) / (T * topk)
+    dp += alpha * N * f[None, :] / T   # d L_aux / d p, per token</code></pre>
+<p>Now rerun the Step 2 experiment sweeping <code>alpha</code>. Same seed, same everything:</p>
+<pre><code class="language-text">alpha=0     acc 0.918  max 0.301  dead 1  entropy 0.852
+alpha=0.001 acc 0.919  max 0.255  dead 0  entropy 0.928
+alpha=0.01  acc 0.917  max 0.177  dead 0  entropy 0.969
+alpha=0.1   acc 0.915  max 0.150  dead 0  entropy 0.997
+alpha=1.0   acc 0.917  max 0.141  dead 0  entropy 0.998</code></pre>
+<p>At the Switch value <code>alpha=0.01</code>, the dead expert is gone, the busiest expert drops from 30.1% to 17.7% of tokens, entropy rises from 0.852 to 0.969, and accuracy moves by one tenth of a point. We also stress-tested with a deliberately poisoned initialization &mdash; a +3 bias toward expert 0 in the router &mdash; and the pattern held: entropy 0.796 with two near-dead experts at <code>alpha=0</code>, versus 0.977 and no dead experts at <code>alpha=0.01</code>.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/mixture-of-experts-routing-from-scratch-measured-tutorial/img3.webp" alt="Line chart sweeping the auxiliary-loss weight alpha from 0 to 1.0: normalized load entropy rises from 0.852 to 0.998 while test accuracy stays between 91.5 and 91.9 percent"><figcaption>Chart created for this tutorial from its own measurements: alpha sweep on the toy MoE classifier, identical seed and initialization per point.</figcaption></figure>
+<p>Honest limit, stated plainly: at toy scale balance is nearly free &mdash; even <code>alpha=1.0</code>, a hundred times the Switch value, costs no accuracy here, because four clusters do not need eight specialized experts. At frontier scale the tradeoff is real: too much balancing pressure forces tokens to experts that are wrong for them, which is why later designs (auxiliary-loss-free balancing via router bias adjustment, expert-choice routing, finer-grained experts) exist. What this experiment does prove is the mechanism: the gradient term above is sufficient to break the collapse feedback loop.</p>
+
+<h2 id="step-5-k"><a href="#step-5-k">#</a> Step 5: How many experts per token? Measure k</h2>
+<p>Finally, sweep <code>k</code> at <code>alpha=0.01</code>. Per-token expert compute is proportional to <code>k</code>, so this is a quality-versus-FLOPs dial:</p>
+<pre><code class="language-text">k=1  acc 0.927  max 0.210  entropy 0.978   (1 expert of compute per token)
+k=2  acc 0.917  max 0.177  entropy 0.969
+k=4  acc 0.905  max 0.170  entropy 0.991
+k=8  acc 0.905  max 0.125  entropy 1.000   (dense: every expert, every token)</code></pre>
+<p>On this task top-1 is not just cheapest, it is best &mdash; with only four clusters to specialize on, forcing a single choice makes experts commit. Do not generalize that ranking: real language tokens benefit from combining experts, which is why top-2 (Mixtral) and larger <code>k</code> with many small experts (DeepSeek-style fine-grained MoE) dominate in practice. The transferable lesson is the shape of the tradeoff and the fact that <code>k=8</code> &mdash; the dense ensemble with 8&times; the per-token compute of <code>k=1</code> &mdash; bought nothing here. Sparsity is not a compromise you accept for scale; used well, it is the mechanism that makes scale affordable.</p>
+
+<h2 id="which-approach"><a href="#which-approach">#</a> Which approach should you use?</h2>
+<ul>
+<li><strong>Training your own MoE:</strong> start with top-2 renormalized gating (or top-1 Switch-style if communication dominates), capacity factor 1.25 in training and higher (or dropless) at inference, and <code>alpha=0.01</code> per layer. Log per-expert token share and load entropy from step one; collapse announces itself there long before it shows in loss.</li>
+<li><strong>Reading a model card:</strong> &ldquo;671B total, 37B active&rdquo; style numbers are <code>N</code> and <code>k</code> in disguise. Active parameters set your latency and FLOPs; total parameters set your memory bill. You need both numbers, always.</li>
+<li><strong>Serving an MoE:</strong> your bottleneck is the most-loaded expert and the all-to-all communication between devices, not average utilization. Capacity and dropping policies are serving decisions, not just training ones.</li>
+<li><strong>When dense wins:</strong> small models, small batches, and latency-critical single-stream inference, where routing overhead and memory for all experts outweigh the FLOP savings.</li>
+</ul>
+
+<h2 id="takeaway"><a href="#takeaway">#</a> The takeaway</h2>
+<p>An MoE layer is three mechanisms wearing one name: a router that chooses, a capacity that truncates, and a balancing loss that keeps the choosing honest. Built from scratch and measured, each behaves exactly as the papers claim: without the auxiliary term the router collapses (30.1% to one expert, one dead, entropy 0.852) while accuracy shrugs; capacity headroom absorbs jitter (1.45% dropped at factor 1.0, zero at 1.25) but cannot rescue collapse (37.2% dropped even at factor 2.0); and <code>alpha=0.01</code> restores balance (entropy 0.969, no dead experts) for a tenth of a point of accuracy. When you next read that a model has &ldquo;hundreds of billions of parameters, tens of billions active,&rdquo; you now know the three knobs &mdash; <code>k</code>, capacity factor, and <code>alpha</code> &mdash; that decide whether that headline is an engineering triumph or a load-balancing accident.</p>
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="mixture-of-experts-routing-from-scratch-measured-tutorial"></div><div class="comments" data-comments="mixture-of-experts-routing-from-scratch-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/swiglu-gated-ffn-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>The gate is the point: build SwiGLU from scratch and measure it against ReLU and GELU at equal parameters</h3><div class="meta">December 15, 2026 &middot; Tutorials</div></a><a class="rel-card" href="/articles/grouped-query-attention-gqa-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Share the KV heads, keep the quality: grouped-query attention (GQA) from scratch, measured end to end</h3><div class="meta">December 15, 2026 &middot; Tutorials</div></a><a class="rel-card" href="/articles/continuous-batching-iteration-scheduling-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Your GPU finishes early and waits: build continuous batching from scratch — static vs iteration-level scheduling, measured</h3><div class="meta">December 16, 2026 &middot; Tutorials</div></a><a class="rel-card" href="/articles/lora-low-rank-adaptation-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Freeze the model, train two thin matrices: LoRA from scratch, measured</h3><div class="meta">December 20, 2026 &middot; Tutorials</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>What does Mixture-of-Experts actually save?</h3><p>Per-token compute, not memory. With N experts and top-k routing, parameters scale with N while each token only runs k experts. You still need memory for every expert weight, which is why MoE models quote both total and active parameters.</p><h3>What is expert collapse?</h3><p>A feedback loop where the router favors a few experts, those experts get the gradient and improve, and the rest starve until they are effectively dead. Measured here without a balancing loss: one expert took 30.1% of tokens, another fell to 0.2%, while accuracy stayed at 91.8%.</p><h3>What does the auxiliary load-balancing loss do?</h3><p>L_aux = alpha * N * sum_i f_i * P_i, where f_i is the fraction of tokens sent to expert i and P_i its average router probability. Its gradient pushes down router probability most on the most overloaded experts. At alpha=0.01 it raised load entropy from 0.852 to 0.969 here for 0.1 points of accuracy.</p><h3>What happens to dropped tokens?</h3><p>When an expert buffer fills, overflow tokens skip that expert layer and pass through the residual connection. With balanced routing that was 1.45% of tokens at capacity factor 1.0 and 0% at 1.25 in our simulation; with a collapsed router it was 37.2% even at factor 2.0.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li>Fedus, Zoph &amp; Shazeer, Switch Transformers: Scaling to Trillion Parameter Models with Simple and Efficient Sparsity (2021) — top-1 routing, expert capacity formula, auxiliary loss L = alpha * N * sum f_i P_i with alpha=1e-2. <a href="https://arxiv.org/abs/2101.03961" rel="nofollow">arxiv.org</a></li><li>Shazeer et al., Outrageously Large Neural Networks: The Sparsely-Gated Mixture-of-Experts Layer (2017) — original top-k gating formulation. <a href="https://arxiv.org/abs/1701.06538" rel="nofollow">arxiv.org</a></li><li>Jiang et al., Mixtral of Experts (2024) — top-2 renormalized routing in an open-weight model. <a href="https://arxiv.org/abs/2401.04088" rel="nofollow">arxiv.org</a></li></ul></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
