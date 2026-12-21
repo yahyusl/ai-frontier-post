@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>OpenAI Agents SDK for Python, hands-on: tools, handoffs and guardrails you can test offline — AI Frontier Post</title>
+<meta name="description" content="openai/openai-agents-python gained 199 stars in the week to Dec 21, 2026, reaching about 31,400. Install openai-agents 0.28.0, build a support agent with a typed function tool, hand off to a billing specialist, block off-topic input with a guardrail, and test the whole loop offline with a scripted model — no API key needed for the tests.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/openai-agents-python-handoffs-guardrails-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="OpenAI Agents SDK for Python, hands-on: tools, handoffs and guardrails you can test offline">
+<meta property="og:description" content="openai/openai-agents-python gained 199 stars in the week to Dec 21, 2026, reaching about 31,400. Install openai-agents 0.28.0, build a support agent with a typed function tool, hand off to a billing specialist, block off-topic input with a guardrail, and test the whole loop offline with a scripted model — no API key needed for the tests.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/openai-agents-python-handoffs-guardrails-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/openai-agents-python-handoffs-guardrails-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-21">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "OpenAI Agents SDK for Python, hands-on: tools, handoffs and guardrails you can test offline", "description": "openai/openai-agents-python gained 199 stars in the week to Dec 21, 2026, reaching about 31,400. Install openai-agents 0.28.0, build a support agent with a typed function tool, hand off to a billing specialist, block off-topic input with a guardrail, and test the whole loop offline with a scripted model \u2014 no API key needed for the tests.", "datePublished": "2026-12-21", "dateModified": "2026-12-21", "author": {"@type": "Person", "name": "Sofia Almeida"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/openai-agents-python-handoffs-guardrails-tutorial/", "image": "https://aifrontierpost.com/articles/openai-agents-python-handoffs-guardrails-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is the OpenAI Agents SDK for Python?", "acceptedAnswer": {"@type": "Answer", "text": "It is OpenAI's open-source Python framework (openai/openai-agents-python, about 31,400 stars on Dec 21, 2026) for building agents from a small set of primitives: Agent, function tools, handoffs, guardrails, sessions and a Runner that owns the model-tool loop. You install it with pip install openai-agents and import it as agents."}}, {"@type": "Question", "name": "Do I need an OpenAI API key to follow this tutorial?", "acceptedAnswer": {"@type": "Answer", "text": "Not for the verified offline path. Every run in this tutorial uses a scripted model that implements the SDK's Model interface, so the tool loop, handoff, guardrail, typed output and session behaviour are exercised with no key and no network calls to a model provider. To run against a real model, set OPENAI_API_KEY and drop the model= argument; that live path was not exercised here."}}, {"@type": "Question", "name": "What is the difference between a handoff and an agent used as a tool?", "acceptedAnswer": {"@type": "Answer", "text": "A handoff transfers the conversation: the specialist agent takes over, sees the history, and produces the final answer, which is why result.last_agent changes. An agent used as a tool (agent.as_tool(...)) keeps the caller in charge: the specialist runs on a generated input and its answer returns as a tool result the caller can use or ignore."}}, {"@type": "Question", "name": "Why did my input guardrail not stop the model call?", "acceptedAnswer": {"@type": "Answer", "text": "By default input guardrails run in parallel with the first model call, so the model may already have started \u2014 and billed \u2014 before the tripwire fires. Decorate the guardrail with @input_guardrail(run_in_parallel=False) for blocking checks; in our run the blocked input then raised InputGuardrailTripwireTriggered with zero model calls made."}}, {"@type": "Question", "name": "How do I stop an agent loop from running forever?", "acceptedAnswer": {"@type": "Answer", "text": "Pass max_turns to Runner.run or Runner.run_sync. The default is 10; when the bound is hit the run raises MaxTurnsExceeded. In our test a model that kept requesting the same tool was stopped after exactly 2 model calls with max_turns=2."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>OpenAI Agents SDK for Python, hands-on: tools, handoffs and guardrails you can test offline</h1>
+<p class="lede">openai/openai-agents-python gained 199 stars in the week to Dec 21, 2026, reaching about 31,400. Install openai-agents 0.28.0, build a support agent with a typed function tool, hand off to a billing specialist, block off-topic input with a guardrail, and test the whole loop offline with a scripted model — no API key needed for the tests.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 21, 2026 · 10 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> The OpenAI Agents SDK (about 31,400 stars, +199 in seven days) is five primitives and a Runner. Install <code>openai-agents</code> 0.28.0, give an agent a typed function tool, hand off to a specialist, block off-topic input before any model spend — and test all of it offline with a scripted model, no API key required.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> a Support agent with a <code>lookup_order</code> tool, a Triage → Billing handoff, a blocking input guardrail, typed output and a SQLite session.</li><li><b>Verified here:</b> tool schema generation, the two-turn tool loop (1 → 3 input items), <code>transfer_to_billing</code> handoff with <code>last_agent</code> switching, guardrail tripwire with 0 model calls, <code>max_turns=2</code> stopping a looping model after 2 calls, typed output and its <code>ModelBehaviorError</code> failure, session history growth.</li><li><b>Honest limits:</b> no live model call was exercised (no provider key used); Step 7's live path is shown, not verified.</li><li><b>Cost:</b> free and offline through Step 6; Step 7 bills at your provider's rates.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/openai-agents-python-handoffs-guardrails-tutorial/cover.webp" alt="Diagram: Triage agent hands off to Billing, Support agent calls a lookup_order tool, guardrail blocks off-topic input"><figcaption>Diagram created for this tutorial from its own local openai-agents 0.28.0 run.</figcaption></figure>
+<div class="article-body">
+
+<p><code>openai/openai-agents-python</code> gained 199 stars in the seven days to December 21, 2026, reaching about 31,400 stars. It is not the fastest-growing repository on the board this week — agent harnesses and skills collections are gaining thousands — but it is the one most production teams will actually import: OpenAI's own Python framework for agents, built from a deliberately small set of primitives. An <code>Agent</code> is configuration. A <code>Runner</code> owns the loop. Tools are typed Python functions. A handoff is a tool call that switches which agent is active. A guardrail is a check that can abort the run.</p>
+<p>That smallness is the point, and it is also what makes the SDK testable in a way most agent frameworks are not. Because the model is an interface, you can substitute a scripted model that returns queued responses and exercise the entire loop — tool calls, handoffs, guardrails, typed output, sessions — deterministically, offline, with no API key. This tutorial does exactly that. Every output below comes from a local run of <code>openai-agents</code> 0.28.0 on Python 3.12.3. The live-model path is shown at the end and is the one part not exercised here; it is labelled as such.</p>
+
+<h2 id="what-you-will-need"><a href="#what-you-will-need">#</a> What you will need</h2>
+<ul>
+<li>Python 3.10 or newer (the package declares <code>Requires-Python: &gt;=3.10</code>; this run used 3.12.3).</li>
+<li>About 111 MB of disk for the virtual environment. No GPU, no Docker, no database server.</li>
+<li>No API key for Steps 1–6. An OpenAI API key only for the optional live run in Step 7, billed at your provider's rates.</li>
+<li>Ten minutes. The install is the slowest part.</li>
+</ul>
+
+<h2 id="step-1-install"><a href="#step-1-install">#</a> Step 1: Install the SDK, pinned</h2>
+<pre><code class="language-bash">python3 -m venv .venv
+.venv/bin/pip install "openai-agents==0.28.0"
+.venv/bin/pip show openai-agents | head -2</code></pre>
+<p>Expected output:</p>
+<pre><code class="language-text">Name: openai-agents
+Version: 0.28.0</code></pre>
+<p>Pin the version. The SDK is pre-1.0 and its surface moves: the package you install next month may rename arguments this tutorial relies on, and a pinned install is what makes the outputs below reproducible. The import name is <code>agents</code>, not <code>openai_agents</code> — the first thing most people get wrong.</p>
+
+<h2 id="step-2-function-tool"><a href="#step-2-function-tool">#</a> Step 2: A function tool is a typed Python function</h2>
+<p>Decorate a normal function with <code>@function_tool</code>. The SDK builds the JSON schema the model sees from your type hints, and the per-argument descriptions from the <code>Args:</code> section of the docstring. Write both as if they were API documentation, because to the model, they are.</p>
+<pre><code class="language-python">from agents import function_tool
+
+@function_tool
+def lookup_order(order_id: str) -&gt; str:
+    &quot;&quot;&quot;Look up an order's shipping status.
+
+    Args:
+        order_id: The order identifier, for example A-100.
+    &quot;&quot;&quot;
+    return f"order {order_id}: shipped, arriving Thursday"
+
+print(lookup_order.params_json_schema)</code></pre>
+<p>Verified output:</p>
+<pre><code class="language-text">{'properties': {'order_id': {'description': 'The order identifier, for example A-100.',
+ 'title': 'Order Id', 'type': 'string'}}, 'required': ['order_id'],
+ 'title': 'lookup_order_args', 'type': 'object', 'additionalProperties': False}</code></pre>
+<p>Two details matter. <code>additionalProperties: False</code> means the model cannot invent extra arguments; a call with an unexpected field is rejected rather than silently passed to your function. And the schema is strict by default, so a parameter typed <code>str</code> will not accept a number the model hallucinated. Your function body only ever sees validated input.</p>
+
+<h2 id="step-3-scripted-model"><a href="#step-3-scripted-model">#</a> Step 3: Test the loop offline with a scripted model</h2>
+<p>An <code>Agent</code> accepts a <code>model=</code> argument. Leave it unset and the Runner talks to OpenAI; pass an object implementing the SDK's <code>Model</code> interface and the Runner talks to that instead. A scripted model that returns queued outputs turns the agent loop into a unit test: you decide what the model asks for, and you assert on what the Runner does with it.</p>
+<pre><code class="language-python">import json
+from agents import Model, ModelResponse, Usage, set_tracing_disabled
+from openai.types.responses import (ResponseFunctionToolCall,
+    ResponseOutputMessage, ResponseOutputText)
+
+set_tracing_disabled(True)  # no trace export in tests
+
+def text_msg(text):
+    return ResponseOutputMessage(id="msg_1", type="message", role="assistant",
+        status="completed",
+        content=[ResponseOutputText(type="output_text", text=text, annotations=[])])
+
+def tool_call(name, args, cid):
+    return ResponseFunctionToolCall(type="function_call", name=name,
+        arguments=json.dumps(args), call_id=cid, id=f"fc_{cid}", status="completed")
+
+class ScriptedModel(Model):
+    &quot;&quot;&quot;Returns queued outputs; records what the Runner sent it.&quot;&quot;&quot;
+    def __init__(self, script):
+        self.script = list(script); self.calls = []
+    async def get_response(self, system_instructions, input, model_settings,
+                           tools, output_schema, handoffs, tracing, *,
+                           previous_response_id, conversation_id, prompt):
+        self.calls.append({
+            "instructions": system_instructions,
+            "tools": [t.name for t in tools],
+            "handoffs": [h.tool_name for h in handoffs],
+            "input_items": len(input) if isinstance(input, list) else 1,
+        })
+        return ModelResponse(output=self.script.pop(0), usage=Usage(),
+                             response_id=None)
+    def stream_response(self, *a, **k):
+        raise NotImplementedError</code></pre>
+<p>Now the first working example. The scripted model first requests the tool, then answers using its result — the same two turns a real model would take:</p>
+<pre><code class="language-python">import asyncio
+from agents import Agent, Runner
+
+async def main():
+    model = ScriptedModel([
+        [tool_call("lookup_order", {"order_id": "A-100"}, "c1")],
+        [text_msg("Your order A-100 has shipped and arrives Thursday.")],
+    ])
+    support = Agent(name="Support", instructions="Answer support questions.",
+                    tools=[lookup_order], model=model)
+    result = await Runner.run(support, "Where is order A-100?")
+    print(result.final_output)
+    print(result.last_agent.name)
+    print([type(i).__name__ for i in result.new_items])
+    print(model.calls)
+
+asyncio.run(main())</code></pre>
+<p>Verified output:</p>
+<pre><code class="language-text">Your order A-100 has shipped and arrives Thursday.
+Support
+['ToolCallItem', 'ToolCallOutputItem', 'MessageOutputItem']
+[{'instructions': 'Answer support questions.', 'tools': ['lookup_order'],
+  'handoffs': [], 'input_items': 1},
+ {'instructions': 'Answer support questions.', 'tools': ['lookup_order'],
+  'handoffs': [], 'input_items': 3}]</code></pre>
+<p>Read the recording, because it is the whole architecture in two lines. On the first turn the Runner sent the agent's instructions, its tool list, and one input item (your message). The model asked for <code>lookup_order</code>; the Runner executed your Python function, appended the call and its output to the history, and called the model again with three input items. <code>result.new_items</code> gives you that history as typed objects — <code>ToolCallItem</code>, <code>ToolCallOutputItem</code>, <code>MessageOutputItem</code> — which is what you assert on in a test and what you log in production. In a script rather than async code, <code>Runner.run_sync(...)</code> takes the same arguments and blocks.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/openai-agents-python-handoffs-guardrails-tutorial/img2.webp" alt="Diagram of the Runner loop: model requests lookup_order, Runner executes the Python function, appends call and output, calls the model again with three input items"><figcaption>Diagram created for this tutorial from its own local openai-agents 0.28.0 run.</figcaption></figure>
+
+<h2 id="step-4-handoffs"><a href="#step-4-handoffs">#</a> Step 4: Handoffs are tool calls that switch the agent</h2>
+<p>A handoff lets a triage agent pass the conversation to a specialist. Define the specialists first — <code>handoffs=[...]</code> takes <code>Agent</code> objects, not name strings — and give each a <code>handoff_description</code> so the triage model knows when to pick it:</p>
+<pre><code class="language-python">billing = Agent(name="Billing", instructions="Handle billing.",
+                handoff_description="Refunds, invoices and charges.",
+                model=ScriptedModel([[text_msg("Refund issued for $12.")]]))
+triage_model = ScriptedModel([[tool_call("transfer_to_billing", {}, "c2")]])
+triage = Agent(name="Triage", instructions="Route the user.",
+               handoffs=[billing], model=triage_model)
+result = await Runner.run(triage, "I want a refund")
+print(result.final_output, "|", result.last_agent.name)
+print(triage_model.calls)</code></pre>
+<p>Verified output:</p>
+<pre><code class="language-text">Refund issued for $12. | Billing
+[{'instructions': 'Route the user.', 'tools': [],
+  'handoffs': ['transfer_to_billing'], 'input_items': 1}]</code></pre>
+<p>The recording shows the mechanism plainly: the triage model was offered a single handoff named <code>transfer_to_billing</code>, generated from the target agent's name. Calling it does not run a function; it switches the active agent, and the next turn runs with Billing's instructions, tools and model over the same history. <code>result.last_agent</code> tells you who produced the final answer — assert on it in tests, because a routing regression is otherwise invisible in the output text.</p>
+<p>Choose handoffs when the specialist should own the rest of the conversation. When the caller should stay in charge and merely consult a specialist, use <code>agent.as_tool(tool_name=..., tool_description=...)</code> instead: the specialist runs on a generated input and its answer returns as a tool result. We verified <code>as_tool</code> produces a tool with the name you give it; the distinction to remember is transfer of control versus call and return.</p>
+
+<h2 id="step-5-guardrails"><a href="#step-5-guardrails">#</a> Step 5: Guardrails, and the parallel trap</h2>
+<p>An input guardrail checks the user's message and can abort the run by setting <code>tripwire_triggered=True</code>, which raises <code>InputGuardrailTripwireTriggered</code>. The trap is the default: input guardrails run <em>in parallel</em> with the first model call, optimising latency at the cost of possibly paying for a model call you were about to reject. For a blocking check, say so:</p>
+<pre><code class="language-python">from agents import (GuardrailFunctionOutput, InputGuardrailTripwireTriggered,
+                    input_guardrail)
+
+@input_guardrail(run_in_parallel=False)
+async def support_only(ctx, agent, user_input):
+    text = user_input if isinstance(user_input, str) else ""
+    blocked = "homework" in text.lower()
+    return GuardrailFunctionOutput(
+        output_info={"blocked": blocked}, tripwire_triggered=blocked)
+
+model = ScriptedModel([[text_msg("should never be returned")]])
+guarded = Agent(name="Support", instructions="Support only.",
+                model=model, input_guardrails=[support_only])
+try:
+    await Runner.run(guarded, "Do my homework for me")
+except InputGuardrailTripwireTriggered:
+    print("guardrail tripped; model calls made:", len(model.calls))</code></pre>
+<p>Verified output:</p>
+<pre><code class="language-text">guardrail tripped; model calls made: 0</code></pre>
+<p>Zero model calls is the assertion that matters: with <code>run_in_parallel=False</code> the rejection happens before any model spend. A keyword check is a teaching example, not a defence — real guardrails usually run a small classifier agent or a rules engine, and they are one layer alongside narrow tool permissions and human approval for risky actions, not a substitute for either. Output guardrails follow the same shape with <code>@output_guardrail</code> and check the final answer instead.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/openai-agents-python-handoffs-guardrails-tutorial/img3.webp" alt="Diagram: a blocking input guardrail rejects an off-topic message before any model call, while a handoff transfers an on-topic billing request to the Billing agent"><figcaption>Diagram created for this tutorial from its own local openai-agents 0.28.0 run.</figcaption></figure>
+
+<h2 id="step-6-typed-output-sessions-limits"><a href="#step-6-typed-output-sessions-limits">#</a> Step 6: Typed output, sessions, and bounding the loop</h2>
+<p>Three more primitives round out a production-shaped agent. First, <code>output_type</code> makes the final answer a validated object instead of a string you parse hopefully:</p>
+<pre><code class="language-python">from pydantic import BaseModel
+
+class Resolution(BaseModel):
+    status: str
+    eta_days: int
+
+model = ScriptedModel([[text_msg('{"status": "shipped", "eta_days": 2}')]])
+agent = Agent(name="Support", instructions="Answer support questions.",
+              model=model, output_type=Resolution)
+result = await Runner.run(agent, "Where is my order?")
+print(result.final_output)</code></pre>
+<p>Verified output: <code>status='shipped' eta_days=2</code>, a real <code>Resolution</code> instance. When the scripted model returned plain text instead of JSON, the run raised <code>ModelBehaviorError: Invalid JSON when parsing model output</code> — a loud failure at the boundary, which is what you want; a silently half-parsed answer is worse.</p>
+<p>Second, sessions give the agent memory across runs without you threading history by hand. <code>SQLiteSession</code> stores items in a local database file:</p>
+<pre><code class="language-python">from agents import SQLiteSession
+
+session = SQLiteSession("user-1", "sessions.db")
+agent = Agent(name="Chat", instructions="Be brief.", model=model)
+await Runner.run(agent, "hello", session=session)
+await Runner.run(agent, "what did I say?", session=session)</code></pre>
+<p>In our run the second call reached the model with 3 input items instead of 1 — the stored history plus the new message — and the session held 4 items afterwards. The session key (<code>"user-1"</code>) is yours to choose; use a stable per-user or per-conversation identifier, and treat the database file as user data with the retention rules that implies.</p>
+<p>Third, bound the loop. <code>Runner.run</code> defaults to <code>max_turns=10</code>; a model that keeps requesting tools past the bound raises <code>MaxTurnsExceeded</code>. We verified a model scripted to request the same tool forever was stopped after exactly 2 model calls with <code>max_turns=2</code>. Set the bound from your cost budget, not from optimism: each turn is a model call you pay for.</p>
+
+<h2 id="step-7-live-model"><a href="#step-7-live-model">#</a> Step 7: Point it at a real model</h2>
+<p>Everything above ran offline. To run the same agents against a live model, set your key and remove the <code>model=</code> arguments (or pass a model name string to select one explicitly):</p>
+<pre><code class="language-bash">export OPENAI_API_KEY="sk-..."</code></pre>
+<pre><code class="language-python">support = Agent(name="Support", instructions="Answer support questions.",
+                tools=[lookup_order], input_guardrails=[support_only])
+result = Runner.run_sync(support, "Where is order A-100?")
+print(result.final_output)</code></pre>
+<p>This live path was not exercised in our run — no provider key was used — so treat the exact wording of a real model's answer as unverified. What does not change is the structure you tested: the same tool schema, the same handoff names, the same guardrail tripwire, the same <code>max_turns</code> bound. That is the workflow the scripted model buys you: develop and regression-test the loop for free, then spend model calls only on behaviour that genuinely depends on the model. Tracing is built into the SDK for live runs; we disabled it in tests with <code>set_tracing_disabled(True)</code> so nothing was exported.</p>
+
+<h2 id="when-to-use"><a href="#when-to-use">#</a> When to use this vs alternatives</h2>
+<p>Use the Agents SDK when you are building on OpenAI models and want the loop, handoffs, guardrails and tracing handled by a small, typed library you can read end to end — and when offline testability matters, because the model-as-interface design makes deterministic tests natural rather than an afterthought. Reach for <a href="/articles/langflow-visual-agent-workflow-local-api-tutorial/">Langflow</a> when the workflow itself is the product and non-developers need to edit it on a canvas. Reach for <a href="/articles/crewai-role-playing-agent-crew-hands-on-tutorial/">CrewAI</a> when you want role-playing crews with tasks and processes as first-class concepts rather than handoffs you wire yourself. And if you need provider neutrality above all — swapping model vendors without touching agent code — evaluate a gateway or a multi-provider framework first, because this SDK's hosted tools and tracing assume OpenAI's platform even though the core loop does not.</p>
+<p>The honest limits: it is pre-1.0, so pin versions and read release notes before upgrading. The guardrail and handoff primitives are deliberately minimal — approval flows, retries and error handling exist, but you will assemble your own policy on top. And a scripted model tests your loop, not your prompts; prompt quality still needs evaluation against a real model with real inputs.</p>
+
+<h2 id="the-takeaway"><a href="#the-takeaway">#</a> The takeaway</h2>
+<p>The Agents SDK earns its stars by subtraction: five primitives, a Runner that owns the loop, and a model interface clean enough to fake in tests. Build the support agent above, keep the scripted-model tests as your regression suite, and add the live model last. You will know exactly what your agent does on every turn — because you watched it do it, item by item, before it ever cost you a token.</p>
+
+</div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/crewai-role-playing-agent-crew-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>CrewAI, hands-on: build a role-playing agent crew and test it offline</h3><div class="meta">December 20, 2026 · 10 min read</div></a><a class="rel-card" href="/articles/langflow-visual-agent-workflow-local-api-tutorial/"><span class="chip">Tutorials</span><h3>Langflow, hands-on: build a visual agent workflow locally and run it over its API</h3><div class="meta">December 21, 2026 · 11 min read</div></a><a class="rel-card" href="/articles/goose-open-source-agent-cli-recipes-mcp-tutorial/"><span class="chip">Tutorials</span><h3>Goose, hands-on: an open-source agent CLI with recipes and MCP</h3><div class="meta">December 19, 2026 · 10 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>What is the OpenAI Agents SDK for Python?</h3><p>It is OpenAI&#x27;s open-source Python framework (openai/openai-agents-python, about 31,400 stars on Dec 21, 2026) for building agents from a small set of primitives: Agent, function tools, handoffs, guardrails, sessions and a Runner that owns the model-tool loop. You install it with pip install openai-agents and import it as agents.</p><h3>Do I need an OpenAI API key to follow this tutorial?</h3><p>Not for the verified offline path. Every run in this tutorial uses a scripted model that implements the SDK&#x27;s Model interface, so the tool loop, handoff, guardrail, typed output and session behaviour are exercised with no key and no network calls to a model provider. To run against a real model, set OPENAI_API_KEY and drop the model= argument; that live path was not exercised here.</p><h3>What is the difference between a handoff and an agent used as a tool?</h3><p>A handoff transfers the conversation: the specialist agent takes over, sees the history, and produces the final answer, which is why result.last_agent changes. An agent used as a tool (agent.as_tool(...)) keeps the caller in charge: the specialist runs on a generated input and its answer returns as a tool result the caller can use or ignore.</p><h3>Why did my input guardrail not stop the model call?</h3><p>By default input guardrails run in parallel with the first model call, so the model may already have started — and billed — before the tripwire fires. Decorate the guardrail with @input_guardrail(run_in_parallel=False) for blocking checks; in our run the blocked input then raised InputGuardrailTripwireTriggered with zero model calls made.</p><h3>How do I stop an agent loop from running forever?</h3><p>Pass max_turns to Runner.run or Runner.run_sync. The default is 10; when the bound is hit the run raises MaxTurnsExceeded. In our test a model that kept requesting the same tool was stopped after exactly 2 model calls with max_turns=2.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li>whatstrending.ai — daily star snapshots, Dec 14–21, 2026: openai/openai-agents-python +199 stars in seven days, about 31,400 total. <a href="https://whatstrending.ai/repos" rel="nofollow">whatstrending.ai</a></li><li>GitHub — openai/openai-agents-python repository (read Dec 21, 2026): primitives, install, Runner, handoffs and guardrails. <a href="https://github.com/openai/openai-agents-python" rel="nofollow">github.com</a></li><li>Local run — openai-agents 0.28.0 installed from PyPI on Python 3.12.3 and exercised offline with a scripted Model implementation for every command, figure and error response in Steps 1–6. Step 7's live-model path was not exercised.</li></ul></section>
+</article>
+</div></main>
+
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
