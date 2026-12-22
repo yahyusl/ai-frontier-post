@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>InfoNCE from scratch, measured: the temperature knob that trains CLIP, SimCLR, and your retriever — AI Frontier Post</title>
+<meta name="description" content="InfoNCE is the loss behind CLIP, SimCLR and most embedding models: pick the true match out of the batch. Build it in NumPy, derive where its gradient goes, and measure its two knobs - temperature concentrates 97-100% of the push on the hardest negative at real-world settings, the batch-size bound saturates, and in training tau from 0.005 to 0.2 ties while tau >= 0.5 collapses.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/infonce-contrastive-learning-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="InfoNCE from scratch, measured: the temperature knob that trains CLIP, SimCLR, and your retriever">
+<meta property="og:description" content="InfoNCE is the loss behind CLIP, SimCLR and most embedding models: pick the true match out of the batch. Build it in NumPy, derive where its gradient goes, and measure its two knobs - temperature concentrates 97-100% of the push on the hardest negative at real-world settings, the batch-size bound saturates, and in training tau from 0.005 to 0.2 ties while tau >= 0.5 collapses.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/infonce-contrastive-learning-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/infonce-contrastive-learning-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-22">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "InfoNCE from scratch, measured: the temperature knob that trains CLIP, SimCLR, and your retriever", "description": "InfoNCE is the loss behind CLIP, SimCLR and most embedding models: pick the true match out of the batch. Build it in NumPy, derive where its gradient goes, and measure its two knobs - temperature concentrates 97-100% of the push on the hardest negative at real-world settings, the batch-size bound saturates, and in training tau from 0.005 to 0.2 ties while tau >= 0.5 collapses.", "datePublished": "2026-12-22", "dateModified": "2026-12-22", "author": {"@type": "Person", "name": "Sofia Almeida"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/infonce-contrastive-learning-from-scratch-measured-tutorial/", "image": "https://aifrontierpost.com/articles/infonce-contrastive-learning-from-scratch-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is InfoNCE?", "acceptedAnswer": {"@type": "Answer", "text": "InfoNCE is a contrastive loss introduced by van den Oord, Li and Vinyals in Contrastive Predictive Coding (arXiv:1807.03748, 2018). Given a batch of pairs, it softmaxes the similarity of each item to every candidate in the batch, divided by a temperature, and takes cross-entropy against the true match on the diagonal. SimCLR calls the same form NT-Xent; CLIP applies it symmetrically in both directions."}}, {"@type": "Question", "name": "What temperature should I use for contrastive learning?", "acceptedAnswer": {"@type": "Answer", "text": "Start in the 0.05-0.1 plateau: about 0.05 (scale 20) is common for text embeddings, SimCLR's sweep settled near 0.1, and CLIP learns the temperature initialized at 0.07 with 1/tau clipped at 100. In this tutorial's training sweep, tau from 0.005 to 0.2 was a statistical tie (class Recall@1 0.52-0.53), while tau >= 0.5 collapsed retrieval."}}, {"@type": "Question", "name": "Why do contrastive methods need large batch sizes?", "acceptedAnswer": {"@type": "Answer", "text": "Negatives come from the batch itself, so batch size sets how many candidates each positive must beat and how likely a genuinely hard negative appears in each row. InfoNCE also bounds mutual information by log B minus the loss. But the bound saturates at the similarity gap divided by tau, and in this tutorial's sweep retrieval gains flattened beyond batch 64; CLIP's 32,768 buys hard-negative coverage over far more diverse data."}}, {"@type": "Question", "name": "What does temperature do to the gradient?", "acceptedAnswer": {"@type": "Answer", "text": "Each negative is pushed away in proportion to the probability the model assigns it, divided by tau. At tau 0.05-0.1 with a positive at cosine 0.70 and hardest negative at 0.60, that hardest negative absorbs 97-100% of the negative gradient. Low temperature therefore makes hard-negative quality and false negatives decisive, and punishes a mis-ranked positive far more heavily."}}, {"@type": "Question", "name": "Why can't I compare InfoNCE losses across runs?", "acceptedAnswer": {"@type": "Answer", "text": "The loss scale depends on batch size and temperature: a guessing model scores log B, and the same model quality scored 0.007 at batch 2 and 5.40 at batch 32,768 in this tutorial's measurement. Compare loss divided by log B, positive rank, or a held-out retrieval metric instead."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>InfoNCE from scratch, measured: the temperature knob that trains CLIP, SimCLR, and your retriever</h1>
+<p class="lede">InfoNCE is the loss behind CLIP, SimCLR and most embedding models: pick the true match out of the batch. Build it in NumPy, derive where its gradient goes, and measure its two knobs - temperature concentrates 97-100% of the push on the hardest negative at real-world settings, the batch-size bound saturates, and in training tau from 0.005 to 0.2 ties while tau >= 0.5 collapses.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 22, 2026 · 11 min read</span></span></div><div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> InfoNCE turns a batch of pairs into a multiple-choice exam: softmax the similarities, divided by temperature τ, and score the diagonal. Built and measured here in NumPy: at τ = 0.05–0.1 the hardest negative absorbs 97–100% of the negative gradient; the mutual-information bound from bigger batches saturates at the similarity gap over τ; and training a projection with the loss, τ anywhere from 0.005 to 0.2 tied (class Recall@1 ≈ 0.52–0.53 vs 0.289 raw) while τ ≥ 0.5 collapsed.</div><section class="additional-details" aria-label="Additional details" style="margin:1.5rem 0;padding:1rem 1.25rem;border:1px solid currentColor;opacity:.92"><h2 style="font-size:1.05rem;margin:0 0 .6rem">Additional Details</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>Name:</b> InfoNCE (van den Oord, Li, Vinyals; arXiv:1807.03748) — NT-Xent in SimCLR (arXiv:2002.05709), symmetric form in CLIP (arXiv:2103.00020)</li><li><b>Verified here:</b> pure-NumPy implementation (NumPy 1.26.4); analytic temperature/batch sweeps; hand-derived gradients training a 48x16 projection on 64-class synthetic pairs, 3 seeds per point, held-out class Recall@1</li><li><b>Not exercised:</b> a real encoder (ResNet/Transformer), real image-text or query-passage data, momentum queues or explicit hard-negative mining</li></ul></section></header>
+<figure class="hero-art"><img class="story-image" src="/articles/infonce-contrastive-learning-from-scratch-measured-tutorial/cover.webp" alt="Chart: as temperature falls, the hardest negative absorbs nearly all of the negative gradient, while the loss for a mis-ranked positive climbs steeply"><figcaption>Measured for this tutorial: positive cosine 0.70, negatives 0.60/0.20/0.10/-0.10; dashed line is the mis-ranked case, positive 0.50 vs negative 0.60.</figcaption></figure>
+<div class="article-body">
+<p>Every embedding model you call, every CLIP-style image-text model, and most dense retrievers were trained by the same small loss. It does not ask the model to predict a label. It shows the model a batch of pairs — a query and its passage, an image and its caption, two augmented views of one photo — and asks a multiple-choice question: <em>which of these candidates is the true match?</em> The loss that scores the answer is InfoNCE, introduced by van den Oord, Li and Vinyals in Contrastive Predictive Coding (arXiv:1807.03748, 2018), renamed NT-Xent by SimCLR (Chen et al., arXiv:2002.05709), and run symmetrically at batch size 32,768 by CLIP (Radford et al., arXiv:2103.00020, trained on 400 million image-text pairs).</p>
+<p>InfoNCE has exactly two knobs that matter in practice: the <strong>temperature</strong> τ and the <strong>batch size</strong>, which sets how many negatives each positive must beat. Both are widely cargo-culted — 0.07 because CLIP used it, the biggest batch you can afford because SimCLR did. This tutorial builds the loss from scratch in NumPy, derives where its gradient actually goes, and measures both knobs: first analytically, then by training a real (if small) projection with it. The headline results: temperature controls gradient <em>concentration</em>, not just sharpness; the mutual-information bound that justifies big batches saturates fast; and in training, τ anywhere from 0.005 to 0.2 tied, while τ ≥ 0.5 collapsed — the cliff is on the high side, not the low side.</p>
+<h2 id="what-youll-need">What you'll need</h2>
+<ul>
+<li><strong>Python 3 with NumPy</strong> (measured here on NumPy 1.26.4, Python 3.12). No GPU, no dataset download, no API key.</li>
+<li><strong>One idea:</strong> embeddings are L2-normalized, so a dot product <em>is</em> a cosine similarity, bounded in [−1, 1]. That bound is why temperature exists.</li>
+<li><strong>Cost: $0.</strong> The analytic parts run instantly; the training sweep takes under a minute on a laptop CPU.</li>
+</ul>
+<h2 id="step-1-loss">Step 1 — Write the loss: softmax cross-entropy over candidates</h2>
+<p>Take a batch of B pairs. Encode the left side into vectors <code>a_i</code> and the right side into <code>b_j</code>, normalize both, and form the B×B similarity matrix <code>S = A @ B.T</code>. The diagonal holds the true pairs; every off-diagonal cell is a negative you got for free from the batch. Divide by τ, softmax each row, and take cross-entropy against the diagonal. CLIP also does the same down the columns and averages — the symmetric version below. That is the entire loss:</p>
+<pre><code class="language-python">import numpy as np
+
+def softmax(z):
+    z = z - z.max(-1, keepdims=True)
+    e = np.exp(z)
+    return e / e.sum(-1, keepdims=True)
+
+def infonce(a, b, tau=0.1):
+    """Symmetric InfoNCE: rows a-&gt;b and columns b-&gt;a, diagonal = positives."""
+    a = a / np.linalg.norm(a, axis=1, keepdims=True)
+    b = b / np.linalg.norm(b, axis=1, keepdims=True)
+    logits = a @ b.T / tau
+    p, q = softmax(logits), softmax(logits.T)
+    return -0.5 * (np.mean(np.log(np.diag(p))) + np.mean(np.log(np.diag(q))))</code></pre>
+<p>Two sanity checks pin down what this number means. If the model knows nothing, every candidate is equally likely and the loss is <code>log B</code> — 1.386 for B = 4, 5.545 for B = 256, 10.397 for CLIP's 32,768. Any training loss near <code>log B</code> means the model is guessing, whatever the absolute value looks like. And if the pairs are <em>perfect</em> — each <code>a_i</code> identical to its <code>b_i</code> and orthogonal to everything else — the loss at τ = 1 is still 0.744, because cosines cannot exceed 1 and a softmax over [1, 0, 0, 0] gives the positive only 0.475 of the mass. At τ = 0.1 the same perfect batch scores 0.00014. Temperature is not a refinement; without it, a cosine-based softmax literally cannot express confidence.</p>
+<h2 id="step-2-gradient">Step 2 — Read the gradient: temperature allocates the push</h2>
+<p>Differentiate one row's loss with respect to one similarity and the structure falls out: <code>dL/dS_ij = (p_ij − 1[j=i]) / (B·τ)</code> for the one-directional version. The positive is pulled up with force <code>(1 − p_ii)/τ</code>; each negative is pushed down with force <code>p_ij/τ</code> — in exact proportion to the probability the model currently assigns it. Easy negatives the model already rules out get almost no gradient. The hardest negative, the one nearly tied with the positive, gets almost all of it. Temperature sets how extreme that allocation is.</p>
+<p>Put numbers on it. One query, positive at cosine 0.70, negatives at 0.60, 0.20, 0.10 and −0.10:</p>
+<pre><code class="language-python">s = np.array([0.70, 0.60, 0.20, 0.10, -0.10])   # positive first
+for tau in [0.02, 0.05, 0.07, 0.1, 0.2, 0.5, 1.0]:
+    p = softmax(s / tau)
+    print(f"tau={tau:&lt;5} p_pos={p[0]:.4f} loss={-np.log(p[0]):.4f} "
+          f"hardest_share={p[1]/(1-p[0]):.4f}")</code></pre>
+<pre><code class="language-text">tau=0.02  p_pos=0.9933 loss=0.0067 hardest_share=1.0000
+tau=0.05  p_pos=0.8808 loss=0.1270 hardest_share=0.9996
+tau=0.07  p_pos=0.8060 loss=0.2156 hardest_share=0.9959
+tau=0.1   p_pos=0.7260 loss=0.3202 hardest_share=0.9747
+tau=0.2   p_pos=0.5692 loss=0.5634 hardest_share=0.8015
+tau=0.5   p_pos=0.3718 loss=0.9894 hardest_share=0.4845
+tau=1.0   p_pos=0.2849 loss=1.2555 hardest_share=0.3606</code></pre>
+<p>At the temperatures real systems use — 0.05 is a common text-embedding setting (a scale of 20), CLIP initializes a <em>learned</em> τ at 0.07 and clips 1/τ at 100, SimCLR's sweep settled near 0.1 — the hardest negative absorbs 97–100% of the negative gradient. The other negatives might as well not be in the batch <em>for this query</em>. That is the mechanism behind two practical facts: hard-negative mining works because the loss already spends its budget there, and a <em>false</em> negative — a candidate that actually matches but sits off-diagonal — is maximally damaging at low τ, because it is exactly the candidate the gradient targets.</p>
+<p>The flip side appears when the positive is mis-ranked. Drop the positive to 0.50, below the 0.60 negative, and lowering τ now <em>raises</em> the loss: 1.10 at τ = 0.2, 1.33 at 0.1, 2.13 at 0.05, 5.01 at 0.02. Low temperature does not make training "easier" or "harder" in general — it makes the loss a near-max over negatives, rewarding correct ranking lavishly and punishing a single wrong winner just as lavishly. The cover chart plots both regimes.</p>
+<h2 id="step-3-batch">Step 3 — Batch size is a ceiling, not a virtue</h2>
+<p>Why do contrastive methods chase enormous batches? The original CPC paper shows InfoNCE bounds mutual information between the two views: <code>I ≥ log B − L</code>, under the assumption that negatives are drawn independently from the marginal distribution. A bigger batch raises the ceiling <code>log B</code> on what the loss can certify. SimCLR's abstract states the empirical version: contrastive learning benefits from larger batch sizes and more training steps compared with supervised learning, and its experiments run batch sizes into the thousands.</p>
+<p>But watch what the bound does at fixed model quality. Hold the positive at 0.70, every negative at 0.20, τ = 0.1, and grow B:</p>
+<pre><code class="language-text">B=2      loss=0.0067  log B=0.6931   bound=0.6864
+B=16     loss=0.0963  log B=2.7726   bound=2.6763
+B=64     loss=0.3538  log B=4.1589   bound=3.8051
+B=256    loss=1.0000  log B=5.5452   bound=4.5452
+B=1024   loss=2.0660  log B=6.9315   bound=4.8655
+B=4096   loss=3.3531  log B=8.3178   bound=4.9646
+B=32768  loss=5.4017  log B=10.3972  bound=4.9955</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/infonce-contrastive-learning-from-scratch-measured-tutorial/img2.webp" alt="Line chart: as batch size grows from 2 to 32768, the mutual-information lower bound log B minus loss saturates near 5.0 nats while the InfoNCE loss itself keeps climbing"><figcaption>Measured for this tutorial: positive cosine 0.70, all negatives 0.20, τ = 0.1. The bound's asymptote is (0.70 − 0.20)/0.1 = 5.0 nats.</figcaption></figure>
+<p>The bound saturates at <code>(s_pos − s_neg)/τ = 5.0</code> nats no matter how large B grows, while the loss itself climbs without limit — at B = 32,768 the same model that scored 0.007 at B = 2 scores 5.40, and its positive wins with probability only 0.0045 against 32,767 negatives each individually far behind. Two lessons. First, <strong>never compare InfoNCE losses across batch sizes</strong> (or temperatures): the number is meaningless without B and τ attached. Second, batch size buys <em>harder negatives per step</em> — more chances that one negative lands near the positive and earns gradient — not a better optimum. Once B is large enough that most rows contain a genuinely hard negative, extra batch mostly buys compute. Where that point sits is an empirical question, which is Step 4.</p>
+<h2 id="step-4-train">Step 4 — Train something with it and sweep both knobs</h2>
+<p>Now a learning problem small enough to run in NumPy but structured like the real thing. There are 64 latent classes. Each example is a 48-dimensional vector: a 12-dimensional class signal (class center plus instance noise) buried in 36 dimensions of pure nuisance noise. A positive pair is two independent examples of the same class — shared signal, independent noise, exactly the SimCLR/CLIP setup in miniature. The model is one learned projection <code>W</code> (48×16), trained with symmetric InfoNCE and Adam, gradients derived by hand through the normalization. Note the trap the setup contains: at batch 256 with 64 classes, about 4 other same-class examples sit in each row as <em>false negatives</em> — the loss will push them away, hardest at low τ. Evaluation is held-out class Recall@1: embed 512 fresh queries and a separate 512-item gallery, and check whether each query's nearest neighbor shares its class. Raw inputs score 0.289.</p>
+<pre><code class="language-python">C, DS, DN = 64, 12, 36
+centers = np.random.default_rng(7).normal(size=(C, DS))
+
+def make(n, rng):
+    y = rng.integers(0, C, size=n)
+    def view():
+        sig = centers[y] + 0.8 * rng.normal(size=(n, DS))
+        return np.hstack([sig, rng.normal(size=(n, DN))])
+    return view(), view(), y
+
+def normalize(Y):
+    return Y / np.linalg.norm(Y, axis=1, keepdims=True)
+
+def train(tau, B, steps=200, lr=0.03, seed=0):
+    rng = np.random.default_rng(seed)
+    X1, X2, _ = make(8192, rng)
+    W = rng.normal(scale=0.3, size=(48, 16))
+    m = np.zeros_like(W); v = np.zeros_like(W)
+    for step in range(1, steps + 1):
+        idx = rng.choice(len(X1), size=B, replace=False)
+        x1, x2 = X1[idx], X2[idx]
+        Y1, Y2 = x1 @ W, x2 @ W
+        n1 = np.linalg.norm(Y1, axis=1, keepdims=True)
+        n2 = np.linalg.norm(Y2, axis=1, keepdims=True)
+        Z1, Z2 = Y1 / n1, Y2 / n2
+        logits = Z1 @ Z2.T / tau
+        P, Q = softmax(logits), softmax(logits.T)
+        dS = (((P - np.eye(B)) + (Q - np.eye(B)).T) / (2 * B)) / tau
+        dZ1, dZ2 = dS @ Z2, dS.T @ Z1
+        dY1 = (dZ1 - Z1 * np.sum(dZ1 * Z1, 1, keepdims=True)) / n1
+        dY2 = (dZ2 - Z2 * np.sum(dZ2 * Z2, 1, keepdims=True)) / n2
+        g = x1.T @ dY1 + x2.T @ dY2
+        m = 0.9 * m + 0.1 * g; v = 0.999 * v + 0.001 * g * g
+        W -= lr * (m / (1 - 0.9**step)) / (np.sqrt(v / (1 - 0.999**step)) + 1e-8)
+    A, _, ya = make(512, np.random.default_rng(999))
+    G, _, yg = make(512, np.random.default_rng(555))
+    S = normalize(A @ W) @ normalize(G @ W).T
+    return np.mean(yg[np.argmax(S, 1)] == ya)   # class Recall@1</code></pre>
+<p>Sweep τ at batch 256, three seeds each:</p>
+<pre><code class="language-text">tau=0.005  class R@1 = 0.520 ± 0.010
+tau=0.01   class R@1 = 0.522 ± 0.011
+tau=0.02   class R@1 = 0.521 ± 0.010
+tau=0.05   class R@1 = 0.525 ± 0.008
+tau=0.07   class R@1 = 0.525 ± 0.008
+tau=0.1    class R@1 = 0.529 ± 0.002
+tau=0.2    class R@1 = 0.530 ± 0.008
+tau=0.35   class R@1 = 0.510 ± 0.009
+tau=0.5    class R@1 = 0.480 ± 0.002
+tau=1.0    class R@1 = 0.397 ± 0.010     (raw inputs: 0.289)</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/infonce-contrastive-learning-from-scratch-measured-tutorial/img3.webp" alt="Line chart: held-out class Recall@1 versus training temperature is flat near 0.52-0.53 from tau 0.005 to 0.2, then falls to 0.48 at tau 0.5 and 0.397 at tau 1.0, above the raw-input baseline of 0.289"><figcaption>Measured for this tutorial: 64-class synthetic pairs, batch 256, 200 Adam steps, 3 seeds per point, error bars ±1 std.</figcaption></figure>
+<p>Read that carefully, because it contradicts the usual intuition twice. First, there is no sharp optimum to find: τ from 0.005 to 0.2 — a 40× range — is a statistical tie, false negatives and all. Adam deserves part of the credit: it rescales gradients per-coordinate, which absorbs much of the 1/τ gradient-magnitude change, leaving only the <em>allocation</em> effect of Step 2, and allocation among negatives matters less here than folklore suggests. Second, the failure mode is at <em>high</em> τ. At τ = 0.5–1.0 the softmax is too flat to separate a 0.53-cosine same-class pair from the pack — the Step 1 ceiling problem — and Recall@1 falls toward the raw baseline even though mean same-class cosine actually <em>rises</em> (0.61 at τ = 1.0 versus 0.54 at τ = 0.05): everything aligns, nothing discriminates. Alignment without uniformity is collapse with good manners.</p>
+<p>Batch size, at τ = 0.05, tells the complementary story: B = 16 scores 0.474, B = 32 scores 0.484, B = 64 reaches 0.523, and 128–512 all sit at 0.50–0.53 with no trend. The gain is real but it is a threshold, not a slope — you need enough negatives per row that hard ones show up regularly (here, roughly B ≥ 64, one per class), and beyond that the Step 3 saturation takes over. CLIP's 32,768 and SimCLR's thousands are buying hard-negative coverage over far more diverse data than 64 classes, plus the optimization benefits of large-batch training; they are not evidence that your retriever fine-tune needs a five-figure batch.</p>
+<h2 id="step-5-practice">Step 5 — Which settings should you actually use?</h2>
+<ul>
+<li><strong>Fine-tuning an embedding/retrieval model:</strong> start at τ = 0.05 (scale 20) with the largest batch that fits comfortably, but expect a plateau — if results move when you change τ between 0.02 and 0.1, suspect your negatives or learning rate, not the temperature. Spend effort on hard negatives and false-negative filtering (near-duplicates in-batch) instead; Step 2 shows the gradient already concentrates there.</li>
+<li><strong>Training a CLIP-style dual encoder:</strong> make τ learnable, initialized at 0.07, with 1/τ clipped (CLIP clips at 100) so it cannot collapse toward zero and turn every mis-ranked pair into a loss explosion. Let the model find its plateau.</li>
+<li><strong>Self-supervised views (SimCLR-style):</strong> τ ≈ 0.1 with normalized embeddings, and budget for batch size and training length — the SimCLR paper's central empirical finding is that this objective is hungrier for both than supervised training. Augmentation composition matters more than either knob.</li>
+<li><strong>Small data or small batch:</strong> if B is under ~64, in-batch negatives are probably too easy; add explicit hard negatives per query or a memory queue rather than lowering τ to compensate — lowering τ only concentrates gradient on the hardest of an easy set.</li>
+<li><strong>Debugging:</strong> log <code>loss / log B</code>, the positive's mean rank, and mean same-pair cosine separately. Loss near <code>log B</code> means guessing; high alignment with poor retrieval means τ too high or negatives too easy; loss spiking on a few rows means false negatives at low τ.</li>
+</ul>
+<h2 id="takeaway">The takeaway</h2>
+<p>InfoNCE is a multiple-choice exam the model sets for itself from its own batch. Temperature decides how the grading concentrates: at the values real systems use, essentially all of the negative gradient lands on the single hardest negative, which is why hard-negative quality and false negatives dominate outcomes while the exact τ — across a 40× range in our training sweep — barely matters. Batch size raises the ceiling on what the loss can certify, but the mutual-information bound saturates at the similarity gap divided by τ, and measured retrieval gains flattened once each row reliably contained a hard negative. Set τ in the 0.05–0.1 plateau (or learn it, CLIP-style), size the batch for hard-negative coverage rather than bragging rights, and spend the effort you saved on the pairs themselves. The loss was never the hard part; the exam questions are.</p>
+</div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/fine-tune-embeddings-domain-retrieval/"><span class="chip">Tutorials</span><h3>Fine-tune embeddings for your domain: contrastive training that measurably improves retrieval</h3><div class="meta">September 25, 2026 · 12 min read</div></a><a class="rel-card" href="/articles/binary-quantization-embeddings-32x-smaller-measured-tutorial/"><span class="chip">Tutorials</span><h3>One bit per dimension: binary quantization for embeddings, measured end to end</h3><div class="meta">December 14, 2026 · 14 min read</div></a><a class="rel-card" href="/articles/matryoshka-embeddings-truncation-measured-tutorial/"><span class="chip">Tutorials</span><h3>Shrink your embeddings 6x: Matryoshka truncation with nomic-embed-text-v1.5, measured end to end</h3><div class="meta">December 12, 2026 · 11 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>What is InfoNCE?</h3><p>InfoNCE is a contrastive loss introduced by van den Oord, Li and Vinyals in Contrastive Predictive Coding (arXiv:1807.03748, 2018). Given a batch of pairs, it softmaxes the similarity of each item to every candidate in the batch, divided by a temperature, and takes cross-entropy against the true match on the diagonal. SimCLR calls the same form NT-Xent; CLIP applies it symmetrically in both directions.</p><h3>What temperature should I use for contrastive learning?</h3><p>Start in the 0.05-0.1 plateau: about 0.05 (scale 20) is common for text embeddings, SimCLR&#x27;s sweep settled near 0.1, and CLIP learns the temperature initialized at 0.07 with 1/tau clipped at 100. In this tutorial&#x27;s training sweep, tau from 0.005 to 0.2 was a statistical tie (class Recall@1 0.52-0.53), while tau &gt;= 0.5 collapsed retrieval.</p><h3>Why do contrastive methods need large batch sizes?</h3><p>Negatives come from the batch itself, so batch size sets how many candidates each positive must beat and how likely a genuinely hard negative appears in each row. InfoNCE also bounds mutual information by log B minus the loss. But the bound saturates at the similarity gap divided by tau, and in this tutorial&#x27;s sweep retrieval gains flattened beyond batch 64; CLIP&#x27;s 32,768 buys hard-negative coverage over far more diverse data.</p><h3>What does temperature do to the gradient?</h3><p>Each negative is pushed away in proportion to the probability the model assigns it, divided by tau. At tau 0.05-0.1 with a positive at cosine 0.70 and hardest negative at 0.60, that hardest negative absorbs 97-100% of the negative gradient. Low temperature therefore makes hard-negative quality and false negatives decisive, and punishes a mis-ranked positive far more heavily.</p><h3>Why can't I compare InfoNCE losses across runs?</h3><p>The loss scale depends on batch size and temperature: a guessing model scores log B, and the same model quality scored 0.007 at batch 2 and 5.40 at batch 32,768 in this tutorial&#x27;s measurement. Compare loss divided by log B, positive rank, or a held-out retrieval metric instead.</p></section><section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li>van den Oord, Li, Vinyals — Representation Learning with Contrastive Predictive Coding (arXiv:1807.03748): InfoNCE definition and the mutual-information lower bound. <a href="https://arxiv.org/abs/1807.03748" rel="nofollow">arxiv.org</a></li><li>Chen, Kornblith, Norouzi, Hinton — A Simple Framework for Contrastive Learning of Visual Representations (arXiv:2002.05709): SimCLR, NT-Xent, larger batches and more training steps than supervised learning. <a href="https://arxiv.org/abs/2002.05709" rel="nofollow">arxiv.org</a></li><li>Radford et al. — Learning Transferable Visual Models From Natural Language Supervision (arXiv:2103.00020): CLIP, symmetric contrastive loss over 400 million image-text pairs, batch 32,768, learned temperature initialized at 0.07. <a href="https://arxiv.org/abs/2103.00020" rel="nofollow">arxiv.org</a></li><li>All measurements in this tutorial are from its own NumPy run (NumPy 1.26.4), reproduced in the code blocks above.</li></ul></section></article>
+</div></main>
+
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
