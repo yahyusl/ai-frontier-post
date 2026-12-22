@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>GPTQ from scratch, measured: quantize one column, let the rest absorb the error — AI Frontier Post</title>
+<meta name="description" content="Every 4-bit model you download was probably quantized with GPTQ or a descendant. Build it in pure NumPy: Hessian error compensation cuts held-out layer-output error by about a third versus round-to-nearest at 2-4 bits, while making the weights themselves 4x less accurate - and it doubles the error when calibration data lies.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/gptq-hessian-error-compensation-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="GPTQ from scratch, measured: quantize one column, let the rest absorb the error">
+<meta property="og:description" content="Every 4-bit model you download was probably quantized with GPTQ or a descendant. Build it in pure NumPy: Hessian error compensation cuts held-out layer-output error by about a third versus round-to-nearest at 2-4 bits, while making the weights themselves 4x less accurate - and it doubles the error when calibration data lies.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/gptq-hessian-error-compensation-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/gptq-hessian-error-compensation-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-22">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "GPTQ from scratch, measured: quantize one column, let the rest absorb the error", "description": "Every 4-bit model you download was probably quantized with GPTQ or a descendant. Build it in pure NumPy: Hessian error compensation cuts held-out layer-output error by about a third versus round-to-nearest at 2-4 bits, while making the weights themselves 4x less accurate - and it doubles the error when calibration data lies.", "datePublished": "2026-12-22", "dateModified": "2026-12-22", "author": {"@type": "Person", "name": "Sofia Almeida"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/gptq-hessian-error-compensation-from-scratch-measured-tutorial/", "image": "https://aifrontierpost.com/articles/gptq-hessian-error-compensation-from-scratch-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is Tern?", "acceptedAnswer": {"@type": "Answer", "text": "Tern (stencil-hq/tern, 2,588 stars on Dec 21, 2026 after gaining 933 that day) is an MIT-licensed multiplexing terminal from Stencil Labs, written in Rust on a native UI stack with no bundled Chromium. Panes run in a session daemon, so they survive the window and can be driven from desktop, phone, browser, or scripts."}}, {"@type": "Question", "name": "How do I install Tern?", "acceptedAnswer": {"@type": "Answer", "text": "On macOS and Linux run curl -fsSL https://stencil.so/tern.sh | sh; on Windows run irm https://stencil.so/tern.ps1 | iex in PowerShell. The installer verifies the download against a signed manifest. The Linux build measured here was a 127 MB download and a 368 MB binary; tern --version printed tern 1.0.1 (5803524)."}}, {"@type": "Question", "name": "Can I script Tern without opening a window?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Start the daemon with tern daemon --login, then use tern new session, tern run, tern split, tern capture, and tern wait — all with --json output. This tutorial verified the full loop headless on Linux, including wait propagating a pane program's exit code 7 as its own status."}}, {"@type": "Question", "name": "Does Tern need an account or API key?", "acceptedAnswer": {"@type": "Answer", "text": "No. Installing and updating need no account or waitlist since 1.0, and the terminal itself needs no key. Agent blocks use the sign-ins of the agents they host, such as Claude Code or Codex."}}, {"@type": "Question", "name": "What happens when I kill a session?", "acceptedAnswer": {"@type": "Answer", "text": "tern kill session ends the session's panes but leaves an empty session shell in tern ls output, with an empty tabs list. tern daemon stop then stops the daemon cleanly once no programs are running."}}]}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is GPTQ?", "acceptedAnswer": {"@type": "Answer", "text": "GPTQ (Frantar et al., arXiv:2210.17323, ICLR 2023) is a one-shot post-training quantization method that compresses model weights to 3 or 4 bits using approximate second-order (Hessian) information from calibration data. The paper reports quantizing 175-billion-parameter models in roughly four GPU hours with negligible accuracy loss versus FP16."}}, {"@type": "Question", "name": "How does GPTQ differ from round-to-nearest quantization?", "acceptedAnswer": {"@type": "Answer", "text": "Round-to-nearest snaps each weight independently to the nearest grid value and never looks at the model's inputs. GPTQ quantizes one column at a time and, after each column, adjusts the still-unquantized columns to compensate for the rounding error, using the inverse Hessian H = 2XX^T built from calibration inputs X. In this tutorial's measurement that cut held-out output error by about 31% at 3 bits while making weight MSE nearly 4x worse."}}, {"@type": "Question", "name": "What calibration data does GPTQ need?", "acceptedAnswer": {"@type": "Answer", "text": "Representative inputs for each layer, recorded by running data through the original model. The paper used 128 random 2,048-token segments of C4 text, about 262,000 input vectors per layer. Here, GPTQ with only 64 calibration inputs was worse than round-to-nearest; it crossed over around 128-256 inputs and kept improving to 4,096."}}, {"@type": "Question", "name": "What do group size and act-order mean in a GPTQ checkpoint?", "acceptedAnswer": {"@type": "Answer", "text": "Group size is how many consecutive weights share one quantization scale and minimum - 128 is typical; smaller groups are more accurate but add metadata overhead. Act-order means columns are quantized in descending order of activation magnitude so high-impact channels are quantized while the most columns remain to absorb their error. Both improved accuracy in this tutorial's measurements."}}, {"@type": "Question", "name": "Can GPTQ make a model worse?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, if deployment inputs differ sharply from calibration inputs. The compensation is tuned to calibration correlations; in this tutorial's stress test, evaluating 3-bit GPTQ weights on isotropic inputs or with channel scales permuted roughly doubled output error versus round-to-nearest (about 42% and 40% against about 21% and 20%). Calibrate and evaluate on data resembling your workload."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>GPTQ from scratch, measured: quantize one column, let the rest absorb the error</h1>
+<p class="lede">Every 4-bit model you download was probably quantized with GPTQ or a descendant. Build it in pure NumPy: Hessian error compensation cuts held-out layer-output error by about a third versus round-to-nearest at 2-4 bits, while making the weights themselves 4x less accurate - and it doubles the error when calibration data lies.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 22, 2026 · 11 min read</span></span></div><div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> GPTQ quantizes one weight column at a time and uses the inverse Hessian of calibration inputs to push each rounding error into the columns not yet quantized. Built from scratch in NumPy here, it cuts held-out layer-output error by about 31% versus round-to-nearest at 3 bits (19.82% to 13.69%) while its weights are nearly 4x farther from the originals - and it roughly doubles the error when test inputs do not match calibration.</div><section class="additional-details" aria-label="Additional details" style="margin:1.5rem 0;padding:1rem 1.25rem;border:1px solid currentColor;opacity:.92"><h2 style="font-size:1.05rem;margin:0 0 .6rem">Additional Details</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>Name:</b> GPTQ (Frantar, Ashkboos, Hoefler, Alistarh; arXiv:2210.17323, ICLR 2023)</li><li><b>Verified here:</b> pure-NumPy implementation (NumPy 1.26.4), one 64x256 layer, group 128, damping 1%, 4,096 calibration + 4,096 held-out inputs; bit-width, group-size, damping, calibration-size and distribution-shift sweeps; Cholesky update checked against brute-force Hessian re-inversion</li><li><b>Not exercised:</b> a real LLM checkpoint, packed 4-bit kernels, block-batched updates, AWQ comparison</li></ul></section></header>
+<figure class="hero-art"><img class="story-image" src="/articles/gptq-hessian-error-compensation-from-scratch-measured-tutorial/cover.webp" alt="Bar chart: held-out layer-output error for round-to-nearest, GPTQ and GPTQ with act-order at 2, 3, 4 and 8 bits; GPTQ is about a third lower at every width"><figcaption>Measured for this tutorial: one 64x256 layer, group 128, 4,096 calibration and 4,096 held-out inputs, seed 7.</figcaption></figure>
+<div class="article-body">
+<p>Download a 4-bit version of a large open model and you are almost certainly running the output of GPTQ or one of its descendants. The method, from Frantar, Ashkboos, Hoefler and Alistarh (arXiv:2210.17323, ICLR 2023), was the first to make one-shot post-training quantization work at the scale that matters: the paper reports quantizing 175-billion-parameter models to 3 or 4 bits per weight in roughly four GPU hours, with negligible accuracy loss against the FP16 baseline, where plain round-to-nearest (RTN) collapses. Four bits is the difference between a 70B model needing about 140 GB in FP16 and about 35 GB of packed weights - the difference between a data-centre rack and a workstation.</p>
+<p>The surprising part is <em>how</em> it wins. GPTQ does not find weights closer to the originals. In the experiment below its quantized weights are roughly <strong>four times farther</strong> from the originals, measured by weight MSE, than RTN's - yet the layer's <em>output</em> is about a third more accurate on held-out inputs. This tutorial builds the whole algorithm in pure NumPy, measures exactly where the win comes from, and then breaks it on purpose: feed it calibration data that does not match deployment and the same compensation that saved you doubles your error.</p>
+<h2 id="what-youll-need">What you'll need</h2>
+<ul>
+<li><strong>Python 3 with NumPy</strong> (measured here on NumPy 1.26.4). No GPU, no model download, no API key: one synthetic linear layer is enough to see every effect, because GPTQ is a per-layer algorithm.</li>
+<li><strong>Linear algebra you can hold in your head:</strong> a weight matrix <code>W</code> of shape (out, in), inputs <code>X</code> of shape (in, samples), output <code>W @ X</code>. That is the whole setting.</li>
+<li><strong>Cost: $0.</strong> The full script runs in seconds on a laptop CPU.</li>
+</ul>
+<h2 id="step-1-objective">Step 1 — Quantize the output, not the weights</h2>
+<p>RTN treats each weight independently: snap it to the nearest representable value and move on. That minimizes weight error, but nobody consumes weights - the next layer consumes <code>W @ X</code>. GPTQ instead solves, layer by layer, the reconstruction problem <code>min ||W X - Q X||</code> over quantized <code>Q</code>, where <code>X</code> is a small set of <em>calibration</em> inputs recorded by running representative data through the original model. The paper used 128 random 2,048-token segments of C4 text - about 262,000 input vectors per layer.</p>
+<p>Because the objective is quadratic in the weights, its curvature is exact and constant: the Hessian is <code>H = 2 X X^T</code>. That one matrix encodes everything GPTQ needs to know about the inputs - which channels are large, which move together, which barely matter. If two input channels are strongly correlated, an error made quantizing one column of <code>W</code> can be cancelled by nudging the other column. RTN never looks at <code>X</code> at all, so it cannot know this. GPTQ's entire trick is to spend that knowledge.</p>
+<h2 id="step-2-rtn">Step 2 — Build the round-to-nearest baseline</h2>
+<p>Real GPTQ checkpoints use <em>group</em> quantization: along each row, every group of (typically) 128 consecutive weights shares one scale and minimum, so a 4-bit weight is stored as a 4-bit code plus 1/128th of the group's metadata. Smaller groups track local weight ranges better at slightly higher overhead. Here is RTN with asymmetric groups - the baseline everything else must beat:</p>
+<pre><code class="language-python">import numpy as np
+
+def quantize_groups(W, bits, group):
+    """Round-to-nearest, asymmetric, one scale+min per row per group."""
+    if group == -1: group = W.shape[1]
+    Q = np.empty_like(W, dtype=float)
+    for s in range(0, W.shape[1], group):
+        blk = W[:, s:s+group]
+        mn = blk.min(1, keepdims=True); mx = blk.max(1, keepdims=True)
+        scale = (mx - mn) / (2**bits - 1); scale[scale == 0] = 1.0
+        Q[:, s:s+group] = np.clip(np.round((blk-mn)/scale), 0, 2**bits-1)*scale + mn
+    return Q</code></pre>
+<p>Note what is absent: <code>X</code>. The function signature tells you RTN's blind spot.</p>
+<h2 id="step-3-gptq">Step 3 — Add Hessian error compensation</h2>
+<p>GPTQ quantizes columns left to right. After snapping column <code>i</code> to the grid, it computes the rounding error and pushes a correction into every column not yet quantized, weighted by the inverse Hessian: columns whose inputs correlate with column <code>i</code>'s input absorb more of the error. Doing this naively - inverting the remaining Hessian after every column - is the older Optimal Brain Quantization (OBQ) approach, which the paper estimates would take at least six months for a 175B model. GPTQ's contribution is making it fast: quantize all rows in the same column order so they share one set of updates, batch the corrections in blocks of 128 columns, and read every needed update from a single Cholesky factorization of <code>H^-1</code> computed up front, with damping (the paper adds 1% of the mean diagonal to <code>H</code>) for numerical stability. The teaching version below keeps the shared order and the Cholesky factor, and drops the block batching, which changes speed, not results:</p>
+<pre><code class="language-python">def gptq(W, X, bits, group=128, damp=0.01, act_order=False):
+    """GPTQ: quantize columns left-to-right; after each column, push its
+    rounding error into the still-unquantized columns via H^-1's Cholesky."""
+    W = W.copy().astype(float)
+    if act_order:  # quantize high-activation channels first (paper's heuristic)
+        perm = np.argsort(-np.sum(X*X, axis=1)); W, X = W[:, perm], X[perm]
+    else:
+        perm = np.arange(W.shape[1])
+    if group == -1: group = W.shape[1]
+    params = []  # group scales fixed from the original weights (fair vs RTN)
+    for s in range(0, W.shape[1], group):
+        blk = W[:, s:s+group]; mn, mx = blk.min(1), blk.max(1)
+        params.append((mn, (mx-mn)/(2**bits-1)))
+    H = 2.0 * X @ X.T
+    H[np.diag_indices_from(H)] += damp * np.mean(np.diag(H))
+    U = np.linalg.cholesky(np.linalg.inv(H)).T   # upper: H^-1 = U^T U
+    Q = np.zeros_like(W)
+    for i in range(W.shape[1]):
+        mn, scale = params[i//group]
+        q = np.clip(np.round((W[:, i]-mn)/scale), 0, 2**bits-1)*scale + mn
+        Q[:, i] = q
+        if i + 1 &lt; W.shape[1]:
+            err = (W[:, i] - q) / U[i, i]
+            W[:, i+1:] -= np.outer(err, U[i, i+1:])
+    if act_order:
+        Q = Q[:, np.argsort(perm)]
+    return Q
+
+def rel_out_err(W, Q, X):
+    return np.linalg.norm(W@X - Q@X) / np.linalg.norm(W@X)</code></pre>
+<p>Two details to check in the code. First, <code>U</code> is the upper Cholesky factor of <code>H^-1</code>, so <code>H^-1 = U^T U</code>; row <code>i</code> of <code>U</code> is exactly the compensation direction for column <code>i</code>, and dividing by <code>U[i, i]</code> scales the error correctly. (Verified here: on a small layer this Cholesky version reproduces a brute-force implementation that re-inverts the remaining Hessian after every column, to the last bit.) Second, group scales are fixed from the original weights before compensation starts, so RTN and GPTQ use identical grids - the comparison isolates compensation alone. Production implementations may recompute a group's scale when they reach it; that is a second-order refinement, not the source of the win.</p>
+<p>The optional <code>act_order</code> flag is a later refinement used by common GPTQ implementations: permute columns so high-activation channels (large diagonal of <code>H</code>) are quantized first, while the most columns remain available to absorb their errors, then permute back.</p>
+<h2 id="step-4-measure">Step 4 — Measure on held-out inputs</h2>
+<p>Now the experiment. One layer, <code>W</code> of shape 64x256. Inputs are built to resemble real activations rather than white noise: channel scales are lognormal with eight outlier channels six times larger again, and a rank-64 factor structure makes channels correlated - the redundancy GPTQ exploits. Calibration and test inputs are separate draws from the same distribution, 4,096 each, and the metric is relative output error on the held-out set:</p>
+<pre><code class="language-python">if __name__ == "__main__":
+    rng = np.random.default_rng(7)
+    d_out, d_in, rank = 64, 256, 64
+    W = rng.normal(0, 0.08, (d_out, d_in))
+    scales = np.exp(rng.normal(0, 1.0, d_in)); scales[:8] *= 6   # outlier channels
+    A = rng.normal(size=(d_in, rank)) / np.sqrt(rank)
+    def make_X(n, scales=scales):
+        Z = rng.normal(size=(rank, n)); E = rng.normal(size=(d_in, n))
+        return (0.85*(A@Z) + np.sqrt(1-0.85**2)*E) * scales[:, None]
+    X, Xt = make_X(4096), make_X(4096)   # calibration / held-out
+    for bits in (2, 3, 4, 8):
+        r, g = quantize_groups(W, bits, 128), gptq(W, X, bits)
+        ga = gptq(W, X, bits, act_order=True)
+        print(f"{bits}-bit  RTN {rel_out_err(W,r,Xt):6.2%}  GPTQ {rel_out_err(W,g,Xt):6.2%}  "
+              f"GPTQ+act {rel_out_err(W,ga,Xt):6.2%}  weight-MSE RTN {np.mean((W-r)**2):.2e} GPTQ {np.mean((W-g)**2):.2e}")
+    for group in (-1, 128, 64, 32):
+        print(f"group {group:4d}  RTN {rel_out_err(W,quantize_groups(W,3,group),Xt):6.2%}  GPTQ {rel_out_err(W,gptq(W,X,3,group),Xt):6.2%}")
+    for damp in (0.0, 1e-4, 1e-3, 0.01, 0.05, 0.1, 0.5):
+        try: print(f"damp {damp:&lt;7g} GPTQ {rel_out_err(W,gptq(W,X,3,128,damp),Xt):6.2%}")
+        except np.linalg.LinAlgError as e: print(f"damp {damp:&lt;7g} FAILED {e}")
+    Xi = rng.normal(size=(d_in, 4096))
+    Xp = make_X(4096, scales=rng.permutation(scales))
+    for name, Xx in (("matched", Xt), ("isotropic", Xi), ("permuted scales", Xp)):
+        print(f"test={name:16s} RTN {rel_out_err(W,quantize_groups(W,3,128),Xx):6.2%}  GPTQ {rel_out_err(W,gptq(W,X,3),Xx):6.2%}")
+    for n in (64, 128, 256, 512, 1024, 4096):
+        print(f"calibration {n:5d}  GPTQ {rel_out_err(W,gptq(W,X[:,:n],3),Xt):6.2%}")</code></pre>
+<p>Running it prints (group 128 throughout, damping 1%):</p>
+<pre><code class="language-text">2-bit  RTN 47.20%  GPTQ 32.84%  GPTQ+act 31.61%  weight-MSE RTN 1.59e-03 GPTQ 5.88e-03
+3-bit  RTN 19.82%  GPTQ 13.69%  GPTQ+act 12.90%  weight-MSE RTN 2.86e-04 GPTQ 1.12e-03
+4-bit  RTN  8.92%  GPTQ  6.14%  GPTQ+act  5.99%  weight-MSE RTN 6.24e-05 GPTQ 2.35e-04
+8-bit  RTN  0.54%  GPTQ  0.37%  GPTQ+act  0.36%  weight-MSE RTN 2.14e-07 GPTQ 8.21e-07</code></pre>
+<p>Read the 3-bit row slowly, because it is the whole paper in one line. Output error falls from 19.82% to 13.69% - a 31% relative reduction - while weight MSE <em>rises</em> from 2.86e-04 to 1.12e-03, nearly 4x worse. GPTQ deliberately moves unquantized weights away from their original values so that the errors cancel in the output. Any evaluation that scores a quantized checkpoint by weight distance will rank it below RTN and be wrong about the thing that matters. The relative gain is consistent across bit-widths (about 30% at 2, 3 and 4 bits), and act-order adds a further small, consistent improvement - at 3 bits, 13.69% down to 12.90%.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/gptq-hessian-error-compensation-from-scratch-measured-tutorial/img2.webp" alt="Two charts: GPTQ held-out error falls as calibration inputs grow from 64 to 4096, crossing round-to-nearest near 128; and smaller quantization groups lower error for both methods at 3 bits"><figcaption>Measured for this tutorial: one 64x256 layer, 3-bit, group 128 unless varied. Calibration and held-out inputs are separate draws from the same distribution.</figcaption></figure>
+<h2 id="step-5-knobs">Step 5 — The knobs that matter: calibration, groups, damping</h2>
+<p><strong>Calibration size.</strong> With only 64 calibration inputs GPTQ is <em>worse</em> than RTN (22.51% vs 19.82%): the estimated Hessian is too noisy to trust. It crosses RTN around 128-256 inputs and keeps improving to 13.69% at 4,096, still not fully saturated. This is why the paper's 262,000 calibration vectors per layer are not extravagance - the Hessian has <code>d_in^2</code> entries to estimate, and compensation is only as good as that estimate.</p>
+<p><strong>Group size.</strong> At 3 bits, shrinking groups from none (256) to 128, 64 and 32 takes RTN from 22.01% to 19.82%, 17.63% and 15.57%, and GPTQ from 15.39% to 13.69%, 12.29% and 10.96%. The two improvements stack: groups give a finer grid, compensation spends it better. The cost is metadata - with a scale and minimum stored per group, group 128 adds roughly a quarter of a bit per weight, group 32 about a full bit. Group 128 at 4 bits is the usual sweet spot in published checkpoints for exactly this reason.</p>
+<p><strong>Damping.</strong> Sweeping the damping fraction at 3 bits gives 13.63% at 0, 13.58% at 0.001, 13.69% at the paper's 0.01, then degrading to 15.97% at 0.5. On this well-conditioned synthetic layer damping barely matters and slightly hurts; its real job is insurance. In a 175B model some layer's Hessian will be near-singular, and without damping the Cholesky factorization - and the run - dies. Keep the 1%.</p>
+<h2 id="step-6-break">Step 6 — Break it: calibration that lies</h2>
+<p>GPTQ's compensation is tuned to the calibration distribution, so the honest stress test is distribution shift. Take the same 3-bit GPTQ weights and evaluate on inputs GPTQ never saw the likes of:</p>
+<pre><code class="language-text">test=matched          RTN 19.82%  GPTQ 13.69%
+test=isotropic        RTN 21.19%  GPTQ 41.97%
+test=permuted scales  RTN 19.86%  GPTQ 40.01%</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/gptq-hessian-error-compensation-from-scratch-measured-tutorial/img3.webp" alt="Bar chart: at 3 bits GPTQ beats round-to-nearest 13.7% to 19.8% on matched held-out inputs, but loses 42.0% to 21.2% on isotropic inputs and 40.0% to 19.9% when channel scales are permuted"><figcaption>Measured for this tutorial: identical quantized weights, three test distributions. RTN is indifferent to the shift; GPTQ's compensation becomes anti-compensation.</figcaption></figure>
+<p>RTN barely notices the shift - it never used the calibration data. GPTQ's error <em>doubles</em>: the nudges that cancelled errors under the calibration correlations now amplify them. Real deployments rarely shift this violently - activations from code, chat and prose are cousins, not strangers - but the direction is real, and it is the practical argument for calibrating on data that resembles your actual traffic, and for evaluating a quantized checkpoint on your own workload rather than trusting a generic perplexity number. A GPTQ model is, in a precise sense, fitted to its calibration set.</p>
+<h2 id="which-approach">Which approach should you use?</h2>
+<ul>
+<li><strong>Downloading a pre-quantized checkpoint:</strong> prefer GPTQ (or AWQ, which protects salient channels by scaling instead of compensating) at 4 bits, group 128, act-order if offered. Check what it was calibrated on if your workload is unusual - a code model calibrated on generic web text is the mismatch case above, in milder form.</li>
+<li><strong>Quantizing your own fine-tune:</strong> use a maintained implementation rather than this teaching code - it will add block-batched updates, act-order, and packed kernels so the 4-bit weights actually run faster instead of being dequantized back to FP16. Calibrate on representative prompts, in the hundreds of thousands of tokens, not dozens.</li>
+<li><strong>8-bit:</strong> RTN is usually fine (0.54% vs 0.37% here) and calibration-free; GPTQ's edge matters most exactly where memory pressure forces 4 bits or below.</li>
+<li><strong>Evaluating:</strong> never score by weight distance. Score by output error or task quality on held-out data from your distribution.</li>
+</ul>
+<h2 id="takeaway">The takeaway</h2>
+<p>GPTQ works because it optimizes the quantity that matters - layer output on real inputs - and because correlated activations give it somewhere to hide rounding error: quantize one column, let the rest absorb the damage, guided by the inverse Hessian's Cholesky factor. Measured here, that is a consistent ~30% output-error reduction at 2-4 bits, bought with weights that are ~4x farther from the originals, and it is a bet on calibration data that pays only when deployment resembles calibration. Understand those three facts and you understand every GPTQ checkpoint you will ever download.</p>
+</div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/lora-low-rank-adaptation-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Freeze the model, train two thin matrices: LoRA from scratch, measured</h3><div class="meta">December 20, 2026 · 10 min read</div></a><a class="rel-card" href="/articles/binary-quantization-embeddings-32x-smaller-measured-tutorial/"><span class="chip">Tutorials</span><h3>One bit per dimension: binary quantization for embeddings, measured end to end</h3><div class="meta">December 14, 2026 · 14 min read</div></a><a class="rel-card" href="/articles/product-quantization-embeddings-32x-smaller-measured-tutorial/"><span class="chip">Tutorials</span><h3>Shrink your embedding index 32x: product quantization from scratch, measured end to end</h3><div class="meta">December 13, 2026 · 13 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>What is GPTQ?</h3><p>GPTQ (Frantar et al., arXiv:2210.17323, ICLR 2023) is a one-shot post-training quantization method that compresses model weights to 3 or 4 bits using approximate second-order (Hessian) information from calibration data. The paper reports quantizing 175-billion-parameter models in roughly four GPU hours with negligible accuracy loss versus FP16.</p><h3>How does GPTQ differ from round-to-nearest quantization?</h3><p>Round-to-nearest snaps each weight independently to the nearest grid value and never looks at the model&#x27;s inputs. GPTQ quantizes one column at a time and, after each column, adjusts the still-unquantized columns to compensate for the rounding error, using the inverse Hessian H = 2XX^T built from calibration inputs X. In this tutorial&#x27;s measurement that cut held-out output error by about 31% at 3 bits while making weight MSE nearly 4x worse.</p><h3>What calibration data does GPTQ need?</h3><p>Representative inputs for each layer, recorded by running data through the original model. The paper used 128 random 2,048-token segments of C4 text, about 262,000 input vectors per layer. Here, GPTQ with only 64 calibration inputs was worse than round-to-nearest; it crossed over around 128-256 inputs and kept improving to 4,096.</p><h3>What do group size and act-order mean in a GPTQ checkpoint?</h3><p>Group size is how many consecutive weights share one quantization scale and minimum - 128 is typical; smaller groups are more accurate but add metadata overhead. Act-order means columns are quantized in descending order of activation magnitude so high-impact channels are quantized while the most columns remain to absorb their error. Both improved accuracy in this tutorial&#x27;s measurements.</p><h3>Can GPTQ make a model worse?</h3><p>Yes, if deployment inputs differ sharply from calibration inputs. The compensation is tuned to calibration correlations; in this tutorial&#x27;s stress test, evaluating 3-bit GPTQ weights on isotropic inputs or with channel scales permuted roughly doubled output error versus round-to-nearest (about 42% and 40% against about 21% and 20%). Calibrate and evaluate on data resembling your workload.</p></section><section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li>Frantar, Ashkboos, Hoefler, Alistarh — GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers (arXiv:2210.17323, ICLR 2023): 175B models to 3-4 bits in roughly four GPU hours, 128x2,048-token C4 calibration, 1% diagonal damping, OBQ comparison. <a href="https://arxiv.org/abs/2210.17323" rel="nofollow">arxiv.org</a></li><li>All measurements in this tutorial are from its own NumPy run (seed 7), reproduced in the code blocks above.</li></ul></section></article>
+</div></main>
+
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
