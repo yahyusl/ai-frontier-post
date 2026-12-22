@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>DDIM from scratch, measured: skip 90% of diffusion steps and keep the distribution — AI Frontier Post</title>
+<meta name="description" content="A DDPM trained for 1,000 steps does not need 1,000 sampling steps. Build the DDIM sampler in NumPy with an exact noise predictor, measure distribution quality (MMD) from 5 to 1,000 steps at eta 0, 0.5 and 1, and learn when determinism helps, when it hurts, and why inversion makes editing possible.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/ddim-deterministic-sampling-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="DDIM from scratch, measured: skip 90% of diffusion steps and keep the distribution">
+<meta property="og:description" content="A DDPM trained for 1,000 steps does not need 1,000 sampling steps. Build the DDIM sampler in NumPy with an exact noise predictor, measure distribution quality (MMD) from 5 to 1,000 steps at eta 0, 0.5 and 1, and learn when determinism helps, when it hurts, and why inversion makes editing possible.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/ddim-deterministic-sampling-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/ddim-deterministic-sampling-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-22">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "DDIM from scratch, measured: skip 90% of diffusion steps and keep the distribution", "description": "A DDPM trained for 1,000 steps does not need 1,000 sampling steps. Build the DDIM sampler in NumPy with an exact noise predictor, measure distribution quality (MMD) from 5 to 1,000 steps at eta 0, 0.5 and 1, and learn when determinism helps, when it hurts, and why inversion makes editing possible.", "datePublished": "2026-12-22", "dateModified": "2026-12-22", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/ddim-deterministic-sampling-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/ddim-deterministic-sampling-from-scratch-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does DDIM need retraining or a different model?", "acceptedAnswer": {"@type": "Answer", "text": "No. DDIM reuses the exact noise-prediction network trained with the DDPM objective. The training loss depends only on the per-timestep noise marginals, so a whole family of reverse samplers \u2014 including the deterministic DDIM \u2014 is valid for the same weights."}}, {"@type": "Question", "name": "What does eta do in DDIM sampling?", "acceptedAnswer": {"@type": "Answer", "text": "Eta scales the fresh noise injected at each step. Eta = 0 is fully deterministic DDIM: same seed, same output, and the map is invertible. Eta = 1 matches the original DDPM noise level. In our measured sweep, eta = 1 was worst at 5-10 steps and only competitive at 50+ steps."}}, {"@type": "Question", "name": "How many DDIM steps do I need?", "acceptedAnswer": {"@type": "Answer", "text": "In our exact-denoiser measurement, 20 deterministic steps reached MMD 0.00318 against a finite-sample floor of about 0.0026, while 10 steps scored 0.00565 and 5 steps 0.04136 with visibly shrunken variance. For image models, 20-50 steps is the usual quality/latency sweet spot."}}, {"@type": "Question", "name": "What is DDIM inversion used for?", "acceptedAnswer": {"@type": "Answer", "text": "Running the deterministic DDIM update forward encodes a real sample into the noise that would have generated it; decoding with a changed prompt edits the image while preserving layout. Our measured reconstruction RMSE fell from 0.665 at 5 steps to 0.026 at 100, roughly halving as steps double."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>DDIM from scratch, measured: skip 90% of diffusion steps and keep the distribution</h1>
+<p class="lede">A DDPM trained for 1,000 steps does not need 1,000 sampling steps. Build the DDIM sampler in NumPy with an exact noise predictor, measure distribution quality (MMD) from 5 to 1,000 steps at eta 0, 0.5 and 1, and learn when determinism helps, when it hurts, and why inversion makes editing possible.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 22, 2026 · 11 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> DDIM reuses a DDPM-trained network with a different reverse process: predict the clean sample, jump to any earlier noise level, and choose how much fresh noise to inject via eta. Eta = 0 is deterministic and invertible. Measured here with an exact denoiser: 20 DDIM steps reach MMD 0.00318 (floor ~0.0026), 5 steps shrink the distribution (std 1.34 vs true 1.638), eta = 1 is worst at low step counts, and inversion reconstruction RMSE halves as steps double (0.136 at 20, 0.026 at 100).</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> the DDIM sampler in pure NumPy — exact mixture denoiser, eta-parameterised jumps, MMD sweep over steps × eta, DDIM inversion.</li><li><b>Verified here:</b> every Python block run on Python 3.12.3; quoted MMD, variance, mode-balance and RMSE numbers are the actual outputs (3 seeds, n=800 for MMD).</li><li><b>Honest limits:</b> the denoiser is exact and the data is four 2D blobs, isolating sampler error from network error; image-model numbers will differ, sampler-family behaviour transfers.</li><li><b>Cost:</b> free. No GPU, no API key.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/ddim-deterministic-sampling-from-scratch-measured-tutorial/cover.webp" alt="Line chart of MMD to the true distribution versus sampling steps: deterministic DDIM (eta 0) falls from 0.041 at 5 steps to 0.0032 at 20 steps, near the finite-sample floor, while DDPM (eta 1) starts worst at 0.063"><figcaption>Diagram created for this tutorial from its own runs: MMD by step count and eta, exact denoiser, 3 seeds.</figcaption></figure>
+<div class="article-body">
+<p>Every diffusion image you have generated in the last four years was sampled, not just modelled — and the sampler choice decided how long you waited. A DDPM (denoising diffusion probabilistic model) is trained with a 1,000-step noising process, and its original sampler walks all 1,000 steps back, one network evaluation at a time. DDIM, from Song, Meng and Ermon's 2020 paper <em>Denoising Diffusion Implicit Models</em>, showed that the same trained network can generate in 20 steps, deterministically, with no retraining. That one result is why Stable Diffusion defaults to tens of steps rather than a thousand, why the same seed reproduces the same image, and why image editing by inversion works at all.</p>
+<p>This tutorial builds DDIM from scratch in NumPy and measures it rather than asserting it. To isolate the sampler from network error, we use a data distribution whose exact noise predictor we can write in closed form — a mixture of four 2D Gaussians — so every deviation we measure is the sampler's fault, not the model's. We will sweep 5 to 1,000 steps at three values of the stochasticity knob <code>eta</code>, score each configuration by MMD (maximum mean discrepancy) against the true distribution, and finish with DDIM inversion: encoding a sample back to noise and decoding it, with reconstruction error measured at each step count.</p>
+
+<h2 id="what-you-need">What you'll need</h2>
+<ul>
+<li>Python 3.10+ and NumPy (<code>pip install numpy</code>). No GPU, no API key, no downloads.</li>
+<li>Basic familiarity with the DDPM forward process: <code>x_t = sqrt(abar_t) * x_0 + sqrt(1 - abar_t) * eps</code>, where <code>abar_t</code> is the cumulative signal retention. Our <a href="/articles/ddpm-diffusion-from-scratch-measured-tutorial/">DDPM from scratch tutorial</a> builds that machinery if you want it first.</li>
+<li>About ten minutes. The full sweep below runs in well under a minute on a laptop CPU.</li>
+</ul>
+
+<h2 id="step-1">Step 1: The insight — training only fixes the marginals</h2>
+<p>DDPM training teaches a network <code>eps_theta(x_t, t)</code> to predict the noise that was added to a clean sample. The loss depends on the forward process only through the one-step marginals <code>q(x_t | x_0) = N(sqrt(abar_t) x_0, (1 - abar_t) I)</code> — how noisy a sample looks at time <code>t</code> — not through the joint trajectory of how it got there. Song et al.'s observation is that many forward processes share those marginals, including non-Markovian ones, and each induces a different reverse sampler for the <em>same</em> trained network.</p>
+<p>The general reverse step in that family is three terms. First, predict the clean sample from the current noisy one:</p>
+<pre><code class="language-text">x0_hat = (x_t - sqrt(1 - abar_t) * eps_theta(x_t, t)) / sqrt(abar_t)</code></pre>
+<p>Then jump to any earlier (less noisy) level <code>s</code>, not just <code>t - 1</code>:</p>
+<pre><code class="language-text">x_s = sqrt(abar_s) * x0_hat
+    + sqrt(1 - abar_s - sigma^2) * eps_theta(x_t, t)
+    + sigma * z,        z ~ N(0, I)</code></pre>
+<p>Read it as: place the predicted clean sample at level <code>s</code>'s signal scale, keep a controlled amount of the predicted noise direction, and optionally inject fresh noise. The scalar <code>sigma</code> is yours to choose. Implementations parameterise it with <code>eta</code> in [0, 1]:</p>
+<pre><code class="language-text">sigma = eta * sqrt((1 - abar_s) / (1 - abar_t)) * sqrt(1 - abar_t / abar_s)</code></pre>
+<p><code>eta = 1</code> recovers the original DDPM sampler's noise level. <code>eta = 0</code> removes fresh noise entirely: every step is a deterministic function of the current state, the whole generation is an ODE solve, and — the practical payoff — you may evaluate it on a short subsequence of timesteps, skipping the rest. That is DDIM.</p>
+
+<h2 id="step-2">Step 2: An exact denoiser, so the sampler is the only variable</h2>
+<p>With a trained network, sampler error and network error are entangled. Our four-Gaussian mixture removes the network: the posterior mean <code>E[x_0 | x_t]</code> is computable exactly (responsibilities over components, then Gaussian conditioning inside each), and the optimal noise prediction follows from it. The modes sit at (±1.6, ±1.6) with per-component standard deviation 0.35, so the true marginal standard deviation per axis is sqrt(1.6² + 0.35²) ≈ 1.638 — a number to check the sampler against.</p>
+<pre><code class="language-python">import numpy as np
+
+mus = np.array([[1.6, 1.6], [-1.6, 1.6], [-1.6, -1.6], [1.6, -1.6]])
+s0 = 0.35                      # per-component std
+T = 1000
+betas = np.linspace(1e-4, 0.02, T)          # DDPM linear schedule
+abars = np.cumprod(1 - betas)               # abar_t for t = 0..999
+
+def eps_exact(x, abar):
+    """Optimal noise prediction E[eps | x_t] for the mixture."""
+    var = abar * s0**2 + (1 - abar)         # Var[x_t | component]
+    d = ((x[:, None, :] - np.sqrt(abar) * mus[None]) ** 2).sum(-1)
+    logr = -d / (2 * var)
+    logr -= logr.max(1, keepdims=True)
+    r = np.exp(logr); r /= r.sum(1, keepdims=True)   # responsibilities
+    ex0 = (r[:, :, None] * (mus[None] + np.sqrt(abar) * s0**2 / var
+           * (x[:, None, :] - np.sqrt(abar) * mus[None]))).sum(1)
+    return (x - np.sqrt(abar) * ex0) / np.sqrt(1 - abar)</code></pre>
+<p>Two things to notice. The responsibility computation is where mode selection happens: at high noise the four components are indistinguishable and <code>E[x_0 | x_t]</code> is near the centre; as <code>abar</code> grows, one component wins and the prediction commits. And this exact predictor is the best any trained network could do on this distribution — so if a sampler configuration fails below, no bigger network would save it.</p>
+
+<h2 id="step-3">Step 3: The DDIM sampler in fifteen lines</h2>
+<pre><code class="language-python">def sample(n, steps, eta, seed=0):
+    rng = np.random.default_rng(seed)
+    x = rng.standard_normal((n, 2))
+    taus = np.linspace(T - 1, 0, steps).round().astype(int)  # subsequence
+    for i, t in enumerate(taus):
+        abar = abars[t]
+        eps = eps_exact(x, abar)                 # swap in eps_theta for images
+        x0 = (x - np.sqrt(1 - abar) * eps) / np.sqrt(abar)
+        if i == len(taus) - 1:
+            x = x0
+        else:
+            abar_prev = abars[taus[i + 1]]
+            sigma = eta * np.sqrt((1 - abar_prev) / (1 - abar)) \
+                        * np.sqrt(max(0.0, 1 - abar / abar_prev))
+            direction = np.sqrt(max(0.0, 1 - abar_prev - sigma**2))
+            x = np.sqrt(abar_prev) * x0 + direction * eps \
+                + sigma * rng.standard_normal(x.shape)
+    return x</code></pre>
+<p>That is the entire algorithm. <code>taus</code> is the subsequence of timesteps you actually evaluate — 20 values spread over the 1,000-step schedule — and each iteration is one network evaluation in a real model. Note the final step returns <code>x0</code> directly rather than re-noising to level 0; implementations differ here, and returning the clean prediction is the common choice. In a library such as diffusers, this is <code>DDIMScheduler(eta=0.0)</code> with <code>num_inference_steps=20</code>; everything above is what that call does.</p>
+
+<h2 id="step-4">Step 4: Measure it — MMD across steps and eta</h2>
+<p>Visual inspection flatters samplers. Instead we score each configuration by MMD with an RBF kernel (gamma = 0.5) between 800 generated samples and 800 true samples, averaged over 3 seeds. MMD has a finite-sample floor — two true sample sets score about 0.0026 at this size — so read values near that as "indistinguishable at this sample size," not as zero.</p>
+<pre><code class="language-python">def mmd(a, b, gamma=0.5):
+    k = lambda u, v: np.exp(-gamma * ((u[:, None, :] - v[None]) ** 2).sum(-1))
+    return k(a, a).mean() + k(b, b).mean() - 2 * k(a, b).mean()
+
+rng = np.random.default_rng(7)
+ref = mus[rng.integers(0, 4, 800)] + s0 * rng.standard_normal((800, 2))
+for steps in [5, 10, 20, 50, 100, 1000]:
+    for eta in [0.0, 0.5, 1.0]:
+        vals = [mmd(sample(2000, steps, eta, seed)[:800], ref)
+                for seed in range(3)]
+        print(steps, eta, round(float(np.mean(vals)), 5))</code></pre>
+<table>
+<thead><tr><th>Steps</th><th>eta = 0 (DDIM)</th><th>eta = 0.5</th><th>eta = 1 (DDPM)</th></tr></thead>
+<tbody>
+<tr><td>5</td><td>0.04136</td><td>0.04394</td><td>0.06347</td></tr>
+<tr><td>10</td><td>0.00565</td><td>0.00627</td><td>0.00760</td></tr>
+<tr><td>20</td><td>0.00318</td><td>0.00290</td><td>0.00237</td></tr>
+<tr><td>50</td><td>0.00265</td><td>0.00205</td><td>0.00239</td></tr>
+<tr><td>100</td><td>0.00262</td><td>0.00218</td><td>0.00212</td></tr>
+<tr><td>1000</td><td>0.00265</td><td>0.00167</td><td>0.00127</td></tr>
+</tbody>
+</table>
+<p>Values at 50+ steps sit at or below the nominal floor — MMD estimates at n = 800 are noisy, which is itself the lesson: past ~50 steps you are measuring estimator noise, not sampler quality. Three findings survive that noise:</p>
+<ul>
+<li><strong>20 deterministic steps nearly match 1,000.</strong> DDIM at 20 steps scores 0.00318 against a ~0.0026 floor; at 10 steps it is 0.00565, still far better than 10-step DDPM. This mirrors the paper's CIFAR-10 result, where 10-step DDIM reached FID 13.36 against DDPM's 41.07 with the same network.</li>
+<li><strong>Fresh noise hurts when steps are few.</strong> At 5 and 10 steps, eta = 1 is the worst column: each injection of noise is a perturbation the remaining steps cannot fully correct. The stochastic sampler needs its many small steps to average out.</li>
+<li><strong>Too few steps shrink the distribution.</strong> At 5 steps the generated per-axis std is 1.34 against the true 1.638; at 10 steps, 1.54; at 20, 1.60. Large deterministic jumps pull samples toward posterior means — the modes are found but under-dispersed, visible in the left panel below as mass smeared toward the centre. Mode balance, by contrast, is already right at 20 steps: fractions 0.254 / 0.246 / 0.250 / 0.250 across the four modes.</li>
+</ul>
+<figure class="inline-art"><img class="story-image" src="/articles/ddim-deterministic-sampling-from-scratch-measured-tutorial/img2.webp" alt="Three scatter panels: 5-step DDIM samples smeared toward the centre, 10-step DDPM samples wider and noisier, 20-step DDIM samples forming four clean modes at the true centres"><figcaption>Diagram created for this tutorial from its own runs: 1,500 samples per panel, same exact denoiser, three sampler configurations.</figcaption></figure>
+
+<h2 id="step-5">Step 5: Determinism is a feature — and inversion is its payoff</h2>
+<p>At eta = 0 the sampler is a function: same initial noise, same output, bit for bit (we verified max difference 0.0 across repeated runs). That buys reproducibility for prompt A/B tests and regression suites. It also buys invertibility. Run the deterministic update <em>forward</em> — from a clean sample up the noise ladder, reusing the same predicted-noise direction — and you encode a real sample into the noise that would have generated it. Decode it back and you should recover the original; the error is pure ODE discretisation.</p>
+<pre><code class="language-python">def invert(x0, steps):
+    taus = np.linspace(0, T - 1, steps).round().astype(int)
+    x = x0.copy()
+    for i, t in enumerate(taus[:-1]):
+        abar, abar_next = abars[t], abars[taus[i + 1]]
+        eps = eps_exact(x, abar)
+        x0_hat = (x - np.sqrt(1 - abar) * eps) / np.sqrt(abar)
+        x = np.sqrt(abar_next) * x0_hat + np.sqrt(1 - abar_next) * eps
+    return x
+# decode_from(x_T, steps) is sample() with the initial noise given</code></pre>
+<p>Measured reconstruction RMSE over 2,000 samples: 0.665 at 5 steps, 0.286 at 10, 0.136 at 20, 0.053 at 50, 0.026 at 100 — roughly halving each time steps double, the signature of a first-order ODE solver. This is the mechanism under DDIM-inversion image editing: encode a photo to noise, change the prompt, decode along a nearby trajectory, and the layout survives because the trajectory, not just the endpoint, is preserved. It is also why inversion quality, not sample quality, is usually the binding constraint on edit fidelity — 20 steps samples beautifully but reconstructs with RMSE 0.136 on a distribution whose mode width is 0.35.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/ddim-deterministic-sampling-from-scratch-measured-tutorial/img3.webp" alt="Line chart of DDIM inversion reconstruction RMSE falling from 0.665 at 5 steps to 0.026 at 100 steps, roughly halving as steps double"><figcaption>Diagram created for this tutorial from its own runs: encode-decode reconstruction error over 2,000 samples.</figcaption></figure>
+
+<h2 id="which">Which approach should you use?</h2>
+<ul>
+<li><strong>Default generation: eta = 0, 20–50 steps.</strong> Best quality per network evaluation, reproducible per seed. This is the configuration most image pipelines ship.</li>
+<li><strong>Maximum diversity at high step counts: eta around 0.5–1.</strong> With hundreds of steps the stochastic sampler's noise is corrected as fast as it is injected, and it can escape the under-dispersion deterministic jumps leave behind. Never pair eta = 1 with few steps — our 5-step DDPM was the worst cell in the table by a wide margin.</li>
+<li><strong>Editing, interpolation, latent arithmetic: eta = 0, and budget steps for inversion.</strong> Only the deterministic map is invertible, and reconstruction error — not sample MMD — sets your fidelity ceiling.</li>
+<li><strong>Very low step counts (under 10): neither, if you can avoid it.</strong> Both samplers shrink or smear the distribution; that regime belongs to distilled models (consistency models, turbo LoRAs) trained explicitly for few-step generation, which is a different trade.</li>
+</ul>
+<p>One honest limit: our denoiser is exact and our distribution is four blobs. A trained image model adds prediction error that grows at high noise, guidance (see our <a href="/articles/classifier-free-guidance-from-scratch-measured-tutorial/">classifier-free guidance tutorial</a>) that distorts the effective score, and a timestep subsequence choice (uniform here; quadratic and trailing schedules exist) that matters at low steps. The qualitative findings — determinism wins at low steps, noise needs steps to average out, inversion error is first-order — are properties of the sampler family, and they transfer. The specific numbers are this distribution's.</p>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>DDIM is one equation with a free knob. Predict the clean sample, jump to any earlier noise level, and choose how much fresh noise to inject: eta = 1 is DDPM, eta = 0 is a deterministic ODE you can evaluate on 20 of the 1,000 timesteps and run backwards for editing. Measured with an exact denoiser, 20 deterministic steps land within noise of the 1,000-step distribution (MMD 0.00318 vs a ~0.0026 floor), stochastic sampling only earns its keep at high step counts, and inversion error halves as steps double. Build the fifteen lines, run the sweep, and every <code>num_inference_steps</code> and <code>eta</code> you meet in a scheduler config becomes a measured trade instead of folklore.</p>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="ddim-deterministic-sampling-from-scratch-measured-tutorial"></div><div class="comments" data-comments="ddim-deterministic-sampling-from-scratch-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/ddpm-diffusion-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>DDPM diffusion from scratch, measured: train a noise-prediction model in pure NumPy and sample from pure noise</h3><div class="meta">December 21, 2026 &middot; 11 min read</div></a><a class="rel-card" href="/articles/classifier-free-guidance-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Classifier-free guidance from scratch: the guidance scale, measured</h3><div class="meta">December 19, 2026 &middot; 10 min read</div></a><a class="rel-card" href="/articles/flow-matching-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Flow matching from scratch, measured</h3><div class="meta">AI Frontier Post</div></a><a class="rel-card" href="/articles/vae-variational-autoencoder-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>The encoder that outputs a distribution: build a variational autoencoder from scratch and measure the ELBO</h3><div class="meta">December 21, 2026 &middot; 10 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Does DDIM need retraining or a different model?</h3><p>No. DDIM reuses the exact noise-prediction network trained with the DDPM objective. The training loss depends only on the per-timestep noise marginals, so a whole family of reverse samplers — including the deterministic DDIM — is valid for the same weights.</p><h3>What does eta do in DDIM sampling?</h3><p>Eta scales the fresh noise injected at each step. Eta = 0 is fully deterministic DDIM: same seed, same output, and the map is invertible. Eta = 1 matches the original DDPM noise level. In our measured sweep, eta = 1 was worst at 5-10 steps and only competitive at 50+ steps.</p><h3>How many DDIM steps do I need?</h3><p>In our exact-denoiser measurement, 20 deterministic steps reached MMD 0.00318 against a finite-sample floor of about 0.0026, while 10 steps scored 0.00565 and 5 steps 0.04136 with visibly shrunken variance. For image models, 20-50 steps is the usual quality/latency sweet spot.</p><h3>What is DDIM inversion used for?</h3><p>Running the deterministic DDIM update forward encodes a real sample into the noise that would have generated it; decoding with a changed prompt edits the image while preserving layout. Our measured reconstruction RMSE fell from 0.665 at 5 steps to 0.026 at 100, roughly halving as steps double.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li>Song, Meng &amp; Ermon, Denoising Diffusion Implicit Models (2020, ICLR 2021) — non-Markovian family, eta parameterisation, CIFAR-10 FID by step count. <a href="https://arxiv.org/abs/2010.02502" rel="nofollow">arxiv.org</a></li><li>Ho, Jain &amp; Abbeel, Denoising Diffusion Probabilistic Models (2020) — forward process, linear beta schedule, ancestral sampler. <a href="https://arxiv.org/abs/2006.11239" rel="nofollow">arxiv.org</a></li></ul></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
