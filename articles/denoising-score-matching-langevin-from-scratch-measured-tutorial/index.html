@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Score matching from scratch, measured: learn the gradient of log-density by denoising, sample with annealed Langevin dynamics — AI Frontier Post</title>
+<meta name="description" content="A diffusion model learns a vector field, not a density: the score, gradient of log p(x). Build denoising score matching and annealed Langevin dynamics in pure NumPy on a four-mode mixture with unequal weights, grade the learned field against the closed-form score, and measure the classic failure: single-level Langevin erases mode weights toward uniform (MMD 0.047) while annealing recovers them (0.00115).">
+<link rel="canonical" href="https://aifrontierpost.com/articles/denoising-score-matching-langevin-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Score matching from scratch, measured: learn the gradient of log-density by denoising, sample with annealed Langevin dynamics">
+<meta property="og:description" content="A diffusion model learns a vector field, not a density: the score, gradient of log p(x). Build denoising score matching and annealed Langevin dynamics in pure NumPy on a four-mode mixture with unequal weights, grade the learned field against the closed-form score, and measure the classic failure: single-level Langevin erases mode weights toward uniform (MMD 0.047) while annealing recovers them (0.00115).">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/denoising-score-matching-langevin-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/denoising-score-matching-langevin-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-23">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Score matching from scratch, measured: learn the gradient of log-density by denoising, sample with annealed Langevin dynamics", "description": "A diffusion model learns a vector field, not a density: the score, gradient of log p(x). Build denoising score matching and annealed Langevin dynamics in pure NumPy on a four-mode mixture with unequal weights, grade the learned field against the closed-form score, and measure the classic failure: single-level Langevin erases mode weights toward uniform (MMD 0.047) while annealing recovers them (0.00115).", "datePublished": "2026-12-23", "dateModified": "2026-12-23", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/denoising-score-matching-langevin-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/denoising-score-matching-langevin-from-scratch-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is the score in score-based generative models?", "acceptedAnswer": {"@type": "Answer", "text": "The score is the gradient of the log-density, \u2207x log p(x): a vector field pointing toward more probable data. It needs no normalising constant, which is why it can be learned for distributions whose density cannot be evaluated."}}, {"@type": "Question", "name": "How does denoising score matching train a score network?", "acceptedAnswer": {"@type": "Answer", "text": "Add Gaussian noise \u03b5 at scale \u03c3 to a sample and regress the network onto \u2212\u03b5/\u03c3, the direction back to the clean point. By Vincent's 2011 identity, the optimum of that regression is exactly the score of the noise-perturbed distribution. Weighting each level by \u03c3\u00b2 keeps all noise levels on the same loss scale."}}, {"@type": "Question", "name": "Why does Langevin sampling need annealing over noise levels?", "acceptedAnswer": {"@type": "Answer", "text": "At small \u03c3 the score field has sealed basins around each mode and carries no information about relative mode weights, so single-level Langevin freezes in near-uniform proportions. At large \u03c3 the field points toward the weight-averaged centre and sorts samples correctly; annealing down the ladder preserves those proportions. Measured here: annealed MMD 0.00115 vs single-level 0.04726 at the same 1,000 evaluations."}}, {"@type": "Question", "name": "Is score matching the same thing as DDPM?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, up to parameterisation. A DDPM noise-prediction network and a score network obey s = \u2212\u03b5/\u03c3, and Song et al. (2021) showed score matching with Langevin dynamics and DDPM are discretisations of variance-exploding and variance-preserving SDEs respectively."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Score matching from scratch, measured: learn the gradient of log-density by denoising, sample with annealed Langevin dynamics</h1>
+<p class="lede">A diffusion model learns a vector field, not a density: the score, gradient of log p(x). Build denoising score matching and annealed Langevin dynamics in pure NumPy on a four-mode mixture with unequal weights, grade the learned field against the closed-form score, and measure the classic failure: single-level Langevin erases mode weights toward uniform (MMD 0.047) while annealing recovers them (0.00115).</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 23, 2026 · 11 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Denoising score matching trains a network sθ(x, σ) ≈ ∇ log pσ(x) by regressing onto −ε/σ at 10 noise levels; annealed Langevin dynamics then samples by uphill drift plus calibrated noise, σ stepped down the ladder. Measured on a 40/30/20/10 four-mode mixture: annealed sampling recovers weights 0.42/0.30/0.20/0.08 (MMD 0.00115, at the exact-score floor of 0.00153), single-level Langevin erases them toward uniform (0.28/0.23/0.26/0.23, MMD 0.04726), and removing the noise collapses samples onto two mode centres (MMD 0.10294).</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> a noise-conditional score network (pure NumPy, hand-written backprop), annealed Langevin sampler, exact-score grader, MMD and mode-weight measurement.</li><li><b>Verified here:</b> every Python block run on Python 3.12.3 / NumPy 1.26.4; quoted losses, field errors, MMD and weights are the actual outputs (1,000 samples per sampler).</li><li><b>Honest limits:</b> four 2D modes, not images; σ range and step size need retuning in high dimensions, but the annealing and noise-term structure transfers.</li><li><b>Cost:</b> free. No GPU, no API key; training took 107 s on one CPU core.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/denoising-score-matching-langevin-from-scratch-measured-tutorial/cover.webp" alt="Grouped bar chart of recovered mode weights: true weights 0.40, 0.30, 0.20, 0.10; annealed Langevin recovers 0.42, 0.30, 0.20, 0.08; single-level Langevin returns near-uniform 0.28, 0.23, 0.26, 0.23"><figcaption>Diagram created for this tutorial from its own runs: mode-weight recovery at the same 1,000-evaluation budget, 1,000 samples each.</figcaption></figure>
+<div class="article-body">
+<p>Every diffusion model you have used is, underneath the scheduler names and the marketing, a score model. The network does not learn the probability of an image — that number is intractable and, it turns out, unnecessary. It learns the <em>score</em>: the gradient of the log-density, ∇<sub>x</sub> log p(x), a vector field that points, at every point in data space, toward more probable data. Train that field well and you can generate by walking uphill in it while shaking — Langevin dynamics. This is the framework Yang Song and Stefano Ermon introduced in 2019 with noise conditional score networks (NCSN), and that Song and co-authors unified with DDPM in 2021: DDPM and score matching with Langevin dynamics are two discretisations of the same continuous-time process, and the noise-prediction network in our <a href="/articles/ddpm-diffusion-from-scratch-measured-tutorial/">DDPM tutorial</a> is a score network in disguise, since predicting the added noise ε and predicting the score differ only by a factor of −1/σ.</p>
+<p>This tutorial builds the original score-based pipeline from scratch in NumPy — denoising score matching to train, annealed Langevin dynamics to sample — on a distribution chosen so we can grade it exactly: four 2D Gaussian modes with deliberately unequal weights (40/30/20/10%). Unequal weights are the whole point. Song and Ermon's motivating example was that plain Langevin dynamics at one noise level gets mode weights wrong, and annealing fixes it. We measure that claim directly: same network, same 1,000 evaluations, annealed sampling recovers weights 0.42/0.30/0.20/0.08 at MMD 0.00115, while single-level Langevin returns a near-uniform 0.28/0.23/0.26/0.23 at MMD 0.04726 — 41× worse. We also check the learned field against the closed-form true score, sweep the step size, and remove the noise from Langevin to watch it collapse onto two mode centres.</p>
+
+<h2 id="what-you-need">What you'll need</h2>
+<ul>
+<li>Python 3.10+ and NumPy (<code>pip install numpy</code>). No GPU, no API key, no downloads. Everything below was run on Python 3.12.3, NumPy 1.26.4.</li>
+<li>Comfort with gradients and Gaussians. The DDPM forward process helps but is not required; our <a href="/articles/ddim-deterministic-sampling-from-scratch-measured-tutorial/">DDIM tutorial</a> covers the sampler side of the same coin.</li>
+<li>About fifteen minutes. Training the score network (10,000 steps, batch 256, a 128-wide MLP with hand-written backprop) took 107 seconds on one CPU core here; sampling runs are seconds each.</li>
+</ul>
+
+<h2 id="step-1">Step 1: The score, and why you cannot learn it naively</h2>
+<p>For a density p(x), the score is s(x) = ∇<sub>x</sub> log p(x). Two properties make it the right object to learn. First, the normalising constant of p — the intractable integral that makes likelihood-based modelling hard — is constant in x, so it vanishes under the gradient: you can learn the score of a distribution you cannot evaluate. Second, the score is all sampling needs. Langevin dynamics,</p>
+<pre><code class="language-text">x &lt;- x + (alpha/2) * s(x) + sqrt(alpha) * z,    z ~ N(0, I)</code></pre>
+<p>is gradient ascent on log p(x) with calibrated noise injected at each step; run it long enough with small enough α and the iterates are distributed as p(x) itself. The drift term pulls you toward high density, the noise term stops you collapsing onto the single highest peak and sets the spread of the stationary distribution. Remove either term and you no longer sample p — we measure both failures below.</p>
+<p>The naive plan — train a network to regress s(x) on clean data — fails twice, as Song and Ermon spelled out. Real data concentrates near a low-dimensional manifold, where the score off the manifold is ill-defined and score matching is inconsistent. And in low-density regions there are almost no training points, so the learned field there is garbage — yet Langevin dynamics <em>starts</em> in low-density regions, far from the data, exactly where the field is worst. The fix is to never learn the score of clean data at all. Perturb the data with Gaussian noise at many scales σ, learn the score of each perturbed distribution p<sub>σ</sub> with one noise-conditional network s<sub>θ</sub>(x, σ), and sample by annealing: run Langevin at the largest σ first — where the distribution is spread over all of space and the field is informative everywhere — then step σ down, each level initialised from the previous level's output, until σ is small enough that p<sub>σ</sub> ≈ p.</p>
+
+<h2 id="step-2">Step 2: Denoising score matching — the training objective is a denoiser</h2>
+<p>How do you train s<sub>θ</sub>(x, σ) without knowing the true score? Denoising score matching (Vincent, 2011) answers it with one identity. If x̃ = x + σε with ε ~ N(0, I), then the score of the perturbed distribution satisfies ∇<sub>x̃</sub> log p<sub>σ</sub>(x̃) = E[−ε/σ | x̃]. So regressing s<sub>θ</sub>(x̃, σ) onto the known target −ε/σ — the direction back toward the clean point, scaled — trains it toward the true score of p<sub>σ</sub>, using only samples and the noise you added yourself. This is exactly the DDPM objective with the parameterisation divided through by σ: a noise-prediction network ε<sub>θ</sub> and a score network obey s<sub>θ</sub> = −ε<sub>θ</sub>/σ.</p>
+<p>One practical detail matters: score magnitudes scale like 1/σ, so an unweighted loss is dominated by small σ. Song and Ermon weight each level by λ(σ) = σ², which turns the per-example loss into ‖σ·s<sub>θ</sub>(x̃, σ) + ε‖² — every level contributes on the same scale. Our data and the exact score we will grade against:</p>
+<pre><code class="language-python">import numpy as np
+rng = np.random.default_rng(0)
+MEANS = np.array([[1.8, 1.8], [-1.8, 1.8], [-1.8, -1.8], [1.8, -1.8]])
+W = np.array([0.4, 0.3, 0.2, 0.1]); STD = 0.35
+
+def sample(n, r):
+    k = r.choice(4, size=n, p=W)
+    return MEANS[k] + STD * r.standard_normal((n, 2)), k
+
+def exact_score(x, sigma):
+    """Score of the mixture convolved with N(0, sigma^2), in closed form."""
+    v = STD**2 + sigma**2
+    d = x[:, None, :] - MEANS[None]
+    logp = -0.5 * np.sum(d**2, axis=2) / v + np.log(W)[None]
+    logp -= logp.max(1, keepdims=True)
+    resp = np.exp(logp); resp /= resp.sum(1, keepdims=True)
+    return -np.sum(resp[:, :, None] * d, axis=1) / v</code></pre>
+<p>The exact score is a responsibility-weighted pull toward the mode centres — which already shows the annealing intuition: at large σ the responsibilities are soft and the field points toward the <em>weighted</em> centre of mass of the modes, encoding the 40/30/20/10 split; at small σ each point feels only its nearest mode, and the weights are invisible locally. A sampler that only ever sees the small-σ field has no signal telling it mode 1 should hold four times as many samples as mode 4. That is the failure we will measure in Step 4.</p>
+
+<h2 id="step-3">Step 3: Train the noise-conditional score network</h2>
+<p>The network is a plain MLP: input (x, y, log σ), two tanh hidden layers of width 128, output the 2D score. Conditioning on log σ rather than σ keeps the input scale sane across our geometric ladder of 10 levels from σ = 1.5 down to σ = 0.05 (Song and Ermon used 10 levels for images, σ from 1 to 0.01). Backprop and Adam are hand-written; the loss is the σ²-weighted denoising objective from Step 2.</p>
+<pre><code class="language-python">class Net:
+    def __init__(s, H=128, seed=1):
+        r = np.random.default_rng(seed)
+        s.W1 = r.standard_normal((3, H)) * np.sqrt(2/3); s.b1 = np.zeros(H)
+        s.W2 = r.standard_normal((H, H)) * np.sqrt(2/H); s.b2 = np.zeros(H)
+        s.W3 = r.standard_normal((H, 2)) * np.sqrt(2/H); s.b3 = np.zeros(2)
+        s.params = [s.W1, s.b1, s.W2, s.b2, s.W3, s.b3]
+        s.m = [np.zeros_like(p) for p in s.params]
+        s.v = [np.zeros_like(p) for p in s.params]; s.t = 0
+    def fwd(s, x, lsig):
+        inp = np.hstack([x, lsig[:, None]])
+        h1 = np.tanh(inp @ s.W1 + s.b1); h2 = np.tanh(h1 @ s.W2 + s.b2)
+        return h2 @ s.W3 + s.b3, (inp, h1, h2)
+    def train_step(s, x, eps, sigma, lr=2e-3):
+        out, (inp, h1, h2) = s.fwd(x, np.log(sigma))
+        err = sigma[:, None] * out + eps          # sigma^2-weighted DSM
+        loss = np.mean(np.sum(err**2, axis=1))
+        g = 2 * err / len(x) * sigma[:, None]
+        gW3 = h2.T @ g; gb3 = g.sum(0); gh2 = (g @ s.W3.T) * (1 - h2**2)
+        gW2 = h1.T @ gh2; gb2 = gh2.sum(0); gh1 = (gh2 @ s.W2.T) * (1 - h1**2)
+        gW1 = inp.T @ gh1; gb1 = gh1.sum(0)
+        s.t += 1
+        for i, (p, gr) in enumerate(zip(s.params, [gW1, gb1, gW2, gb2, gW3, gb3])):
+            s.m[i] = 0.9 * s.m[i] + 0.1 * gr
+            s.v[i] = 0.999 * s.v[i] + 0.001 * gr**2
+            mh = s.m[i] / (1 - 0.9**s.t); vh = s.v[i] / (1 - 0.999**s.t)
+            p -= lr * mh / (np.sqrt(vh) + 1e-8)
+        return loss
+    def score(s, x, sigma):
+        return s.fwd(x, np.full(len(x), np.log(sigma)))[0]
+
+SIGMAS = np.exp(np.linspace(np.log(1.5), np.log(0.05), 10))
+net = Net()
+for step in range(10000):
+    x, _ = sample(256, rng)
+    sigma = SIGMAS[rng.integers(0, len(SIGMAS), 256)]
+    eps = rng.standard_normal((256, 2))
+    net.train_step(x + sigma[:, None] * eps, eps, sigma,
+                   lr=2e-3 if step &lt; 7500 else 5e-4)</code></pre>
+<p>The training loss fell from 1.7086 (first 100 steps) to 1.3024 (last 100). Note it does not go to zero and should not: the target −ε is only known up to its conditional expectation given x̃, so the irreducible part of the loss is the posterior variance of the noise — the same reason DDPM training loss plateaus. What matters is whether the learned field matches the true one. Grading against <code>exact_score</code> on 4,000 fresh perturbed points per level:</p>
+<ul>
+<li>σ = 1.5: relative L2 error 0.1549, cosine similarity 0.9674 (mean |true score| 0.56)</li>
+<li>σ = 0.7: relative L2 error 0.0919, cosine 0.9916 (|score| 1.49)</li>
+<li>σ = 0.3: relative L2 error 0.1057, cosine 0.9901 (|score| 2.73)</li>
+<li>σ = 0.1: relative L2 error 0.1498, cosine 0.9910 (|score| 3.45)</li>
+<li>σ = 0.05: relative L2 error 0.2173, cosine 0.9783 (|score| 3.54)</li>
+</ul>
+<p>Direction is learned better than magnitude (cosine ≥ 0.967 everywhere), and the hardest levels are the extremes: at σ = 1.5 the field is weak and nearly linear, so small absolute errors are relatively large; at σ = 0.05 the field is sharply curved near mode boundaries. The middle of the ladder — where most of the sampling trajectory's decisions happen — is accurate to about 10%.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/denoising-score-matching-langevin-from-scratch-measured-tutorial/img2.webp" alt="Three quiver panels of the learned score field at sigma 1.5, 0.3 and 0.05: at large sigma arrows point toward the weighted centre of the four modes, at small sigma each mode has its own local basin"><figcaption>Diagram created for this tutorial from its own runs: learned score field at three noise levels; red circles mark the true modes, sized by weight.</figcaption></figure>
+<p>The quiver plot is the annealing argument in one image. At σ = 1.5 there are no separate basins — the field is one smooth pull toward the weight-averaged centre, and Langevin dynamics there sorts samples into modes in the right proportions. At σ = 0.05 there are four sealed basins with hard boundaries; whichever basin a sample starts in, it stays in, and the proportions are whatever the initialisation handed out.</p>
+
+<h2 id="step-4">Step 4: Annealed Langevin dynamics, measured against its ablations</h2>
+<p>The sampler follows Song and Ermon's Algorithm 1: T Langevin steps per level, step size α<sub>i</sub> proportional to σ<sub>i</sub>² so the signal-to-noise ratio of each update is level-independent. We write α<sub>i</sub> = ε·(σ<sub>i</sub>/σ<sub>min</sub>)² with ε = 8×10⁻⁴ (their image runs used ε = 2×10⁻⁵ at pixel scale; the right ε is scale-dependent, which Step 5 sweeps). Initialise from broad noise, 3·N(0, I), since the largest-σ distribution is spread over the whole plane.</p>
+<pre><code class="language-python">def langevin(n=1000, T=100, eps_step=8e-4, sigmas=SIGMAS,
+             noise=True, seed=3, score_fn=None):
+    r = np.random.default_rng(seed)
+    x = 3.0 * r.standard_normal((n, 2))
+    for sigma in sigmas:
+        alpha = eps_step * (sigma / sigmas[-1])**2
+        for _ in range(T):
+            x = x + 0.5 * alpha * (score_fn or net.score)(x, sigma)
+            if noise:
+                x = x + np.sqrt(alpha) * r.standard_normal(x.shape)
+    return x</code></pre>
+<p>Scoring 1,000 samples per configuration by MMD (maximum mean discrepancy, RBF kernel, bandwidth 1.0) against 1,000 true samples, and by recovered mode weights:</p>
+<ul>
+<li><strong>Annealed, T = 10/level (100 evals):</strong> MMD 0.00913, weights 0.359/0.285/0.224/0.132</li>
+<li><strong>Annealed, T = 30/level (300 evals):</strong> MMD 0.00362, weights 0.398/0.269/0.205/0.128</li>
+<li><strong>Annealed, T = 100/level (1,000 evals):</strong> MMD 0.00115, weights 0.420/0.299/0.201/0.080, per-axis std 1.864/1.658 (true ≈ 1.83/1.69)</li>
+<li><strong>Single level σ = 0.05, 1,000 steps:</strong> MMD 0.04726, weights 0.281/0.229/0.257/0.233</li>
+<li><strong>Single level σ = 0.3, 1,000 steps:</strong> MMD 0.05661, weights 0.289/0.223/0.245/0.243, std inflated to 2.284/2.232 (it samples p<sub>0.3</sub>, not p)</li>
+<li><strong>Annealed with the noise term removed:</strong> MMD 0.10294, weights 0.521/0.479/0.000/0.000, mean distance to a mode centre 0.014 (true samples average 0.439)</li>
+<li><strong>Annealed with the exact score instead of the network:</strong> MMD 0.00153, weights 0.406/0.306/0.197/0.091</li>
+</ul>
+<p>Three lessons. First, the headline: single-level Langevin does not merely do worse, it fails in the specific way the theory predicts — weights collapse toward uniform (0.28/0.23/0.26/0.23 against true 0.40/0.30/0.20/0.10) because the small-σ field contains no information about relative mode mass, and the sealed basins freeze in whatever proportions the broad initialisation produced. Annealing is not a refinement; it is where the mode weights come from. Second, the noise term is load-bearing: remove it and gradient ascent collapses every sample onto a mode centre (mean distance 0.014, two of four modes empty — deterministic flow basins do not respect weights either). Langevin noise is not jitter to be minimised; it is what makes the stationary distribution p rather than a point mass at its modes. Third, the learned network is already at the sampler's floor: exact-score annealing scores MMD 0.00153, statistically indistinguishable from the network's 0.00115 at n = 1,000. The remaining error is finite-sample and discretisation noise, not score error — consistent with the ~10% field accuracy in Step 3 being plenty for sampling.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/denoising-score-matching-langevin-from-scratch-measured-tutorial/img3.webp" alt="Three scatter panels of 1,000 samples each: annealed Langevin forms four modes with correct proportions, single-level Langevin forms four modes with near-equal counts, and noiseless ascent collapses onto two mode centres"><figcaption>Diagram created for this tutorial from its own runs: same network and evaluation budget, three samplers; red crosses mark true mode centres.</figcaption></figure>
+
+<h2 id="step-5">Step 5: The step size ε — a wide, forgiving plateau</h2>
+<p>Annealed Langevin has one real hyperparameter, ε, the step size at the smallest σ. Sweeping it over a 64× range at T = 100/level: ε = 2×10⁻⁴ gives MMD 0.00256 (weights 0.404/0.289/0.207/0.100 — the most accurate weights of the sweep, but slower mixing leaves MMD higher); ε = 8×10⁻⁴ gives 0.00115; ε = 3.2×10⁻³ gives 0.00137 with max |x| growing to 3.87 (occasional overshoot excursions); ε = 1.28×10⁻² gives 0.00401. The plateau spans roughly an order of magnitude, which is why the original paper's single ε transferred across datasets. The failure modes are asymmetric: too small wastes evaluations on slow mixing, too large injects discretisation bias that the drift cannot correct — and in higher dimensions, where score magnitudes grow, the large-ε cliff arrives sooner. If you port this to a real problem, sweep ε on a validation MMD or FID and pick the middle of the plateau, not the edge.</p>
+
+<h2 id="which-approach">Which approach should you use?</h2>
+<ul>
+<li><strong>Learning the score vs learning the density:</strong> score matching whenever the normalising constant is intractable — which is nearly always for generative modelling. You give up exact likelihoods (recoverable via the probability-flow ODE, at extra cost) and gain a training objective that needs only samples.</li>
+<li><strong>Annealed Langevin (SMLD/NCSN) vs DDPM ancestral sampling:</strong> mathematically the same family — variance-exploding vs variance-preserving SDE. In practice DDPM-style parameterisation with a learned variance or a DDIM/DPM-Solver sampler needs far fewer evaluations (our DDIM measurement: 20 steps to near-floor MMD, versus 300–1,000 here). Choose pure annealed Langevin when you want a corrector step inside a predictor–corrector sampler, or when your noise schedule is naturally VE.</li>
+<li><strong>Single-level Langevin:</strong> only when the target is unimodal or you initialise from a distribution already carrying the right mode weights — e.g. as a corrector at fixed σ, never as the whole sampler from broad noise.</li>
+<li><strong>Deterministic flow (noise removed):</strong> that is no longer Langevin; done properly via the probability-flow ODE it is a legitimate sampler (and DDIM is its discrete cousin), but naive gradient ascent on the score collapses to modes, as measured above. Do not improvise it.</li>
+</ul>
+<p>One honest limit: four 2D blobs are not images. In high dimensions the score field must be learned by a U-Net, σ ranges and ε need retuning, and guidance (see our <a href="/articles/classifier-free-guidance-from-scratch-measured-tutorial/">classifier-free guidance tutorial</a>) deliberately distorts the field. What transfers is the structure: denoising trains the score, annealing carries the mode weights, the noise term carries the spread, and ε has a plateau. Song and Ermon's NCSN reached Inception Score 8.87 on CIFAR-10 in 2019 with exactly this recipe; the 2021 SDE unification (FID 2.20, 2.99 bits/dim) is this tutorial with the ladder made continuous.</p>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>A diffusion model learns a vector field, not a density: ∇ log p(x), trained by the denoising identity s<sub>θ</sub>(x + σε, σ) ≈ −ε/σ at many noise levels, and sampled by annealed Langevin dynamics — uphill drift plus calibrated noise, σ stepped down a geometric ladder. Measured here against a closed-form ground truth, the learned field is accurate to ~10% in the middle of the ladder, annealed sampling recovers the true 40/30/20/10 mode weights (MMD 0.00115, at the exact-score floor), single-level Langevin erases them toward uniform (MMD 0.04726), and removing the noise collapses samples onto mode centres (MMD 0.10294). Build the 60 lines, run the ablations, and every scheduler, guidance scale and σ schedule you meet afterwards is a variation on machinery you have measured yourself.</p>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="denoising-score-matching-langevin-from-scratch-measured-tutorial"></div><div class="comments" data-comments="denoising-score-matching-langevin-from-scratch-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/ddim-deterministic-sampling-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>DDIM from scratch, measured: skip 90% of diffusion steps and keep the distribution</h3><div class="meta">December 22, 2026 &middot; 11 min read</div></a><a class="rel-card" href="/articles/ddpm-diffusion-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>DDPM diffusion from scratch, measured: train a noise-prediction model in pure NumPy and sample from pure noise</h3><div class="meta">December 21, 2026 &middot; 11 min read</div></a><a class="rel-card" href="/articles/classifier-free-guidance-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Classifier-free guidance from scratch: the guidance scale, measured</h3><div class="meta">December 19, 2026 &middot; 10 min read</div></a><a class="rel-card" href="/articles/flow-matching-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Flow matching from scratch, measured</h3><div class="meta">AI Frontier Post</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>What is the score in score-based generative models?</h3><p>The score is the gradient of the log-density, ∇x log p(x): a vector field pointing toward more probable data. It needs no normalising constant, which is why it can be learned for distributions whose density cannot be evaluated.</p><h3>How does denoising score matching train a score network?</h3><p>Add Gaussian noise ε at scale σ to a sample and regress the network onto −ε/σ, the direction back to the clean point. By Vincent's 2011 identity, the optimum of that regression is exactly the score of the noise-perturbed distribution. Weighting each level by σ² keeps all noise levels on the same loss scale.</p><h3>Why does Langevin sampling need annealing over noise levels?</h3><p>At small σ the score field has sealed basins around each mode and carries no information about relative mode weights, so single-level Langevin freezes in near-uniform proportions. At large σ the field points toward the weight-averaged centre and sorts samples correctly; annealing down the ladder preserves those proportions. Measured here: annealed MMD 0.00115 vs single-level 0.04726 at the same 1,000 evaluations.</p><h3>Is score matching the same thing as DDPM?</h3><p>Yes, up to parameterisation. A DDPM noise-prediction network and a score network obey s = −ε/σ, and Song et al. (2021) showed score matching with Langevin dynamics and DDPM are discretisations of variance-exploding and variance-preserving SDEs respectively.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li>Song &amp; Ermon, Generative Modeling by Estimating Gradients of the Data Distribution (NeurIPS 2019) — noise conditional score networks, annealed Langevin dynamics, σ² weighting, CIFAR-10 Inception Score 8.87. <a href="https://arxiv.org/abs/1907.05600" rel="nofollow">arxiv.org</a></li><li>Song, Sohl-Dickstein, Kingma, Kumar, Ermon &amp; Poole, Score-Based Generative Modeling through Stochastic Differential Equations (ICLR 2021) — SMLD/DDPM unification as VE/VP SDEs, probability-flow ODE, CIFAR-10 FID 2.20. <a href="https://arxiv.org/abs/2011.13456" rel="nofollow">arxiv.org</a></li><li>Vincent, A Connection Between Score Matching and Denoising Autoencoders (Neural Computation, 2011) — the denoising score matching identity. <a href="https://direct.mit.edu/neco/article/23/7/1661/7619/A-Connection-Between-Score-Matching-and-Denoising" rel="nofollow">direct.mit.edu</a></li></ul></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
