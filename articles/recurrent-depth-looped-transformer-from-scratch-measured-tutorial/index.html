@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Loop one block, think longer: recurrent-depth transformers from scratch, measured — AI Frontier Post</title>
+<meta name="description" content="GLM-5.4 and Dory2.0 both bet on looping the same layers instead of stacking more. Build recurrent depth in NumPy: prelude, looped core, coda, input re-injection and halting — and measure the failure nobody warns about. Train on short loops only and extra test-time loops make the model worse (RMSE 0.191 at 8 loops, 11.258 at 128); sample loop counts like Huginn and the same block improves to a knee at 24 loops and plateaus safely.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/recurrent-depth-looped-transformer-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Loop one block, think longer: recurrent-depth transformers from scratch, measured">
+<meta property="og:description" content="GLM-5.4 and Dory2.0 both bet on looping the same layers instead of stacking more. Build recurrent depth in NumPy: prelude, looped core, coda, input re-injection and halting — and measure the failure nobody warns about. Train on short loops only and extra test-time loops make the model worse (RMSE 0.191 at 8 loops, 11.258 at 128); sample loop counts like Huginn and the same block improves to a knee at 24 loops and plateaus safely.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/recurrent-depth-looped-transformer-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/recurrent-depth-looped-transformer-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-23">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Loop one block, think longer: recurrent-depth transformers from scratch, measured", "description": "GLM-5.4 and Dory2.0 both bet on looping the same layers instead of stacking more. Build recurrent depth in NumPy: prelude, looped core, coda, input re-injection and halting \u2014 and measure the failure nobody warns about. Train on short loops only and extra test-time loops make the model worse (RMSE 0.191 at 8 loops, 11.258 at 128); sample loop counts like Huginn and the same block improves to a knee at 24 loops and plateaus safely.", "datePublished": "2026-12-23", "dateModified": "2026-12-23", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/recurrent-depth-looped-transformer-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/recurrent-depth-looped-transformer-from-scratch-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Loop one block, think longer: recurrent-depth transformers from scratch, measured", "description": "GLM-5.4 and Dory2.0 both bet on looping the same layers instead of stacking more. Build recurrent depth in NumPy: prelude, looped core, coda, input re-injection and halting \u2014 and measure the failure nobody warns about. Train on short loops only and extra test-time loops make the model worse (RMSE 0.191 at 8 loops, 11.258 at 128); sample loop counts like Huginn and the same block improves to a knee at 24 loops and plateaus safely.", "datePublished": "2026-12-23", "dateModified": "2026-12-23", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/recurrent-depth-looped-transformer-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/recurrent-depth-looped-transformer-from-scratch-measured-tutorial/cover.webp"}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Loop one block, think longer: recurrent-depth transformers from scratch, measured</h1>
+<p class="lede">GLM-5.4 and Dory2.0 both bet on looping the same layers instead of stacking more. Build recurrent depth in NumPy: prelude, looped core, coda, input re-injection and halting — and measure the failure nobody warns about. Train on short loops only and extra test-time loops make the model worse (RMSE 0.191 at 8 loops, 11.258 at 128); sample loop counts like Huginn and the same block improves to a knee at 24 loops and plateaus safely.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 23, 2026 · 12 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> A recurrent-depth (looped) transformer stores few layers and applies its core block <i>r</i> times per token, turning depth into an inference-time dial: in our accounting example, 403M stored layer parameters give 132 effective layers at r=32, while compute rises from 0.8 to 13.3 GFLOPs/token. Measured here in NumPy: the dial only works if you train for it — a model trained on 4–12 loops degrades from RMSE 0.191 at 8 loops to 11.258 at 128, while Huginn-style sampled loop counts improve to 0.088 at 24 loops and plateau safely. Input re-injection every loop is mandatory; without it error stays at 2.3–2.6 at every loop count.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> a looped core with input re-injection, hand-written backprop through the loop (gradient-checked to 4.4e-10), two training regimes, halting by state change, and path-independence / stability probes.</li><li><b>Verified here:</b> every Python block run on Python 3.12.3 / NumPy 1.26.4; RMSE tables, halting counts and timings are actual outputs.</li><li><b>Honest limits:</b> the toy core is one learned linear map, not an attention block — it isolates loop-count behaviour exactly, but says nothing about language quality. Huginn-scale claims are cited from the paper, not reproduced.</li><li><b>Cost:</b> free. No GPU, no API key; about two minutes of CPU.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/recurrent-depth-looped-transformer-from-scratch-measured-tutorial/cover.webp" alt="Left: prelude, looped core and coda diagram — 8 stored layers, 132 effective at 32 loops, input re-injected every loop. Right: measured RMSE versus test-time loops on log scales; a model trained on 4-12 loops degrades past 8 loops to above 10, while a model trained with sampled loop counts improves to about 0.09 at 24 loops and plateaus"><figcaption>Diagram created for this tutorial from its own runs: (2,4,2) recurrent-depth architecture and measured RMSE versus loop count for both training regimes.</figcaption></figure>
+<div class="article-body">
+<p>Two of this week's model stories are the same architectural bet. Yesterday Nvidia's <a href="/articles/nvidia-dory2-looped-model-4b-dec22/">Dory2.0, a 4B model that thinks harder by looping</a>, reported AIME25 jumping from 74.8 to 94.6 as it iterates. Today <a href="/articles/zai-glm-5-4-open-weights-754b-loop-transformer-dec23/">Z.ai open-sourced GLM-5.4</a>, a 754B loop transformer in a 780GB download. Neither model gets smarter by having more distinct layers. Both get smarter by running the <em>same</em> layers again.</p>
+<p>That idea — recurrent depth — is the most interesting scaling axis in transformers right now, because it separates two things that used to be welded together: how many parameters you store, and how much computation you spend per token. A conventional transformer spends roughly two FLOPs per parameter per token, once. A looped transformer can spend that budget <em>r</em> times over, choosing <em>r</em> at inference time, per request or even per token, without touching the weights.</p>
+<p>This tutorial builds the mechanism from scratch in NumPy and measures the parts that marketing slides skip. You will train a small looped model two ways and watch one of them fail exactly the way the literature predicts: a model trained only on short loops does not merely stop improving when you loop it longer at test time — it gets <em>worse</em>, measurably and monotonically. The fix the field converged on, sampling the loop count during training, is something you can verify on a laptop in about two minutes.</p>
+
+<h2 id="what-youll-need">What you'll need <a class="anchor" href="#what-youll-need">#</a></h2>
+<ul>
+<li><b>Python 3.10+ and NumPy</b> (verified here on Python 3.12.3, NumPy 1.26.4). No GPU, no PyTorch, no API key, no downloads.</li>
+<li><b>About two minutes of CPU</b> for the full training run in Step 4 (8,000 Adam steps, batch 512, twice). Everything else is instant.</li>
+<li><b>Background:</b> matrix multiplication and what a transformer block contains (attention + MLP). If you have read our <a href="/articles/mixture-of-experts-routing-from-scratch-measured-tutorial/">Mixture-of-Experts tutorial</a>, you already know the mirror-image trick: MoE stores many parameters and activates few; recurrent depth stores few and activates them repeatedly.</li>
+</ul>
+<p>One honesty note before we start. The toy model below replaces the transformer core block with a single learned linear map. That is deliberate: it makes backpropagation through the loop exact and hand-checkable, and it isolates the one variable this tutorial is about — <em>how many times you apply the block</em>. Everything about loop counts, input injection, halting and stability transfers to a real attention block; the linear core just lets you prove it instead of asserting it.</p>
+
+<h2 id="step-1">Step 1 — The architecture: prelude, looped core, coda <a class="anchor" href="#step-1">#</a></h2>
+<p>The reference design is Huginn, from Geiping et al., <em>Scaling up Test-Time Compute with Latent Reasoning: A Recurrent Depth Approach</em> (arXiv:2502.05171). Split the network into three groups of ordinary transformer layers:</p>
+<ul>
+<li><b>Prelude P</b> — a few layers that embed the input tokens into a latent state <code>e = P(x)</code>.</li>
+<li><b>Recurrent core R</b> — a small stack of layers applied repeatedly: <code>s<sub>i</sub> = R(e, s<sub>i-1</sub>)</code> for <code>i = 1..r</code>. Note the two arguments. The core sees both the previous latent state <em>and</em> the original embedded input <code>e</code>, re-injected on every loop. Step 3 measures why that second argument is load-bearing.</li>
+<li><b>Coda C</b> — a few layers plus the output head that decode the final state: <code>p = C(s<sub>r</sub>)</code>.</li>
+</ul>
+<p>The initial state <code>s<sub>0</sub></code> is sampled from a Gaussian, not set to the input. That sounds wasteful until you see the point, which the authors call <em>path independence</em>: if the recurrence is trained properly, the final state should not depend on where it started, only on the input being re-injected. Step 5 measures that convergence directly.</p>
+<p>Huginn's large model uses the layer split (2, 4, 2) at hidden size 5,280 — eight real layers, 3.5B parameters, trained on 800B tokens. At the mean training recurrence of <code>r = 32</code> it unrolls to an effective depth of <code>2 + 4·32 + 2 = 132</code> layers, deeper than most fixed-depth frontier models, from a parameter count that fits the "small model" bracket. The authors report reasoning-benchmark gains from extra test-time loops up to a compute load equivalent to roughly a 50B-parameter model, with easy tasks (OpenBookQA) saturating after few loops and hard ones (GSM8K) using many more. That saturation curve — not the headline number — is the thing to internalise, because you are about to reproduce its shape.</p>
+<p>The lineage matters for vocabulary. Dehghani et al.'s Universal Transformer (arXiv:1807.03819, 2018) first replaced the layer stack with one shared block applied recurrently, and added Adaptive Computation Time (ACT) halting so each position could choose its own number of refinements. Huginn is that idea rebuilt as a modern decoder-only language model and trained at scale, with two changes that turn out to be essential: the prelude/coda split (the first and last layers of a transformer do different work from the middle ones, so don't loop them) and the training distribution over loop counts in Step 4.</p>
+
+<h2 id="step-2">Step 2 — Count what looping actually saves <a class="anchor" href="#step-2">#</a></h2>
+<p>Looping saves memory and parameters. It does not save compute — it <em>spends</em> compute, on purpose. Put numbers on both sides before believing any efficiency claim. For a standard block at hidden size <code>d</code> with a 4<code>d</code> MLP, parameters per layer are approximately <code>4d²</code> (attention projections) + <code>8d²</code> (MLP up/down) = <code>12d²</code>, ignoring norms and biases. Forward compute is roughly 2 FLOPs per parameter per token.</p>
+<pre><code class="language-python">d = 2048
+per_layer = 12 * d * d                 # attn 4d^2 + MLP 8d^2
+for r in [1, 4, 8, 16, 32, 64]:
+    eff = 2 + 4 * r + 2                # prelude + core*r + coda
+    print(f"r={r:2d} eff_layers={eff:3d} "
+          f"stored={8*per_layer/1e6:.0f}M "
+          f"untied_equiv={eff*per_layer/1e9:.2f}B "
+          f"GFLOPs/token={2*eff*per_layer/1e9:.1f}")</code></pre>
+<pre><code>r= 1 eff_layers=  8 stored=403M untied_equiv=0.40B GFLOPs/token=0.8
+r= 4 eff_layers= 20 stored=403M untied_equiv=1.01B GFLOPs/token=2.0
+r= 8 eff_layers= 36 stored=403M untied_equiv=1.81B GFLOPs/token=3.6
+r=16 eff_layers= 68 stored=403M untied_equiv=3.42B GFLOPs/token=6.8
+r=32 eff_layers=132 stored=403M untied_equiv=6.64B GFLOPs/token=13.3
+r=64 eff_layers=260 stored=403M untied_equiv=13.09B GFLOPs/token=26.2</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/recurrent-depth-looped-transformer-from-scratch-measured-tutorial/img2.webp" alt="Left: stored layer parameters flat at 403M as loops increase from 1 to 64, while the untied equivalent rises to 13.1B. Right: approximate GFLOPs per token rising from 0.8 at 1 loop to 26.2 at 64 loops"><figcaption>Diagram created for this tutorial: parameter and compute accounting for a (2,4,2) model at d=2048, 12d² parameters per layer.</figcaption></figure>
+<p>Read the table as a trade, not a free lunch. At <code>r = 32</code> you store 403M layer parameters and get the effective depth of a 6.64B-parameter stack — a 16.5× parameter saving — while paying 13.3 GFLOPs per token, 16.5× the compute of the single pass. Looping is worth it exactly when memory, model download size, or per-token adaptivity is your constraint and latency is not. It is a bad deal when you are compute-bound serving at fixed quality, because an untied model of the same effective depth spends the same FLOPs with strictly more capacity to memorise. The looped model's advantage is that <code>r</code> is a <em>dial</em>: one set of weights serves the cheap answer and the expensive one.</p>
+
+<h2 id="step-3">Step 3 — A task where looping is the algorithm <a class="anchor" href="#step-3">#</a></h2>
+<p>To measure loop behaviour you need a task whose solution is genuinely iterative, with a known exact answer. Solving a linear fixed-point equation is the cleanest one. Given an input vector <code>e</code> and a fixed matrix <code>A</code> with spectral radius 0.90, the target is</p>
+<pre><code>y = (I − A)⁻¹ e  =  e + A·e + A²·e + A³·e + …</code></pre>
+<p>The series on the right is the point: truncating it after <code>R</code> terms is exactly what <code>R</code> loops of the recurrence <code>s ← W·s + e</code> compute, if the learned block <code>W</code> equals <code>A</code>. More loops, smaller truncation error, at a rate set by the spectral radius. Our model learns <code>W</code> (16×16) from examples; the input injection is the fixed <code>+ e</code> term, the linear analogue of Huginn re-injecting the prelude output. The oracle baseline loops the true <code>A</code>.</p>
+<pre><code class="language-python">import numpy as np
+rng = np.random.default_rng(7); D = 16
+A = rng.standard_normal((D, D))
+A *= 0.90 / np.max(np.abs(np.linalg.eigvals(A)))   # spectral radius 0.90
+Minv = np.linalg.inv(np.eye(D) - A)                # target y = (I-A)^-1 e
+
+def batch(n):
+    e = rng.standard_normal((n, D)); return e, e @ Minv.T
+
+def forward(e, R, W, inject=True, s0=None):
+    s = np.zeros_like(e) if s0 is None else s0.copy(); states = [s]
+    for t in range(R):
+        s = s @ W.T + (e if (inject or t == 0) else 0)
+        states.append(s)
+    return s, states</code></pre>
+<p>Backpropagation through the loop is ordinary backprop through time: the same <code>W</code> appears at every step, so its gradient is the sum of contributions from all steps. Write it by hand and gradient-check it — if this step is wrong, everything downstream is fiction.</p>
+<pre><code class="language-python">def loss_grad(e, y, R, W):
+    s, states = forward(e, R, W); diff = s - y
+    ds = 2 * diff / diff.size; gW = np.zeros_like(W)
+    for t in reversed(range(R)):          # accumulate over every loop
+        gW += ds.T @ states[t]; ds = ds @ W
+    return np.mean(diff**2), gW
+
+e, y = batch(5); W0 = np.full((D, D), 0.1)
+_, gW = loss_grad(e, y, 4, W0); num = np.zeros((3, 3))
+for i in range(3):
+    for j in range(3):
+        Wp = W0.copy(); Wp[i, j] += 1e-6
+        Wm = W0.copy(); Wm[i, j] -= 1e-6
+        num[i, j] = (loss_grad(e, y, 4, Wp)[0]
+                     - loss_grad(e, y, 4, Wm)[0]) / 2e-6
+print("gradcheck max err", np.max(np.abs(num - gW[:3, :3])))
+# gradcheck max err 4.4e-10</code></pre>
+<p>Gradient verified to 4.4e-10. Note what Huginn does differently at scale: it backpropagates through only the <em>last 8</em> loops (truncated backpropagation), so activation memory stays constant no matter how large the sampled <code>r</code> is. In this toy, full backprop is cheap and exact, so we keep it — but if you scale this code up, truncation is the first change to make, and it is not free: it biases what the block learns about its own fixed point.</p>
+
+<h2 id="step-4">Step 4 — Train it two ways; watch one fail <a class="anchor" href="#step-4">#</a></h2>
+<p>Here is the experiment the whole tutorial exists for. Train the same model, same optimiser, same steps, under two loop-count regimes:</p>
+<ul>
+<li><b><code>short</code></b> — the naive approach: sample <code>R</code> uniformly from 4–12 during training, then loop longer at test time and hope.</li>
+<li><b><code>sampled</code></b> — the Huginn approach: sample <code>R</code> from a heavy-tailed log-normal distribution (median 16, clipped to 1–64) so the model regularly trains at loop counts beyond what you will ask of it. Huginn uses a log-normal Poisson with mean 33, median 29, mode 24; the shape — most steps moderate, a real tail of long unrolls — is what matters.</li>
+</ul>
+<pre><code class="language-python">def train(mode, steps=8000):
+    r = np.random.default_rng(11); W = 0.1 * r.standard_normal((D, D))
+    m = np.zeros_like(W); v = np.zeros_like(W)
+    for step in range(1, steps + 1):
+        e, y = batch(512)
+        R = int(r.integers(4, 13)) if mode == "short" else \
+            int(np.clip(round(np.exp(r.normal(np.log(16), 0.5))), 1, 64))
+        _, gW = loss_grad(e, y, R, W)
+        gn = np.linalg.norm(gW)
+        if gn > 1.0: gW /= gn                       # clip, as Huginn does
+        m[:] = 0.9 * m + 0.1 * gW; v[:] = 0.999 * v + 0.001 * gW * gW
+        lr = 0.0005 + 0.0025 * 0.5 * (1 + np.cos(np.pi * step / steps))
+        W[:] -= lr * (m / (1 - 0.9**step)) / (np.sqrt(v / (1 - 0.999**step)) + 1e-8)
+    return W
+
+e, y = batch(4000)
+for mode in ["short", "sampled"]:
+    W = train(mode)
+    print(mode, "rho", round(float(np.max(np.abs(np.linalg.eigvals(W)))), 3))
+    for R in [4, 8, 12, 16, 24, 32, 64, 128]:
+        s, _  = forward(e, R, W)                    # learned block
+        so, _ = forward(e, R, A)                    # oracle block
+        sn, _ = forward(e, R, W, inject=False)      # no re-injection
+        print(f"  R={R:3d} rmse={np.sqrt(np.mean((s-y)**2)):.3f} "
+              f"oracle={np.sqrt(np.mean((so-y)**2)):.3f} "
+              f"no-inject={np.sqrt(np.mean((sn-y)**2)):.3f}")</code></pre>
+<p>Actual output from our run (NumPy 1.26.4, seeds as written; about 75 seconds for both models):</p>
+<pre><code>short rho 0.977
+  R=  4 rmse=1.065 oracle=1.359 no-inject=2.306
+  R=  8 rmse=0.191 oracle=0.741 no-inject=2.337
+  R= 12 rmse=1.201 oracle=0.409 no-inject=2.369
+  R= 16 rmse=2.157 oracle=0.229 no-inject=2.393
+  R= 24 rmse=3.824 oracle=0.074 no-inject=2.580
+  R= 32 rmse=5.210 oracle=0.024 no-inject=2.583
+  R= 64 rmse=8.768 oracle=0.000 no-inject=2.586
+  R=128 rmse=11.258 oracle=0.000 no-inject=2.586
+sampled rho 0.867
+  R=  4 rmse=1.307 oracle=1.359
+  R=  8 rmse=0.668 oracle=0.741
+  R= 12 rmse=0.329 oracle=0.409
+  R= 16 rmse=0.151 oracle=0.229
+  R= 24 rmse=0.088 oracle=0.074
+  R= 32 rmse=0.122 oracle=0.024
+  R= 64 rmse=0.142 oracle=0.000
+  R=128 rmse=0.142 oracle=0.000</code></pre>
+<p>Three results, each worth stating precisely.</p>
+<p><b>1. Short-loop training actively breaks long-loop inference.</b> The <code>short</code> model is the best model in the table at <code>R = 8</code> (RMSE 0.191, beating the oracle's 0.741, because it learned a shortcut that front-loads the series). Then it degrades monotonically: 1.201 at 12 loops, 5.210 at 32, 11.258 at 128 — worse than predicting zero. Its learned spectral radius is 0.977, close enough to 1 that extra loops amplify its fixed-point error instead of contracting it. This is the single most common way looped models disappoint in practice, and it is a <em>training-distribution</em> bug, not an architecture bug. If your looped model gets worse when you loop it more, do not tune the inference loop count. Fix the training distribution.</p>
+<p><b>2. Sampled training buys a real test-time dial, with a floor.</b> The <code>sampled</code> model improves from 1.307 at 4 loops to 0.088 at 24, then plateaus at 0.142 — it converges to <em>its own</em> fixed point, which is not exactly the target's. Looping longer than the sweet spot costs latency and buys nothing, but crucially it does not diverge. That plateau shape is the same one Huginn reports per benchmark: gains, then saturation, at a task-dependent loop count. Budget your inference loops at the knee, not the maximum.</p>
+<p><b>3. Input re-injection is not optional.</b> The <code>no-inject</code> column feeds <code>e</code> only on the first loop. Error sits at 2.3–2.6 at every loop count — the state forgets the input and converges to something input-independent. Every looped design that works, from the Universal Transformer to Huginn to GLM's loop transformer, re-injects the input (Huginn concatenates state and input through a learned adapter). If you take one implementation detail from this tutorial, take that one.</p>
+
+<h2 id="step-5">Step 5 — Halting, path independence, and the stability cliff <a class="anchor" href="#step-5">#</a></h2>
+<p>Fixed loop counts waste compute on easy inputs. The classical fix is ACT-style halting; the practical version is simpler — stop when the state stops moving. Track the per-loop change <code>‖Δs‖</code> and halt when it falls below a threshold <code>ε</code>. Measured on the <code>sampled</code> model:</p>
+<pre><code>eps=0.100  halt at R=11  rmse=0.396
+eps=0.030  halt at R=18  rmse=0.103
+eps=0.010  halt at R=26  rmse=0.099
+eps=0.003  halt at R=34  rmse=0.128
+eps=0.001  halt at R=42  rmse=0.138</code></pre>
+<p>Halting at <code>ε = 0.01</code> reaches RMSE 0.099 in 26 loops instead of running a fixed 64 — and note the non-monotonicity: halting <em>later</em> (smaller <code>ε</code>) eventually hurts, because the model's fixed point is imperfect (Step 4, result 2). The halting threshold is a quality knob, not just a speed knob. Tune it on validation data, per task, the way you would tune temperature.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/recurrent-depth-looped-transformer-from-scratch-measured-tutorial/img3.webp" alt="Left: RMSE versus halting loop count for thresholds epsilon 0.1 down to 0.001, minimum near 26 loops. Right: distance between states started from two different random initialisations decaying from 0.255 at 8 loops to 0.00007 at 64 loops on a log scale"><figcaption>Diagram created for this tutorial from its own runs: halting-threshold trade-off and path-independence convergence of the sampled model.</figcaption></figure>
+<p>Path independence checks out the same way. Start the <code>sampled</code> model from two different random states (scale 2.0, larger than the input) and measure the distance between the trajectories: 0.255 RMS after 8 loops, 0.066 after 16, 0.0067 after 32, 0.00007 after 64. The random start is genuinely forgotten — which is why Huginn can initialise <code>s<sub>0</sub></code> with noise and why the recurrence behaves like an iterative solver rather than a memory. The contraction rate is set by the spectral radius (0.867 here): each loop multiplies the initial-state error by roughly that factor.</p>
+<p>That same quantity is the stability cliff. Scale the learned <code>W</code> up and watch the state after 128 loops: at scale 1.0 (ρ = 0.867) the state RMS is 2.60; at 1.1 (ρ = 0.954) it is 6.81; at 1.2 (ρ = 1.040, past 1) it explodes to 1,233. A looped block lives or dies by whether its Jacobian contracts. In a real transformer block, RMSNorm at the end of each core pass (Huginn does exactly this) is the mechanism that keeps the recurrence from either collapsing to a constant or blowing up — and Huginn's paper is candid that their first two large training runs failed by hidden-state collapse before the initialisation and normalisation were fixed. When you debug a looped model, log <code>‖Δs‖</code> per loop first. It tells you which of the three regimes — contracting, plateaued, diverging — you are in, before any benchmark does.</p>
+<p>Finally, latency. Loops are serial; there is no way to parallelise loop <code>i+1</code> before loop <code>i</code> finishes. Measured on this toy (batch 512): 0.09 ms at <code>R = 1</code>, 0.70 ms at 8, 2.71 ms at 32, 5.50 ms at 64 — linear in <code>R</code>, as it must be. In a serving stack this is the real cost of the dial from Step 2: doubling loops roughly doubles time-to-first-token for that request. Per-token adaptive halting exists precisely to spend that serial budget only where it pays.</p>
+
+<h2 id="which-approach">Which approach should you use? <a class="anchor" href="#which-approach">#</a></h2>
+<ul>
+<li><b>Loop a shared core (this tutorial)</b> when memory or download size is the constraint, when difficulty varies a lot per request and you want one model with a compute dial, or when the task is inherently iterative (multi-step reasoning, constraint satisfaction, refinement). You must train with sampled loop counts and re-inject the input; both are measured requirements above, not preferences.</li>
+<li><b>Just make it deeper (untied layers)</b> when you are compute-bound at fixed quality and memory is plentiful. Same FLOPs, more capacity, no stability cliff, no halting logic. Depth you cannot afford to store is the only depth looping gives you.</li>
+<li><b>Chain-of-thought tokens</b> when the reasoning needs to be inspectable, editable, or trained from demonstrations, and when context budget is cheap. Latent loops need no reasoning traces and spend no context, but you cannot read what the model was thinking — for some deployments that is disqualifying.</li>
+<li><b>Mixture-of-Experts</b> when the constraint is FLOPs per token and you can afford to store (or shard) a large parameter pool: the exact mirror image of looping. The two compose — a looped core whose MLP is an MoE is a legitimate design — but each adds its own routing/stability failure modes.</li>
+</ul>
+<p>And the checklist that would have saved our <code>short</code> model: sample loop counts during training with a heavy tail past your target inference count; re-inject the input every loop; normalise the state each pass; log <code>‖Δs‖</code> and the effective contraction rate; tune the halting threshold on validation data; and evaluate at loop counts <em>beyond</em> your intended maximum before shipping, because the failure mode is silent degradation, not an error message.</p>
+
+<h2 id="takeaway">The takeaway <a class="anchor" href="#takeaway">#</a></h2>
+<p>Recurrent depth turns depth from a property of the checkpoint into a property of the request. The accounting is honest: parameters stay flat (403M stored for 132 effective layers in our Step 2 example) while compute scales linearly with loops (0.8 to 26.2 GFLOPs per token). The training requirements are equally concrete, and now you have measured them yourself: train on short loops only and extra test-time loops make the model worse (RMSE 0.191 at 8 loops, 11.258 at 128); sample loop counts with a heavy tail and the same architecture improves to a knee at 24 loops and plateaus safely; drop input re-injection and the model forgets its input entirely. That is the whole mechanism behind this week's looped-model headlines — Dory2.0's AIME jump and GLM-5.4's open weights are this dial, turned by people who trained for it.</p>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="recurrent-depth-looped-transformer-from-scratch-measured-tutorial"></div><div class="comments" data-comments="recurrent-depth-looped-transformer-from-scratch-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list">
+<a class="rel-card" href="/articles/zai-glm-5-4-open-weights-754b-loop-transformer-dec23/"><span class="chip">AI News</span><h3>Z.ai just open-sourced GLM-5.4 — a 754B model that loops its own layers, in a 780GB download</h3><div class="meta">December 23, 2026 &middot; 6 min read</div></a>
+<a class="rel-card" href="/articles/nvidia-dory2-looped-model-4b-dec22/"><span class="chip">AI News</span><h3>Nvidia's Dory2.0 is a 4B model that thinks harder by looping — AIME25 jumps from 74.8 to 94.6</h3><div class="meta">December 22, 2026 &middot; 5 min read</div></a>
+<a class="rel-card" href="/articles/mixture-of-experts-routing-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Most parameters, few FLOPs: build Mixture-of-Experts routing from scratch and measure the collapse</h3><div class="meta">December 21, 2026 &middot; 9 min read</div></a>
+<a class="rel-card" href="/articles/speculative-decoding-draft-target-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Draft cheap, verify in parallel: build speculative decoding from scratch and prove the output distribution is exact</h3><div class="meta">December 20, 2026 &middot; 11 min read</div></a>
+</div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2>
+<h3>What is a recurrent-depth or looped transformer?</h3><p>A transformer split into a prelude, a shared core block applied r times in latent space with the input re-injected each pass, and a coda. Stored parameters stay flat as r grows; effective depth and per-token compute scale with r, which is chosen at inference time.</p>
+<h3>Why does my looped model get worse when I loop it more at test time?</h3><p>Almost always because it was trained only at short loop counts. Measured here: a model trained on 4–12 loops peaked at 8 loops (RMSE 0.191) and degraded monotonically to 11.258 at 128 loops. Training with loop counts sampled from a heavy-tailed distribution (Huginn uses a log-normal Poisson, mean 33) fixes it: the same architecture improved to 0.088 at 24 loops and plateaued safely.</p>
+<h3>Does looping save compute?</h3><p>No — it saves parameters and memory, and spends compute. In the accounting example here, 403M stored layer parameters reach 132 effective layers at 32 loops, but per-token compute rises from 0.8 to 13.3 GFLOPs. Looping pays when memory or per-request adaptivity is the constraint, not when you are compute-bound.</p>
+<h3>What is input re-injection, and is it necessary?</h3><p>Feeding the embedded input e into the core on every loop, not just the first: s_i = R(e, s_{i-1}). Measured here, removing it left error at 2.3–2.6 at every loop count — the state forgets the input. Every working looped design re-injects.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li>Geiping et al., Scaling up Test-Time Compute with Latent Reasoning: A Recurrent Depth Approach (arXiv:2502.05171, 2025) — Huginn (2,4,2) at h=5280, 3.5B parameters, 800B tokens, mean recurrence 32, effective depth 132, log-normal Poisson loop sampling, truncated backprop through last 8 loops, input injection and path independence. <a href="https://arxiv.org/pdf/2502.05171" rel="nofollow">arxiv.org</a></li><li>Dehghani et al., Universal Transformers (arXiv:1807.03819, 2018) — shared recurrent block, adaptive computation time halting. <a href="https://arxiv.org/abs/1807.03819v1" rel="nofollow">arxiv.org</a></li></ul></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
