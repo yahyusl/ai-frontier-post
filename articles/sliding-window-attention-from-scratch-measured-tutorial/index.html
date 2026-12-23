@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Sliding-window attention from scratch, measured: linear cost, rolling cache, and what the window forgets — AI Frontier Post</title>
+<meta name="description" content="Full attention pays quadratically for context. Sliding-window attention caps each query at the last W tokens: we build the band mask and a chunked implementation in NumPy, prove it exact against masked attention (max diff 5.6e-16), measure 11.7x at N=8192, show the rolling KV cache flattening at 0.54 GB, and measure the honest limit — a needle beyond the window retrieves exactly zero in one layer.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/sliding-window-attention-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Sliding-window attention from scratch, measured: linear cost, rolling cache, and what the window forgets">
+<meta property="og:description" content="Full attention pays quadratically for context. Sliding-window attention caps each query at the last W tokens: we build the band mask and a chunked implementation in NumPy, prove it exact against masked attention (max diff 5.6e-16), measure 11.7x at N=8192, show the rolling KV cache flattening at 0.54 GB, and measure the honest limit — a needle beyond the window retrieves exactly zero in one layer.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/sliding-window-attention-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/sliding-window-attention-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-23">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Sliding-window attention from scratch, measured: linear cost, rolling cache, and what the window forgets", "description": "Full attention pays quadratically for context. Sliding-window attention caps each query at the last W tokens: we build the band mask and a chunked implementation in NumPy, prove it exact against masked attention (max diff 5.6e-16), measure 11.7x at N=8192, show the rolling KV cache flattening at 0.54 GB, and measure the honest limit \u2014 a needle beyond the window retrieves exactly zero in one layer.", "datePublished": "2026-12-23", "dateModified": "2026-12-23", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/sliding-window-attention-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/sliding-window-attention-from-scratch-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Sliding-window attention from scratch, measured: linear cost, rolling cache, and what the window forgets", "description": "Full attention pays quadratically for context. Sliding-window attention caps each query at the last W tokens: we build the band mask and a chunked implementation in NumPy, prove it exact against masked attention (max diff 5.6e-16), measure 11.7x at N=8192, show the rolling KV cache flattening at 0.54 GB, and measure the honest limit \u2014 a needle beyond the window retrieves exactly zero in one layer.", "datePublished": "2026-12-23", "dateModified": "2026-12-23", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/sliding-window-attention-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/sliding-window-attention-from-scratch-measured-tutorial/cover.webp"}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Sliding-window attention from scratch, measured: linear cost, rolling cache, and what the window forgets</h1>
+<p class="lede">Full attention pays quadratically for context. Sliding-window attention caps each query at the last W tokens: we build the band mask and a chunked implementation in NumPy, prove it exact against masked attention (max diff 5.6e-16), measure 11.7x at N=8192, show the rolling KV cache flattening at 0.54 GB, and measure the honest limit — a needle beyond the window retrieves exactly zero in one layer.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 23, 2026 · 11 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Restrict each query to the last W keys and attention cost goes from quadratic to linear in sequence length, while the KV cache stops growing at W entries. Measured here in NumPy: a chunked implementation matches masked attention to 5.6e-16, runs 11.7× faster than full masked attention at N=8192 (W=512), and holds a 32-layer cache at 0.54 GB where full attention needs 17.18 GB at 128K. The price is exact and measurable too: in one layer, a needle more than W tokens back retrieves exactly 0. Stacked layers recover reach (L·(W−1), verified exactly), not exact recall — which is why production models mix local and global layers.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> the causal band mask, a chunked sliding-window attention that never materialises the N×N matrix, a rolling-buffer KV cache, and needle/receptive-field probes.</li><li><b>Verified here:</b> every Python block run on NumPy 1.26.4; correctness, timings, score counts, cache sizes and needle figures are actual outputs.</li><li><b>Honest limits:</b> CPU NumPy timings show scaling, not GPU kernel performance; real systems fuse the band into FlashAttention-style kernels. The retrieval limit, however, is architectural, not an artefact.</li><li><b>Cost:</b> free. No GPU, no API key.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/sliding-window-attention-from-scratch-measured-tutorial/cover.webp" alt="Left: the causal sliding-window mask as a diagonal band of width 16 instead of a full triangle. Right: measured milliseconds per head versus sequence length on a log scale, full masked attention rising quadratically to 8201 ms at N=8192 while chunked sliding-window attention with W=512 reaches only 701 ms"><figcaption>Diagram created for this tutorial from its own runs: band mask (W=16) and measured CPU timings (d=64, W=512).</figcaption></figure>
+<div class="article-body">
+<p>Every long-context model you use is paying, somewhere, for a quadratic. Full causal attention lets token <i>i</i> read every token before it, so a sequence of length N needs roughly N²/2 attention scores per head, per layer — and a KV cache that grows by one entry per token, forever, for as long as the conversation runs. At 4K tokens that is a rounding error. At 128K it is the whole serving budget: the cache alone, for a modest 32-layer model, is measured below at 17.18 GB per request.</p>
+<p>Sliding-window attention (SWA) is the oldest, simplest escape: each query may read only the most recent W tokens. Longformer introduced it for long documents in 2020; Mistral 7B brought it to decoder LLMs in 2023 with W = 4096; alternating local/global variants now sit inside a large fraction of production open-weight models. It is also the most misdescribed trick in the stack — "the model can only see 4K tokens" and "the model sees 131K tokens" are both quoted about the same architecture, and both are half true. This tutorial builds it from scratch, measures exactly what it saves, and measures exactly what it forgets.</p>
+
+<h2 id="what-youll-need">What you'll need <a href="#what-youll-need">#</a></h2>
+<ul>
+<li>Python 3.10+ and NumPy (verified here on NumPy 1.26.4). No GPU, no framework, no API key.</li>
+<li>Comfort with scaled dot-product attention: scores = QK<sup>T</sup>/√d, softmax, weighted sum of V.</li>
+<li>About 20 minutes. The timing sweep is the slow part; everything else runs in seconds.</li>
+</ul>
+<p>Convention used throughout: W is the window <em>including</em> the query token itself, so query <i>i</i> attends to keys <i>j</i> with <i>i−W &lt; j ≤ i</i>. Some papers define the window as W tokens on each side (Longformer's encoder version) or W previous tokens excluding self; when you read a model's config, check which convention its <code>sliding_window</code> field uses before comparing numbers.</p>
+
+<h2 id="step-1">Step 1 — The band mask: one extra inequality <a href="#step-1">#</a></h2>
+<p>Causal attention already applies one inequality, <i>j ≤ i</i> (no reading the future). Sliding-window attention adds a second: <i>j &gt; i−W</i> (no reading the distant past). The allowed region of the score matrix stops being a triangle and becomes a diagonal band of width W, as in the cover figure. That single change has three consequences you can compute before writing any code:</p>
+<ul>
+<li><b>Score count.</b> Row <i>i</i> has min(i+1, W) allowed entries, so the total is W·N − W(W−1)/2 instead of N(N+1)/2. At N = 32,768 with W = 4096 that is 125,831,168 scores instead of 536,887,296 — 4.27× fewer. At N = 131,072 it is 528,484,352 instead of 8,590,000,128 — 16.25× fewer. Note the honest shape of this: the saving grows with N/W, and at N ≤ W there is no saving at all.</li>
+<li><b>Per-token decode cost.</b> Generating one token reads at most W cached keys, independent of how long the conversation has run. Latency per token stops degrading with context length.</li>
+<li><b>Cache size.</b> Keys older than W can never be read again by this layer, so they can be evicted — the rolling cache of Step 4.</li>
+</ul>
+<p>Here is the reference implementation — deliberately naive, materialising the full matrix and masking it. This is the ground truth everything else is checked against:</p>
+<pre><code class="language-python">import numpy as np
+
+def softmax(x, axis=-1):
+    x = x - x.max(axis=axis, keepdims=True)
+    e = np.exp(x)
+    return e / e.sum(axis=axis, keepdims=True)
+
+def attention_masked(Q, K, V, W=None):
+    N, d = Q.shape
+    S = Q @ K.T / np.sqrt(d)
+    i = np.arange(N)[:, None]
+    j = np.arange(N)[None, :]
+    mask = (j &lt;= i)                 # causal
+    if W is not None:
+        mask &amp;= (j &gt; i - W)         # sliding window
+    S = np.where(mask, S, -1e30)
+    return softmax(S) @ V</code></pre>
+<p>Run it and you have correct SWA — but no speedup, because you still computed every score and then threw most of them away. Masking is a specification, not an implementation. That distinction is where most "I implemented sliding-window attention" code quietly fails to save anything.</p>
+
+<h2 id="step-2">Step 2 — Chunked implementation that never builds the matrix <a href="#step-2">#</a></h2>
+<p>The fix is to only ever multiply the blocks that survive the mask. Process queries in chunks of, say, 256 rows. A chunk covering queries [s, e) needs keys from max(0, s−W+1) to e — a slab of width W + chunk. Multiply just that slab, mask its two triangular corners, softmax, done. Memory for scores is chunk × (W + chunk) instead of N × N, and total arithmetic is O(N·W·d): linear in N for fixed W.</p>
+<pre><code class="language-python">def attention_swa(Q, K, V, W, chunk=256):
+    N, d = Q.shape
+    out = np.empty_like(V)
+    for s in range(0, N, chunk):
+        e = min(N, s + chunk)
+        ks = max(0, s - W + 1)              # oldest key this chunk can read
+        S = Q[s:e] @ K[ks:e].T / np.sqrt(d)
+        i = np.arange(s, e)[:, None]
+        j = np.arange(ks, e)[None, :]
+        mask = (j &lt;= i) &amp; (j &gt; i - W)
+        S = np.where(mask, S, -1e30)
+        out[s:e] = softmax(S) @ V[ks:e]
+    return out</code></pre>
+<p>First, prove it is the same function. Against the masked reference at N = 384, d = 32, the maximum absolute difference across W ∈ {1, 8, 64, 512} was 5.6e-16 — floating-point noise, i.e. exact. SWA is not an approximation of full attention; it is a different, smaller attention pattern, computed exactly. (The same is true of FlashAttention, which is why the two compose: production kernels skip out-of-band tiles inside the tiled loop.)</p>
+<p>Then measure. One head, d = 64, W = 512, float32, mean of 3 runs on one CPU:</p>
+<table>
+<thead><tr><th>N</th><th>Full masked</th><th>Chunked SWA</th><th>Speedup</th></tr></thead>
+<tbody>
+<tr><td>1,024</td><td>107.9 ms</td><td>71.9 ms</td><td>1.5×</td></tr>
+<tr><td>2,048</td><td>491.8 ms</td><td>125.6 ms</td><td>3.9×</td></tr>
+<tr><td>4,096</td><td>1,868.8 ms</td><td>317.3 ms</td><td>5.9×</td></tr>
+<tr><td>8,192</td><td>8,201.3 ms</td><td>701.4 ms</td><td>11.7×</td></tr>
+</tbody>
+</table>
+<p>Read the scaling, not the milliseconds: doubling N roughly quadruples full attention (4.6×, 3.8×, 4.4× per doubling here) and roughly doubles SWA (1.7×, 2.5×, 2.2×). That is the whole proposition. Your GPU numbers will differ by orders of magnitude; the exponents will not.</p>
+
+<h2 id="step-3">Step 3 — Stacked layers: reach is not recall <a href="#step-3">#</a></h2>
+<p>If one layer only looks W tokens back, how did Mistral 7B claim a theoretical attention span of about 131K tokens with W = 4096? Because layers compose. Layer 2's representation at position <i>i</i> is built from layer 1's representations at positions i−W+1…i, each of which already summarises its own window. Information can therefore hop up to W−1 positions further back per layer, and L layers reach L·(W−1) tokens back — 32 × 4095 ≈ 131K for Mistral's configuration.</p>
+<p>Verify the reach exactly with boolean impulse propagation — mark position 0, let each layer mark every position whose window contains a marked position, and find the furthest mark:</p>
+<pre><code class="language-python">def reach(L, W, N=4096):
+    x = np.zeros(N, bool); x[0] = True
+    for _ in range(L):
+        y = x.copy()
+        for s in range(1, W):
+            y[s:] |= x[:-s]      # position i reads i-s
+        x = y
+    return np.where(x)[0].max()
+
+for L in [1, 2, 4, 8, 16, 32]:
+    print(L, reach(L, 16))       # 15 30 60 120 240 480</code></pre>
+<p>Measured reach matches L·(W−1) exactly at every depth. So far, so good — but notice what this experiment does <em>not</em> show. A boolean mark says information <em>can</em> flow; it says nothing about how much survives the trip. Each hop mixes the distant signal into a window full of nearer tokens through a softmax that was trained mostly for local coherence. Reach grows linearly with depth; fidelity does not come with the same guarantee. Keep that distinction — it is the difference between the two half-true claims in the introduction.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/sliding-window-attention-from-scratch-measured-tutorial/img2.webp" alt="Left: bar chart of maximum reach versus stacked layers at W=16, rising exactly as 15, 30, 60, 120, 240, 480. Right: KV cache gigabytes per request at 4K, 32K and 128K context for a 32-layer model with 8 KV heads: full cache grows 0.54, 4.29, 17.18 GB while the rolling W=4096 cache stays at 0.54 GB"><figcaption>Diagram created for this tutorial from its own runs: boolean impulse reach (left) and rolling-cache arithmetic (right).</figcaption></figure>
+
+<h2 id="step-4">Step 4 — The rolling KV cache: memory that stops growing <a href="#step-4">#</a></h2>
+<p>During autoregressive decoding, each layer caches the keys and values of past tokens. With full attention that cache grows without bound. With a window, token <i>i</i>'s key is unreadable once the query position passes i+W, so the cache can be a ring buffer of exactly W slots: Mistral's paper describes storing timestep <i>i</i> at position <i>i</i> mod W, overwriting the entry that just expired.</p>
+<pre><code class="language-python">class RollingCache:
+    def __init__(self, W, d):
+        self.W = W
+        self.K = np.zeros((W, d)); self.V = np.zeros((W, d))
+        self.t = 0
+    def append(self, k, v):
+        slot = self.t % self.W       # overwrite the expired entry
+        self.K[slot] = k; self.V[slot] = v
+        self.t += 1
+    def read(self):
+        n = min(self.t, self.W)
+        return self.K[:n], self.V[:n]   # order within the window
+                                        # does not affect attention</code></pre>
+<p>One subtlety worth stating: attention is permutation-invariant over keys (position lives in the key vectors themselves, via RoPE or its kin), so the ring buffer does not need to unscramble slot order before the dot products. What it must never do is keep an expired entry <em>addressable</em> — overwriting in place handles that.</p>
+<p>Now the arithmetic that makes serving engineers care. Take 32 layers, 8 KV heads, head dimension 128, fp16: each token's cache entry costs 2 (K and V) × 32 × 8 × 128 × 2 bytes = 131,072 bytes. Full attention therefore needs 0.54 GB at 4K context, 4.29 GB at 32K and 17.18 GB at 128K — per request, before batching. The rolling cache at W = 4096 needs 0.54 GB at all three lengths (right panel above). Mistral's paper reports the same shape: an 8× cache reduction on 32K sequences. This, more than FLOPs, is why SWA shows up in serving stacks: it converts an unbounded liability into a fixed line item, which is what lets a scheduler promise a batch size.</p>
+
+<h2 id="step-5">Step 5 — Measure what the window forgets <a href="#step-5">#</a></h2>
+<p>Now the cost side, measured as sharply as the benefit. Construct a needle test with no ambiguity: a sequence where one distant token carries a unique value, the final query matches its key exactly, and every other key is orthogonal. Full attention should retrieve the value essentially perfectly; one SWA layer should retrieve it if and only if the needle sits inside the window.</p>
+<pre><code class="language-python">def needle(D, W, d=16):
+    N = D + 1
+    Q = np.zeros((N, d)); K = np.zeros((N, d)); V = np.zeros((N, d))
+    K[0, 0] = 10; Q[-1, 0] = 10; V[0, 1] = 1.0   # the needle
+    full = attention_masked(Q, K, V, None)[-1, 1]
+    swa  = attention_masked(Q, K, V, W)[-1, 1]
+    return full, swa
+
+for D in [10, 100, 500, 2000]:
+    print(D, needle(D, W=256))
+# 10   (1.0, 1.0)
+# 100  (1.0, 1.0)
+# 500  (1.0, 0.0)
+# 2000 (1.0, 0.0)</code></pre>
+<p>The result is a cliff, not a slope: retrieval is 1.000000 inside the window and exactly 0.000000 outside it, in a single layer. No training fixes this in one layer — the score is never computed, so no gradient ever asks for it. Depth softens the cliff into the diluted, indirect path of Step 3, which is often enough for topic, tone and gist, and often not enough for "copy the exact account number from 30K tokens ago." If your workload is exact long-range retrieval, a pure window is the wrong tool no matter how good the benchmark average looks; test needle-style recall at your real distances before adopting it.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/sliding-window-attention-from-scratch-measured-tutorial/img3.webp" alt="Bar chart of retrieved needle value versus needle distance: full attention retrieves 1.0 at 10, 100, 500 and 2000 tokens back, while one sliding-window layer with W=256 retrieves 1.0 at 10 and 100 but exactly 0 at 500 and 2000"><figcaption>Diagram created for this tutorial from its own runs: exact needle retrieval, one layer, W=256.</figcaption></figure>
+<p>A softer version of the same point: suppose a trained full-attention head's weight on a token decays geometrically with distance, factor r per token. The fraction of its mass inside a window W is 1 − r<sup>W</sup>. At r = 0.99, W = 512 already captures 99.4% — the window is nearly free. At r = 0.9999 (a head that genuinely spreads attention over tens of thousands of tokens), W = 512 captures 5.0% and even W = 4096 captures only 33.6%. SWA is a bet that most heads, most of the time, are local. Empirically that bet is good; the heads where it fails are exactly the retrieval heads you notice missing.</p>
+
+<h2 id="which-approach">Which approach should you use? <a href="#which-approach">#</a></h2>
+<ul>
+<li><b>Pure sliding window</b> when sequences are long, locality dominates (code completion, streaming chat, log analysis), and bounded cache/latency is worth more than exact distant recall. Pick W from your locality scale, not from habit: measure attention-mass capture or needle recall at candidate windows on your own data.</li>
+<li><b>Alternating local/global layers</b> (the Gemma-style pattern) when you need both: most layers stay cheap and local, periodic global layers restore exact any-to-any routing. You pay full cost on a fraction of layers instead of all of them.</li>
+<li><b>Window + global tokens</b> (Longformer's design) for encoder tasks: a few special tokens attend to and are attended by everything, giving the stack a shared scratchpad at O(N) extra cost.</li>
+<li><b>Dilated windows</b> when you want reach without width: attend to every d-th token in a span of d·W. Same score count, larger span, coarser resolution — Longformer used dilation in lower layers for exactly this trade.</li>
+<li><b>Full attention</b> when N is modest (a few thousand tokens), when exact retrieval is the product, or when you cannot validate recall at your real context lengths. At N ≤ W, SWA saves nothing anyway.</li>
+</ul>
+<p>And whatever you choose, implement the band in the kernel or the chunking — never as a mask over a materialised N×N matrix, which pays the quadratic cost and then discards the result.</p>
+
+<h2 id="takeaway">The takeaway <a href="#takeaway">#</a></h2>
+<p>Sliding-window attention is one extra inequality with three measured consequences: score count and runtime go linear in sequence length (11.7× faster at N = 8192 here, with the gap widening as N grows), the KV cache becomes a fixed-size ring buffer (0.54 GB flat versus 17.18 GB at 128K in the worked example), and exact retrieval beyond the window becomes impossible in one layer (1.0 inside, 0.0 outside — a cliff, not a slope). Stacked layers restore reach at exactly L·(W−1) tokens, verified above, but reach is diluted information flow, not recall. That is the complete trade, and it is a good one precisely when your workload's long-range needs are gist-shaped rather than needle-shaped. Measure which shape yours is before you choose the window.</p>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="sliding-window-attention-from-scratch-measured-tutorial"></div><div class="comments" data-comments="sliding-window-attention-from-scratch-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list">
+<a class="rel-card" href="/articles/grouped-query-attention-gqa-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Share the KV heads, keep the quality: grouped-query attention (GQA) from scratch, measured end to end</h3><div class="meta">December 15, 2026 &middot; 9 min read</div></a>
+<a class="rel-card" href="/articles/pagedattention-kv-cache-block-table-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>PagedAttention from scratch: build the block-table KV cache behind vLLM, measured</h3><div class="meta">December 18, 2026 &middot; 11 min read</div></a>
+<a class="rel-card" href="/articles/flash-attention-online-softmax-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>FlashAttention is not an approximation: build online-softmax tiling from scratch and prove it exact</h3><div class="meta">December 14, 2026 &middot; 14 min read</div></a>
+<a class="rel-card" href="/articles/rope-rotary-position-embedding-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Position is a rotation: build RoPE from scratch and prove attention only sees distance</h3><div class="meta">December 14, 2026 &middot; 11 min read</div></a>
+</div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2>
+<h3>What is sliding-window attention?</h3><p>Each query attends only to the most recent W keys (itself included) instead of the whole prefix. Cost per layer falls from O(N²·d) to O(N·W·d), and the KV cache for that layer never needs more than W entries.</p>
+<h3>Does a sliding window mean the model cannot see beyond W tokens?</h3><p>Not in a deep stack: information hops up to W−1 positions per layer, so L layers reach about L·(W−1) tokens back — verified exactly here with boolean impulse propagation (W=16, 32 layers, reach 480). But that is indirect, diluted information, not exact retrieval of a distant token.</p>
+<h3>What window size does Mistral 7B use?</h3><p>W = 4096 across 32 layers, giving a theoretical attention span of about 131K tokens, with a rolling-buffer KV cache that stops growing once the sequence passes W.</p>
+<h3>When should you not use sliding-window attention?</h3><p>When exact long-range retrieval is the task — copying a code, name or clause from far back in one step — a pure window fails by construction, as the needle test here shows (retrieved value exactly 0 beyond W in one layer). Hybrid local/global layer patterns are the usual fix.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li>Beltagy, Peters &amp; Cohan, Longformer: The Long-Document Transformer (arXiv:2004.05150, 2020) — sliding window O(n×w), dilated windows, global tokens. <a href="https://arxiv.org/abs/2004.05150" rel="nofollow">arxiv.org</a></li><li>Jiang et al., Mistral 7B (arXiv:2310.06825, 2023) — W=4096, 32 layers, ~131K theoretical span, rolling-buffer cache, 8x cache reduction at 32K. <a href="https://arxiv.org/abs/2310.06825" rel="nofollow">arxiv.org</a></li></ul></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
