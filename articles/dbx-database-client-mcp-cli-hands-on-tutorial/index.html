@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>DBX, hands-on: one 25 MB client for 100+ databases, with a CLI and MCP server for your agent — AI Frontier Post</title>
+<meta name="description" content="DBX gained 840 stars in a week. We installed its CLI and MCP server (0.4.155), wired a SQLite shop database through both, and measured where the safety rails hold — and the one default that lets an agent write.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/dbx-database-client-mcp-cli-hands-on-tutorial/">
+<meta property="og:title" content="DBX, hands-on: one 25 MB client for 100+ databases, with a CLI and MCP server for your agent">
+<meta property="og:description" content="DBX gained 840 stars in a week. We installed its CLI and MCP server (0.4.155), wired a SQLite shop database through both, and measured where the safety rails hold — and the one default that lets an agent write.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/dbx-database-client-mcp-cli-hands-on-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/dbx-database-client-mcp-cli-hands-on-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-24">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "DBX, hands-on: one 25 MB client for 100+ databases, with a CLI and MCP server for your agent", "description": "DBX gained 840 stars in a week. We installed its CLI and MCP server (0.4.155), wired a SQLite shop database through both, and measured where the safety rails hold \u2014 and the one default that lets an agent write.", "datePublished": "2026-12-24", "dateModified": "2026-12-24", "author": {"@type": "Person", "name": "Sofia Almeida"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/dbx-database-client-mcp-cli-hands-on-tutorial/", "image": "https://aifrontierpost.com/articles/dbx-database-client-mcp-cli-hands-on-tutorial/cover.webp"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is DBX?", "acceptedAnswer": {"@type": "Answer", "text": "DBX (t8y2/dbx) is an open-source, Apache-2.0 database client claiming 100+ supported databases across a desktop app, Docker web version, CLI and MCP server sharing one connection store. It had 34,513 stars on December 24, 2026, gaining 840 in the previous seven days."}}, {"@type": "Question", "name": "How do I let an AI agent query databases with DBX?", "acceptedAnswer": {"@type": "Answer", "text": "Install the MCP server with npx -y @dbx-app/mcp-server in your agent's MCP config, add a connection (in the desktop UI or via the dbx_add_connection tool), and set a read-only policy in DBX Settings, MCP before pointing it at real data. We verified version 0.4.155 against SQLite: 17 MCP tools once one connection existed."}}, {"@type": "Question", "name": "Can the DBX CLI write to my database by accident?", "acceptedAnswer": {"@type": "Answer", "text": "No: dbx query is read-only by default. In our test an UPDATE was blocked with SQL_BLOCKED, and DROP stayed blocked even with --allow-writes; dangerous SQL also needs --allow-dangerous-sql. The MCP dbx_execute_query tool, by contrast, ran an UPDATE when no MCP policy had been saved, so set the policy first."}}, {"@type": "Question", "name": "Which databases does DBX support headlessly?", "acceptedAnswer": {"@type": "Answer", "text": "In 0.4.155, dbx capabilities lists 10 direct-query types (Postgres, Redshift, MySQL, Doris, StarRocks, Manticore Search, SQLite, rqlite, KWDB, QuestDB) and 61 bridge-required types that need the desktop app, agent/JDBC infrastructure or a DBX Web backend."}}]}</script>
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>DBX, hands-on: one 25 MB client for 100+ databases, with a CLI and MCP server for your agent</h1>
+<p class="lede">DBX gained 840 stars in a week. We installed its CLI and MCP server (0.4.155), wired a SQLite shop database through both, and measured where the safety rails hold — and the one default that lets an agent write.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 24, 2026 · 11 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> DBX puts 100+ databases behind one connection store shared by a desktop app, a CLI and an MCP server. Headless, 10 database types query directly and 61 need the desktop bridge. The CLI is read-only by default and held in our tests; the MCP execute tool wrote until a policy is saved — set read-only first.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> a working DBX setup — CLI and MCP server installed, a SQLite connection added through MCP, schema and revenue queries from both surfaces, safety rails tested.</li><li><b>Verified here:</b> @dbx-app/cli and @dbx-app/mcp-server 0.4.155 on Node 24.22.1 — connections/schema/query/context/dbml/docs, SQL_BLOCKED write and DDL refusals, MCP 17 tools, dbx_query read-only rejection, dbx_execute_query update, explain full-scan, agent skill 1.1.0 offline install.</li><li><b>Honest limits:</b> desktop GUI, AI SQL assistant, Docker web, bridge-required databases, SSH tunnels and plugins documented, not exercised.</li><li><b>Cost:</b> free, Apache-2.0. No account or API key for CLI/MCP; 81 MB npm payload here.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/dbx-database-client-mcp-cli-hands-on-tutorial/cover.webp" alt="DBX 0.4.155 measured: stars, direct-query versus bridge-required database types, MCP tools"><figcaption>Diagram by AI Frontier Post from our hands-on test of DBX 0.4.155.</figcaption></figure>
+<div class="article-body">
+<p>Every team ends up with the same drawer of database tools: one client for Postgres, another for Redis, a JDBC thing for the warehouse, and a separate MCP server per database so the coding agent can look at schemas. <a href="https://github.com/t8y2/dbx" rel="nofollow">t8y2/dbx</a> is a bet that one small client can hold all of it — a desktop app, a Docker web version, a CLI, and an MCP server sharing one connection store. The bet is finding an audience: 34,513 stars and 3,088 forks when we checked on December 24, 2026, with 840 stars gained in the previous seven days. The project claims support for 100+ databases in a roughly 25 MB app, built with Tauri and Rust, Apache-2.0 licensed.</p>
+<p>We did not test the desktop GUI. We tested the two surfaces an agent actually touches: the <code>@dbx-app/cli</code> package and the <code>@dbx-app/mcp-server</code> package, both at version 0.4.155, against a SQLite database we created for the purpose. That is enough to answer the questions that matter before you hand an agent your connection list: how do connections get in, what can the agent read, what stops it writing, and where does the "100+ databases" claim need an asterisk?</p>
+<h2 id="need">What you'll need</h2>
+<ul>
+<li>Node.js 18.18 or newer for the npm launchers (the native binaries themselves need no Node; we used Node 24.22.1).</li>
+<li>One database to point at. SQLite needs nothing else; Postgres, MySQL and the other direct-query types need a reachable server.</li>
+<li>No account, no API key, and no model for anything in this tutorial. The built-in AI SQL assistant is a desktop feature and is not exercised here.</li>
+<li>About ten minutes. Both packages together installed in 21 seconds and took 81 MB on disk in our isolated prefix — that is the npm payload with native binaries, not the 25 MB desktop claim.</li>
+</ul>
+<h2 id="install">Step 1: Install the CLI and the MCP server</h2>
+<pre><code class="language-bash">npm install -g @dbx-app/cli @dbx-app/mcp-server
+dbx --version        # 0.4.155 in our test</code></pre>
+<p>Do not install with <code>--no-optional</code>: the platform binary arrives as an optional dependency, and without it there is nothing to run. Homebrew users can take the CLI from <code>brew tap t8y2/tap &amp;&amp; brew install dbx-cli</code> instead, and standalone native archives are published for macOS, Linux (glibc; Alpine/musl is not supported for the MCP binary) and Windows. Pin the version in anything a team depends on — at 0.4.x the surface is still moving, with 505 releases already on the repository.</p>
+<p>Two commands orient you before any connection exists:</p>
+<pre><code class="language-bash">dbx doctor --json
+dbx capabilities --json</code></pre>
+<p><code>doctor</code> reports where the connection store lives (<code>dbx.db</code> under the app data directory, overridable with <code>DBX_DATA_DIR</code>), whether it exists yet, and whether the desktop bridge is reachable. <code>capabilities</code> is the honest version of the marketing claim: it splits database types into <strong>direct-query</strong> types the CLI can run alone — Postgres, Redshift, MySQL, Doris, StarRocks, Manticore Search, SQLite, rqlite, KWDB and QuestDB, ten in 0.4.155 — and <strong>bridge-required</strong> types (61 of them, from Redis and MongoDB to DuckDB, ClickHouse, Snowflake and BigQuery) that need the desktop app running, its agent/JDBC infrastructure, or a DBX Web backend. The 100+ figure counts everything DBX can reach across all its surfaces; headless, you get the ten. Plan around that split, not around the headline.</p>
+<h2 id="connection">Step 2: Create a connection (the part the CLI cannot do)</h2>
+<p>The CLI has no <code>connections add</code>. Connections are created in the desktop or web UI — or through the MCP server's <code>dbx_add_connection</code> tool, which is how we did it headlessly. First, a database worth querying:</p>
+<pre><code class="language-bash">python3 - &lt;&lt;'EOF'
+import sqlite3
+c = sqlite3.connect('shop.db')
+c.executescript("""
+CREATE TABLE orders(id INTEGER PRIMARY KEY, customer TEXT, total REAL, status TEXT);
+INSERT INTO orders VALUES
+ (1,'Ada',129.5,'paid'),(2,'Grace',42.0,'pending'),
+ (3,'Ada',18.25,'paid'),(4,'Linus',300,'paid');
+CREATE TABLE products(id INTEGER PRIMARY KEY, name TEXT, price REAL);
+INSERT INTO products VALUES (1,'Keyboard',79),(2,'Mouse',29);
+""")
+c.commit()
+EOF</code></pre>
+<p>Then register the MCP server with your agent. The standard config is the whole integration:</p>
+<pre><code class="language-json">{
+  "mcpServers": {
+    "dbx": { "command": "npx", "args": ["-y", "@dbx-app/mcp-server"] }
+  }
+}</code></pre>
+<p>Ask the agent to add a connection named <code>shop</code>, type <code>sqlite</code>, host set to the absolute path of <code>shop.db</code> — for SQLite the file path goes in the host field, which is worth knowing before you debug it. The tool replies with the new connection's ID. For a server database the same call takes host, port, username, password and database in the obvious fields. One behaviour to expect: with zero connections configured, the MCP server exposes only four tools (add, duplicate, list, update connection). The query and schema tools appeared — 17 in total — once our first connection existed. If your agent says DBX has no query tool, it is probably looking at an empty store.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/dbx-database-client-mcp-cli-hands-on-tutorial/img2.webp" alt="One DBX connection store feeding desktop, CLI, MCP server and agent skill"><figcaption>Diagram by AI Frontier Post from our hands-on test of DBX 0.4.155.</figcaption></figure>
+<h2 id="cli">Step 3: Query from the terminal</h2>
+<p>With the connection in the shared store, the CLI sees it immediately — no restart, no sync step:</p>
+<pre><code class="language-bash">dbx connections list --json
+dbx schema list shop --json
+dbx schema describe shop orders --json
+dbx query shop "select customer, sum(total) as revenue
+                from orders where status='paid'
+                group by customer order by revenue desc" --json</code></pre>
+<p>Our run returned Linus at 300.0 and Ada at 147.75, with column names and a row count in clean JSON. <code>--format csv</code> pipes the same result into other tools, <code>--file query.sql</code> runs SQL from a file, <code>--limit</code> and <code>--timeout</code> (accepting <code>500ms</code>, <code>10s</code>, <code>1m</code>) bound the work, and <code>DBX_CONNECTION=shop</code> lets you drop the connection name. A warm count query took 0.18 seconds wall-clock including process start — fast enough to sit inside an agent's shell loop without ceremony.</p>
+<p>Two export commands are quietly the most agent-useful things here. <code>dbx context shop --tables orders,products</code> prints compact, prompt-ready schema text — table names, column types, primary keys — exactly what you paste into a model instead of letting it guess. <code>dbx dbml shop --out schema.dbml</code> writes a DBML file (185 bytes for our two tables), and <code>dbx docs shop --out schema.html</code> writes standalone HTML schema documentation (234 KB). Both warned, correctly, that SQLite reports no comments or foreign-key metadata, so descriptions and relationships cannot be derived — an honest limitation, stated in the output rather than papered over.</p>
+<h2 id="safety">Step 4: Test the safety rails before you trust them</h2>
+<p>The CLI is read-only by default, and the default held in every test we ran:</p>
+<pre><code class="language-bash">dbx query shop "update orders set total=0 where id=1" --json
+# exit 1 — {"error":{"code":"SQL_BLOCKED","message":"write statement is blocked."}}
+
+dbx query shop "drop table orders" --allow-writes --json
+# exit 1 — {"error":{"code":"SQL_BLOCKED","message":"DDL statement is blocked."}}</code></pre>
+<p>Writes need <code>--allow-writes</code>; dangerous SQL such as <code>DROP</code>, <code>TRUNCATE</code> and <code>ALTER</code> needs <code>--allow-dangerous-sql</code> as well, and the flags cannot widen whatever access tier, read-only protection or production protection is saved on the connection. Errors are structured JSON on stderr with stable codes — an unknown connection returns <code>CONNECTION_NOT_FOUND</code> and exit 1 — which makes the CLI safe to script against.</p>
+<p>The MCP side has two query tools with different contracts, and the difference is the most important finding in this tutorial. <code>dbx_query</code> is read-only by construction: our <code>DELETE</code> was rejected with <code>READ_ONLY_QUERY_REJECTED</code>. But <code>dbx_execute_query</code> ran our <code>UPDATE</code> and reported one row affected — with no policy configured, because we had never opened the desktop app to save one. DBX's model is that you set the connection allowlist and the access mode (Read only, Data read/write, Full access; stored as <code>read_only</code>, <code>safe_write</code>, <code>high_risk_write</code>) in DBX Settings → MCP, and the server reloads that policy on every request. Until you do, do not assume the agent is read-only. Set the policy first, or point the MCP server at a replica. This is a configuration obligation, not a flaw in the enforcement — but it is exactly the kind of default that bites.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/dbx-database-client-mcp-cli-hands-on-tutorial/img3.webp" alt="Safety tests: CLI and MCP read-only blocks held, MCP execute_query write ran without a saved policy"><figcaption>Diagram by AI Frontier Post from our hands-on test of DBX 0.4.155.</figcaption></figure>
+<h2 id="agent">Step 5: Give the agent the skill, then ask real questions</h2>
+<pre><code class="language-bash">dbx agent setup     # installs the bundled DBX skill, offline
+dbx agent status --json</code></pre>
+<p>Setup installed skill version 1.1.0 under <code>~/.agents/skills/dbx</code> (a <code>SKILL.md</code> plus command, safety and workflow references) with no network access, and refuses to overwrite a locally modified copy unless you pass <code>--force</code>. Shell-capable agents then know the CLI's commands and its safety rules without you writing the prompt.</p>
+<p>Through MCP, the workflow we verified end to end: <code>dbx_list_tables</code> and <code>dbx_describe_table</code> for orientation, <code>dbx_get_schema_context</code> for the prompt-ready summary, <code>dbx_query</code> for the revenue aggregation (Ada 147.75, Linus 300.0, 0 ms execution), and <code>dbx_explain_query</code> for a plan — which correctly reported a full scan of <code>orders</code> with no index used. Results come back as both a Markdown table for the model and structured content for the client. That combination — schema first, read-only query second, explain before optimising — is the loop that keeps an agent from hallucinating column names or running the expensive version of a query.</p>
+<h2 id="alternatives">When to use DBX vs alternatives</h2>
+<p>Against DBeaver, DBX's pitch is weight and agent access: no Java runtime, a small native binary, and MCP plus CLI surfaces DBeaver does not offer — at the cost of DBeaver's maturity and driver depth. Against TablePlus, DBX is free and open source where TablePlus is freemium, with a far wider database list and a rougher, faster-moving edge. Against per-database MCP servers, DBX's win is one connection store and one policy surface instead of N configs with N credential copies; its cost is the bridge split — if your stack is Redis, MongoDB and DuckDB with no desktop app in the loop, the headless story is thinner than the headline suggests. If you only ever query one Postgres database from one agent, a dedicated Postgres MCP server with a read-only role is simpler and easier to reason about. DBX earns its place when the drawer of tools is the problem.</p>
+<h2 id="takeaway">The takeaway</h2>
+<p>DBX is a genuinely useful consolidation: one connection store feeding a desktop client, a scriptable CLI with structured errors and read-only defaults, and an MCP server whose schema tools make agents measurably less likely to invent your database. The two things to carry into production are the capability split — ten direct-query types headless, the rest behind the desktop bridge or web backend — and the MCP policy obligation: save a read-only policy before an agent touches real data, because <code>dbx_execute_query</code> will otherwise write. Do those two things and the 840-stars-a-week momentum is easy to understand.</p>
+<p><em>What we did not exercise: the desktop GUI and its AI SQL assistant, the Docker web deployment, any bridge-required database (Redis, MongoDB, DuckDB and friends), SSH tunnels, plugins, and the Streamable HTTP MCP transport. Numbers above are from our SQLite test on version 0.4.155.</em></p>
+<h2 id="related">Related articles</h2>
+<ul>
+<li><a href="/articles/agentleak-llm-agent-privacy-leak-testing-hands-on-tutorial/">AgentLeak, hands-on: catch your agent leaking secrets through logs, memory, and tool calls</a></li>
+<li><a href="/articles/posthog-tastelab-mcp-ui-calibration-hands-on-tutorial/">Tastelab, hands-on: make your coding agent show UI sketches before it builds them</a></li>
+<li><a href="/articles/xibe-coding-agent-harness-hands-on-tutorial/">Xibe, hands-on: a 47 ms coding-agent harness in one static binary</a></li>
+</ul>
+</div>
+</article>
+</div></main>
+
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
