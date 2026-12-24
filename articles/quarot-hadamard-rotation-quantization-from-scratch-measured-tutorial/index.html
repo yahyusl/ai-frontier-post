@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Rotate the outliers away: build QuaRot-style Hadamard quantization from scratch and measure INT4 error — AI Frontier Post</title>
+<meta name="description" content="Outlier channels crush per-token INT4 activation quantization — 97.9% of codes land on zero in our test. QuaRot rotates the network with a randomized Hadamard transform so the same function computes in a basis with no outliers. We build it in NumPy, prove invariance to 1e-15, and measure INT4 output error falling from 0.296 to 0.172 — plus the 2-bit case where rotation loses.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/quarot-hadamard-rotation-quantization-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Rotate the outliers away: build QuaRot-style Hadamard quantization from scratch and measure INT4 error">
+<meta property="og:description" content="Outlier channels crush per-token INT4 activation quantization — 97.9% of codes land on zero in our test. QuaRot rotates the network with a randomized Hadamard transform so the same function computes in a basis with no outliers. We build it in NumPy, prove invariance to 1e-15, and measure INT4 output error falling from 0.296 to 0.172 — plus the 2-bit case where rotation loses.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/quarot-hadamard-rotation-quantization-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/quarot-hadamard-rotation-quantization-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-24">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Rotate the outliers away: build QuaRot-style Hadamard quantization from scratch and measure INT4 error", "description": "Outlier channels crush per-token INT4 activation quantization \u2014 97.9% of codes land on zero in our test. QuaRot rotates the network with a randomized Hadamard transform so the same function computes in a basis with no outliers. We build it in NumPy, prove invariance to 1e-15, and measure INT4 output error falling from 0.296 to 0.172 \u2014 plus the 2-bit case where rotation loses.", "datePublished": "2026-12-24", "dateModified": "2026-12-24", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/quarot-hadamard-rotation-quantization-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/quarot-hadamard-rotation-quantization-from-scratch-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Rotate the outliers away: build QuaRot-style Hadamard quantization from scratch and measure INT4 error</h1>
+<p class="lede">Outlier channels crush per-token INT4 activation quantization — 97.9% of codes land on zero in our test. QuaRot rotates the network with a randomized Hadamard transform so the same function computes in a basis with no outliers. We build it in NumPy, prove invariance to 1e-15, and measure INT4 output error falling from 0.296 to 0.172 — plus the 2-bit case where rotation loses.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 24, 2026 · 11 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> A handful of outlier channels set the INT4 scale and crush everything else to zero — 97.9% of codes in our synthetic test. Rotate activations and weights by the same randomized Hadamard transform and the function is unchanged (invariance error 1e-15) while the channel imbalance collapses from 33× to 1.29× and INT4 output error falls from 0.296 to 0.172. At 2 bits rotation loses; with no outliers it does nothing. That is QuaRot, built and measured from scratch.</div>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/quarot-hadamard-rotation-quantization-from-scratch-measured-tutorial/cover.webp" alt="Sorted per-channel max activation on a log scale: raw activations spike to 124 in 8 outlier channels while the median channel peaks at 3.75; after randomized Hadamard rotation all 512 channels peak between about 12 and 19"><figcaption>Chart created for this tutorial from its own measurements: per-channel max |activation| over 4,096 tokens, raw vs rotated. Same RMS, no outliers.</figcaption></figure>
+<div class="article-body">
+<p>Quantizing a language model's <em>weights</em> to 4 bits is a solved-enough problem — GPTQ, AWQ and their descendants do it with small quality loss, and every local-LLM runtime ships the result. Quantizing the <em>activations</em> to 4 bits is where things fall apart, and the reason has a name: <strong>outlier channels</strong>. In a trained transformer, a handful of hidden dimensions carry values 10–100× larger than the rest, consistently, across tokens. A per-token INT4 quantizer has 15 usable levels and one scale, and that scale is set by the largest value in the row — the outlier. Everything else gets crushed into the bottom one or two codes. You paid for 4 bits and use about one.</p>
+<p>QuaRot (Ashkboos et al., 2024) fixes this with a move that sounds like a magic trick: <em>rotate the network</em>. Multiply the hidden state by an orthogonal matrix, fold the inverse rotation into the neighboring weights, and the model computes exactly the same function — but in the rotated basis, the outlier energy is spread evenly over every channel, and INT4 suddenly works. This tutorial builds that idea from scratch in NumPy: the fast Walsh–Hadamard transform, the invariance proof checked to 1e-15, the measured INT4 error before and after, and the places where rotation stops helping — including one bit-width where it actively hurts.</p>
+
+<h2 id="what-you-need">What you'll need</h2>
+<ul>
+<li><strong>Python 3.10+</strong> with NumPy (<code>pip install numpy</code>). No GPU, no model download, no API key.</li>
+<li><strong>Background:</strong> matrix multiplication and what symmetric quantization is (scale = max/7 for INT4, round, clip). Both are defined inline where used.</li>
+<li><strong>Cost:</strong> free. Every number below is actual output from the code shown (NumPy 1.26.4, seed 7). The activations are synthetic — Gaussian with 8 of 512 channels scaled 30× — chosen to mimic the outlier structure real models show; the paper's end-to-end results on LLaMA-2 are cited separately and labeled as theirs.</li>
+</ul>
+
+<h2 id="step-1">Step 1: See the failure — 97.9% of your INT4 codes are zero</h2>
+<p>Start with the quantizer and the crime scene. Per-token symmetric quantization gives each token row one scale, set by its largest absolute value:</p>
+<pre><code class="language-python">import numpy as np
+rng = np.random.default_rng(7)
+
+def quant_sym(x, bits):
+    """Per-token (per-row) symmetric quantization, dequantized output."""
+    qmax = 2 ** (bits - 1) - 1                      # 7 for INT4
+    s = np.max(np.abs(x), axis=1, keepdims=True) / qmax
+    return np.clip(np.round(x / s), -qmax - 1, qmax) * s
+
+d, T = 512, 4096
+X = rng.standard_normal((T, d))                     # activations
+out = rng.choice(d, 8, replace=False)               # 8 outlier channels
+X[:, out] *= 30                                     # ...at 30x scale
+W = rng.standard_normal((d, d)) / np.sqrt(d)
+Y = X @ W.T</code></pre>
+<p>Measure what the outliers do to the distribution, and what INT4 does to the output:</p>
+<pre><code class="language-text">raw  max|x| = 123.84   rms = 3.85   kurtosis = 166.7
+     channel-max median = 3.75   max/median channel = 33.0
+INT4 codes: 97.9% are exactly zero, 98.9% are in {-1, 0, 1}
+INT4 activation relative error ||X-Xq||/||X|| = 0.2645</code></pre>
+<p>That code histogram is the whole problem in one line. The scale is roughly 124/7 ≈ 17.7, so any activation below about 8.8 in magnitude rounds to zero — which is nearly all of them. The 504 well-behaved channels, the ones carrying most of the information, are quantized to a single bit of "small positive / small negative / nothing." Clipping search does not save you: scanning the clip ratio α from 0.3 to 1.0, the best INT4 error only improves from 0.2645 to 0.2641 (α = 0.975), because clipping the outlier means destroying the outlier, and the outlier is real signal the next layer expects. Diagonal rescaling tricks (SmoothQuant, AWQ) move the difficulty between activations and weights, but a diagonal transform cannot make an outlier <em>go away</em> — it can only choose which operand carries it. For that you need to mix channels.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/quarot-hadamard-rotation-quantization-from-scratch-measured-tutorial/img3.webp" alt="Histograms of INT4 codes for 4,096 by 512 activations: raw activations put 97.9 percent of codes at exactly zero, while after Hadamard rotation only 13.9 percent are zero and codes spread across the range"><figcaption>Chart created for this tutorial from its own measurements: INT4 code usage, per-token symmetric quantization, raw vs rotated activations.</figcaption></figure>
+
+<h2 id="step-2">Step 2: The rotation — a Hadamard matrix mixes everything, exactly</h2>
+<p>An orthogonal matrix <code>R</code> (<code>R R^T = I</code>) rotates a vector without changing its length. If every entry of <code>R</code> has the same magnitude, every output coordinate is an equal-weight mix of all input coordinates — one huge input coordinate contributes equally, and therefore modestly, to every output. The Walsh–Hadamard matrix is exactly that: entries ±1/√d. A single spike of 64 in one of 512 channels becomes 64/√512 = 2.828 in <em>every</em> channel after rotation — same total energy, no outlier. QuaRot uses a <em>randomized</em> Hadamard transform: flip random signs first, then apply Hadamard, so no input pattern can align adversarially with the fixed ±1 structure.</p>
+<p>You never build the matrix. The fast Walsh–Hadamard transform (FWHT) is a butterfly of additions and subtractions, O(d log d) instead of O(d²), and it is its own inverse:</p>
+<pre><code class="language-python">def fwht(x):
+    """Normalized Walsh-Hadamard transform along the last axis.
+    d must be a power of two. Self-inverse: fwht(fwht(x)) == x."""
+    y = x.copy().astype(float); n = y.shape[-1]; h = 1
+    while h &lt; n:
+        y = y.reshape(y.shape[:-1] + (-1, 2 * h))
+        a, b = y[..., :h].copy(), y[..., h:].copy()
+        y[..., :h], y[..., h:] = a + b, a - b
+        y = y.reshape(x.shape); h *= 2
+    return y / np.sqrt(n)
+
+signs = np.where(rng.random(d) &lt; 0.5, -1.0, 1.0)
+Xr = fwht(X * signs)          # rotated activations
+Wr = fwht(W * signs)          # each weight row rotated the same way</code></pre>
+<pre><code class="language-text">fwht vs explicit Hadamard matrix:  max diff 2.0e-14
+fwht(fwht(x)) == x:               max diff 1.4e-14
+norm preservation ||Xr|| vs ||X||: rel err 1.1e-16
+rotated: max|x| = 18.72  rms = 3.85 (unchanged)  kurtosis = 3.01
+         channel-max median = 14.47  max/median channel = 1.29</code></pre>
+<p>Read those numbers carefully, because they are the mechanism. The RMS is identical (3.851 both ways — rotation conserves energy), but the shape is transformed: kurtosis collapses from 166.7 to 3.01, which is the kurtosis of a Gaussian. The worst channel is now only 1.29× the median channel instead of 33×. There is no longer any coordinate a quantizer has to sacrifice the rest of the row for. Note the trade: the <em>typical</em> channel got bigger (median channel-max 3.75 → 14.47) because it now carries its share of the outlier energy. That is fine — quantization cares about the ratio of max to typical, not the absolute scale, since the scale factor absorbs the rest.</p>
+
+<h2 id="step-3">Step 3: Why the network doesn't notice — computational invariance</h2>
+<p>Rotating activations is only useful if the model still computes the same thing. It does, by one line of algebra. For any orthogonal <code>R</code>:</p>
+<pre><code class="language-text">Y = X W^T = (X R^T) (W R^T)^T        because R^T R = I</code></pre>
+<p>Rotate the activations by <code>R</code>, rotate each weight row by the same <code>R</code>, and the product is unchanged. In the code above, <code>Xr</code> and <code>Wr</code> are exactly that pair, and the check is not approximate:</p>
+<pre><code class="language-python">rel = lambda a, b: np.linalg.norm(a - b) / np.linalg.norm(a)
+print(rel(Y, Xr @ Wr.T))     # 1.07e-15  -- float64 round-off, not error</code></pre>
+<p>The reason this scales from one matmul to a whole transformer is RMSNorm. RMSNorm divides each row by its root-mean-square — a function of the row's <em>length</em> only — and rotation preserves length, so RMSNorm commutes with rotation: <code>rmsnorm(X R^T) = rmsnorm(X) R^T</code> (verified here to 1.0e-15; fold the norm's per-channel gain into the following weight matrix first, since the gain is diagonal and does not commute). That is the <em>computational invariance</em> QuaRot borrows from SliceGPT: put one rotation on the residual stream, fold <code>R</code> and <code>R^T</code> into the embedding, attention and MLP projections on either side, and the rotated network is the same network — the rotation costs nothing at inference because it no longer exists as an operation. Two places cannot be folded this way — the MLP down-projection input (after the nonlinearity) and the attention keys/values — and there QuaRot applies the Hadamard transform <em>online</em>, at runtime, which is why the O(d log d) butterfly matters. Measured here, transforming 1,024 rows: at d=512 the FWHT takes 2.04 ms against 38.8 ms for the dense matrix (19×); at d=4096, 23.7 ms against 2,889 ms (122×). And where d is not a power of two (an MLP width of 12,288, say), the paper factorizes d = 2^n · m and uses a Kronecker product with a small known Hadamard matrix of size m.</p>
+
+<h2 id="step-4">Step 4: Quantize both sides and measure the win</h2>
+<p>Now the payoff. Quantize activations per-token and weights per-output-channel, at 8/4/3/2 bits, raw versus rotated, and compare against the exact output:</p>
+<pre><code class="language-python">def quant_rows(x, bits):      # same as quant_sym, any matrix
+    qmax = 2 ** (bits - 1) - 1
+    s = np.max(np.abs(x), axis=1, keepdims=True) / qmax
+    return np.clip(np.round(x / s), -qmax - 1, qmax) * s
+
+for bits in [8, 4, 3, 2]:
+    raw = rel(Y, quant_rows(X, bits) @ quant_rows(W, bits).T)
+    rot = rel(Y, quant_rows(Xr, bits) @ quant_rows(Wr, bits).T)
+    print(bits, round(raw, 4), round(rot, 4))</code></pre>
+<pre><code class="language-text">bits   raw output rel err   rotated output rel err
+   8        0.0335                0.0096      (3.5x better)
+   4        0.2956                0.1723      (1.7x better)
+   3        0.4312                0.4149      (1.04x better)
+   2        0.9894                1.1296      (rotation LOSES)</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/quarot-hadamard-rotation-quantization-from-scratch-measured-tutorial/img2.webp" alt="Line chart of relative output error versus bits for weights and activations: rotated beats raw at 8 bits (0.010 vs 0.034), 4 bits (0.172 vs 0.296) and 3 bits (0.415 vs 0.431), but loses at 2 bits (1.130 vs 0.989)"><figcaption>Chart created for this tutorial from its own measurements: relative output error, raw vs rotated, weights and activations quantized together.</figcaption></figure>
+<p>Three things to take from this table. First, the win is real where it matters: at INT4 — the W4A4 operating point QuaRot targets — output error drops from 0.296 to 0.172, and with weights kept exact (activation-only quantization) from 0.266 to 0.109, a 2.4× improvement. Second, be honest about the absolute numbers: naive round-to-nearest at 4 bits is crude, which is why QuaRot pairs the rotation with GPTQ for the weights; the rotation is what makes the <em>activations</em> quantizable at all, and the paper reports the end-to-end result on LLaMA-2-70B at W4A4KV4 as at most 0.29–0.47 WikiText-2 perplexity lost (v1/v2 of the paper) with 99% of zero-shot performance retained. Third, the 2-bit row: rotation <em>hurts</em>. At 2 bits there are only 3 usable levels, and spreading the outlier energy into every channel means every channel is now large relative to a 3-level grid — the error exceeds the signal either way (0.99 and 1.13), but the raw version at least preserves the outlier channels themselves. Rotation is a 4-bit technique; below that you need a different idea.</p>
+<p>Two controls keep the claim honest. With <em>no</em> outliers in the activations, rotation changes nothing: INT4 error 0.1344 raw vs 0.1349 rotated — the transform is not magic, it only removes the pathology. And the choice of rotation matters less here than you might fear: 20 different random sign patterns gave INT4 activation errors between 0.1082 and 0.1085, while 3 random orthogonal matrices (QR of Gaussian) gave 0.134–0.137 — measurably worse than Hadamard on this synthetic data, and far more expensive to apply. SpinQuant's contribution starts exactly where this leaves off: on real models, different random rotations can differ by up to 13 points of downstream accuracy, so they <em>learn</em> the rotation matrices (Cayley optimization on a small calibration set, weights frozen), narrowing the W4A4KV4 gap to full precision on LLaMA-2-7B to 2.9 points.</p>
+
+<h2 id="step-5">Step 5: Where rotation sits among the alternatives</h2>
+<ul>
+<li><strong>Group quantization</strong> (a separate scale every 32/64/128 channels, as in GGUF/AWQ formats) attacks the same problem by localizing the scale. Measured here on raw activations at INT4: group-128 error 0.225, group-64 0.179, group-32 0.132 — group-32 raw (0.132) approaches per-token rotated (0.108) at the cost of storing a scale per group and a less hardware-friendly kernel. They compose: rotated + group-128 measured 0.0997, the best INT4 activation number in this tutorial.</li>
+<li><strong>Diagonal rescaling</strong> (SmoothQuant, AWQ): move difficulty from activations to weights channel by channel. Cheap, no architecture change, but cannot eliminate an outlier — and AWQ is primarily a weight-quantization method; activations stay FP16.</li>
+<li><strong>Rotation</strong> (QuaRot, SpinQuant): the only family here that makes <em>activations and KV cache</em> 4-bit viable, which is what unlocks INT4 tensor-core matmuls end to end (W4A4KV4) rather than just smaller weight files. The price is surgery on the model: RMSNorm gain folding, online Hadamard transforms in the MLP and attention, and kernels that support them.</li>
+</ul>
+<p>Rule of thumb: if you only need smaller weights on disk, use GPTQ/AWQ and stop. If you need activation quantization — because you want 4-bit <em>compute</em>, or a 4-bit KV cache for long context — rotation is the technique that makes the distributions cooperate, and everything else is damage control.</p>
+
+<h2 id="pitfalls">Pitfalls</h2>
+<ul>
+<li><strong>Rotating only one side.</strong> <code>Xr @ W.T</code> is a different function. The invariance needs the same rotation folded into the weights; a mismatch is silent and catastrophic.</li>
+<li><strong>Forgetting the RMSNorm gain.</strong> The per-channel gain γ is diagonal and does not commute with rotation. Fold γ into the next weight matrix <em>before</em> rotating, or the equivalence breaks.</li>
+<li><strong>Non-power-of-two dimensions.</strong> The plain FWHT needs d = 2^n. For other widths use the Kronecker factorization (or pad, and accept the waste).</li>
+<li><strong>Expecting 2-bit miracles.</strong> Measured above: at 2 bits rotation makes output error worse (1.13 vs 0.99). W4A4 is the sweet spot this family was built for.</li>
+<li><strong>Judging by activation error alone.</strong> What matters is output error after the matmul — and ultimately perplexity. Activation rel-err improved 2.4× here at INT4 while end-to-end output error improved 1.7×, because weight quantization error (0.134 at INT4, unchanged by rotation: 0.1341) becomes the floor.</li>
+</ul>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>Outlier channels are a coordinate-system problem, and coordinate-system problems have coordinate-system solutions. One randomized Hadamard rotation — foldable into the weights for free wherever RMSNorm gives you invariance, and O(d log d) online where it doesn't — turned a 33× channel imbalance into 1.29×, Gaussianized the kurtosis from 166.7 to 3.01, un-zeroed the INT4 code histogram (97.9% → 13.9% zeros), and cut INT4 output error from 0.296 to 0.172 in a from-scratch NumPy build, with the full-precision function provably unchanged at 1e-15. That is the entire QuaRot idea, and it is why the current frontier of LLM quantization is not better rounding — it is better bases. SpinQuant learning the rotation, and its successors, are all refinements of the same sentence: <em>rotate first, then quantize.</em></p>
+
+<section class="faq" aria-label="Frequently asked questions"><h2>FAQ</h2>
+<h3>Does rotation change what the model computes?</h3><p>No — in full precision it is exact. (X R^T)(W R^T)^T = X W^T for orthogonal R, and RMSNorm commutes with rotation once its gain is folded into the next weights. Measured invariance error here: 1.07e-15 relative, which is float64 round-off. All the error comes from the quantization you do afterwards, in the friendlier basis.</p>
+<h3>Why Hadamard instead of a random rotation matrix?</h3><p>Three reasons: every entry has equal magnitude, so mixing is maximal; the fast transform is O(d log d) with only additions (measured 122× faster than the dense matrix at d=4096); and on this synthetic test it beat random orthogonal matrices on INT4 activation error (0.108 vs 0.134–0.137). Random sign flips before the transform prevent adversarial alignment.</p>
+<h3>Should I use this instead of GPTQ or AWQ?</h3><p>They solve different halves. GPTQ/AWQ quantize weights well with activations in FP16. Rotation is what makes 4-bit activations and KV cache viable (W4A4KV4) — QuaRot itself uses GPTQ for the weights on top of the rotation. If you only need a smaller model file, weight-only methods are simpler.</p>
+<h3>Where does rotation stop helping?</h3><p>At very low bit-widths and when there are no outliers. Measured here: 2-bit output error got worse with rotation (1.130 vs 0.989), and with outlier-free Gaussian activations INT4 error was unchanged (0.1349 vs 0.1344). The technique targets the outlier pathology specifically, at 4 bits.</p></section>
+
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li>Ashkboos et al., QuaRot: Outlier-Free 4-Bit Inference in Rotated LLMs (NeurIPS 2024) — randomized Hadamard rotations, computational invariance, W4A4KV4 results on LLaMA-2. <a href="https://arxiv.org/abs/2404.00456" rel="nofollow">arxiv.org</a></li><li>Liu et al., SpinQuant: LLM Quantization with Learned Rotations (ICLR 2025) — learned rotations via Cayley optimization; up to 13-point spread across random rotations. <a href="https://arxiv.org/abs/2405.16406" rel="nofollow">arxiv.org</a></li><li>All measurements in this tutorial were produced by running the code shown (NumPy 1.26.4, seed 7) on synthetic activations (4,096×512 Gaussian, 8 channels at 30×); they demonstrate the mechanism, not end-to-end model quality.</li></ul></section>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="quarot-hadamard-rotation-quantization-from-scratch-measured-tutorial"></div><div class="comments" data-comments="quarot-hadamard-rotation-quantization-from-scratch-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/gptq-hessian-error-compensation-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>GPTQ from scratch, measured: quantize one column, let the rest absorb the error</h3><div class="meta">December 22, 2026 · 11 min read</div></a><a class="rel-card" href="/articles/rmsnorm-vs-layernorm-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Delete the mean: build RMSNorm from scratch and measure it against LayerNorm</h3><div class="meta">December 16, 2026 · 11 min read</div></a><a class="rel-card" href="/articles/multi-head-latent-attention-mla-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Cache 576 numbers, not 32,768: build multi-head latent attention (MLA) from scratch and prove absorption is exact</h3><div class="meta">December 17, 2026 · 11 min read</div></a><a class="rel-card" href="/articles/rope-rotary-position-embedding-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Position is a rotation: build RoPE from scratch and prove attention only sees distance</h3><div class="meta">December 14, 2026 · 11 min read</div></a></div></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
