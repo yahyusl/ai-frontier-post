@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Sinkhorn from scratch, measured: turn a cost matrix into a transport plan you can differentiate through — AI Frontier Post</title>
+<meta name="description" content="Optimal transport finds the cheapest way to morph one distribution into another, but the exact problem is a linear program. Add one entropy term and it collapses into alternating row and column rescaling — the Sinkhorn algorithm. We build it in NumPy, verify the marginals to 1e-9, measure the epsilon trade-off against the exact LP optimum, recover a Hungarian assignment as a soft matrix, and prove the gradient of the regularized cost is the plan itself.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/sinkhorn-optimal-transport-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Sinkhorn from scratch, measured: turn a cost matrix into a transport plan you can differentiate through">
+<meta property="og:description" content="Optimal transport finds the cheapest way to morph one distribution into another, but the exact problem is a linear program. Add one entropy term and it collapses into alternating row and column rescaling — the Sinkhorn algorithm. We build it in NumPy, verify the marginals to 1e-9, measure the epsilon trade-off against the exact LP optimum, recover a Hungarian assignment as a soft matrix, and prove the gradient of the regularized cost is the plan itself.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/sinkhorn-optimal-transport-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/sinkhorn-optimal-transport-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-24">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Sinkhorn from scratch, measured: turn a cost matrix into a transport plan you can differentiate through", "description": "Optimal transport finds the cheapest way to morph one distribution into another, but the exact problem is a linear program. Add one entropy term and it collapses into alternating row and column rescaling \u2014 the Sinkhorn algorithm. We build it in NumPy, verify the marginals to 1e-9, measure the epsilon trade-off against the exact LP optimum, recover a Hungarian assignment as a soft matrix, and prove the gradient of the regularized cost is the plan itself.", "datePublished": "2026-12-24", "dateModified": "2026-12-24", "author": {"@type": "Person", "name": "Marcus Doyle", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/sinkhorn-optimal-transport-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/sinkhorn-optimal-transport-from-scratch-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Sinkhorn from scratch, measured: turn a cost matrix into a transport plan you can differentiate through", "description": "Optimal transport finds the cheapest way to morph one distribution into another, but the exact problem is a linear program. Add one entropy term and it collapses into alternating row and column rescaling \u2014 the Sinkhorn algorithm. We build it in NumPy, verify the marginals to 1e-9, measure the epsilon trade-off against the exact LP optimum, recover a Hungarian assignment as a soft matrix, and prove the gradient of the regularized cost is the plan itself.", "datePublished": "2026-12-24", "dateModified": "2026-12-24", "author": {"@type": "Person", "name": "Marcus Doyle", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/sinkhorn-optimal-transport-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/sinkhorn-optimal-transport-from-scratch-measured-tutorial/cover.webp"}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Sinkhorn from scratch, measured: turn a cost matrix into a transport plan you can differentiate through</h1>
+<p class="lede">Optimal transport finds the cheapest way to morph one distribution into another, but the exact problem is a linear program. Add one entropy term and it collapses into alternating row and column rescaling — the Sinkhorn algorithm. We build it in NumPy, verify the marginals to 1e-9, measure the epsilon trade-off against the exact LP optimum, recover a Hungarian assignment as a soft matrix, and prove the gradient of the regularized cost is the plan itself.</p>
+<div class="byline"><span class="avatar">MD</span><span class="who"><b>Marcus Doyle</b><span>Senior Technology Writer · December 24, 2026 · 11 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Compile your output format into a character-level automaton, delete every token that would break it before sampling, and invalid output becomes unreachable rather than unlikely. Measured here with a 66-token vocabulary and a toy model: valid JSON rose from 50.8% to 99.95% over 2,000 samples each, the mask allowed 10.5 of 66 tokens and removed 4.5% of probability mass per step, and caching one mask per automaton state cut mask cost from 23.3 to 0.10 microseconds — the miniature of XGrammar's adaptive token-mask cache.</div>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/sinkhorn-optimal-transport-from-scratch-measured-tutorial/cover.webp" alt="Left: source and target Gaussian histograms centered at 0.3 and 0.65. Right: the Sinkhorn transport plan heatmap at epsilon 0.001, a bright diagonal band showing mass moving from source positions to target positions"><figcaption>Chart created for this tutorial from its own measurements: the two histograms of Step 3 and the transport plan P at eps=0.001. Row sums equal the source, column sums equal the target.</figcaption></figure>
+<div class="article-body">
+<p>Somewhere in your stack there is a matching problem wearing a disguise. Tokens need assigning to experts without overloading any of them. A generated distribution needs comparing against a target distribution, not just sample by sample. Embeddings from two modalities need aligning. A soft permutation needs to live inside a neural network so gradients can flow through the choice itself. All of these are the same problem — <em>optimal transport</em>: given a source distribution <code>a</code>, a target distribution <code>b</code>, and a cost matrix <code>C</code> saying what it costs to move one unit of mass from each source bin to each target bin, find the cheapest transport plan <code>P</code>.</p>
+<p>The exact problem is a linear program, and linear programs do not compose with gradient descent. The trick that changed that, popularized for machine learning by Marco Cuturi in 2013, is to add one entropy term to the objective. The regularized problem has a solution with a shockingly simple structure, and it is computed by an algorithm from 1967 that does nothing but alternately rescale rows and columns: Sinkhorn–Knopp. This tutorial builds it from scratch, measures exactly what the entropy term costs you, and shows where the naive implementation silently breaks.</p>
+
+<h2 id="what-you-need">What you'll need</h2>
+<ul>
+<li><strong>Python 3.10+</strong> with NumPy (<code>pip install numpy</code>). SciPy is used once, for the exact Hungarian assignment to compare against (<code>pip install scipy</code>).</li>
+<li><strong>Background:</strong> matrix multiplication and what a probability distribution is. Everything transport-specific is built here.</li>
+<li><strong>Cost:</strong> free. No GPU, no API key. Every number below is actual output from the code shown, run on NumPy 1.26.4.</li>
+</ul>
+
+<h2 id="step-1">Step 1: The problem — a plan whose margins are the distributions</h2>
+<p>A transport plan <code>P</code> is a matrix of non-negative numbers where <code>P[i,j]</code> is how much mass moves from source bin <code>i</code> to target bin <code>j</code>. Two constraints define feasibility: each row of <code>P</code> must sum to the source mass in that bin, and each column must sum to the target mass. In matrix notation, <code>P @ 1 = a</code> and <code>P.T @ 1 = b</code> — the row and column sums (the <em>marginals</em>) are pinned. Among all feasible plans, optimal transport picks the one minimizing total cost <code>sum(P * C)</code>. When <code>C</code> is squared distance, that minimum is the squared 2-Wasserstein distance, the workhorse geometry for comparing distributions.</p>
+<p>Now add entropy regularization with strength <code>eps</code>:</p>
+<pre><code class="language-text">minimize    sum(P * C) + eps * KL(P || a b^T)
+subject to  P @ 1 = a,  P.T @ 1 = b,  P &gt;= 0</code></pre>
+<p>The KL term penalizes plans that concentrate mass, pulling <code>P</code> toward the independence table <code>a b^T</code> (the plan that ignores cost entirely). That one term buys three things: the problem becomes strictly convex, so the optimum is unique; the optimum is <em>smooth</em> in <code>C</code>, so it is differentiable; and — the part that matters here — the optimum has a closed form in terms of two vectors.</p>
+
+<h2 id="step-2">Step 2: The structure — two scaling vectors are the whole solution</h2>
+<p>Setting the derivative of the Lagrangian to zero gives the optimal plan the form <code>P = diag(u) K diag(v)</code>, where <code>K = exp(-C / eps)</code> and <code>u</code>, <code>v</code> are positive vectors chosen so the marginals hold. Read that as: start from the Gibbs kernel <code>K</code> (cheap moves get exponentially more weight), then rescale rows by <code>u</code> and columns by <code>v</code> until the row sums equal <code>a</code> and the column sums equal <code>b</code>. Finding those scalings is a fixed-point iteration — fix <code>v</code>, solve for <code>u</code> in closed form; fix <code>u</code>, solve for <code>v</code>; repeat. That alternation is the Sinkhorn algorithm, and each step is one matrix-vector product.</p>
+<p>There is a catch, and it bites immediately: <code>exp(-C / eps)</code> underflows. With a cost of 10 and <code>eps = 0.001</code>, the kernel entry is <code>exp(-10000)</code>, which is exactly <code>0.0</code> in float64 — and a zero where the true value is merely tiny corrupts the rescaling. The production fix is to never materialize <code>K</code>: carry the <em>log</em> of the scalings (the dual potentials <code>f</code> and <code>g</code>, with <code>P = exp((f + g - C) / eps)</code>) and use log-sum-exp for every reduction. Here is the complete implementation:</p>
+<pre><code class="language-python">import numpy as np
+
+def sinkhorn_log(a, b, C, eps, iters=100000, tol=1e-9):
+    """Entropic OT plan P with P.sum(1)=a, P.sum(0)=b. Log-domain."""
+    f = np.zeros_like(a); g = np.zeros_like(b)
+    loga, logb = np.log(a), np.log(b)
+    for i in range(iters):
+        M = (g[None, :] - C) / eps; mx = M.max(1)
+        f = eps * (loga - (mx + np.log(np.exp(M - mx[:, None]).sum(1))))
+        M = (f[:, None] - C) / eps; mx = M.max(0)
+        g = eps * (logb - (mx + np.log(np.exp(M - mx[None, :]).sum(0))))
+        if i % 10 == 9:                      # check marginals, not potentials
+            P = np.exp((f[:, None] + g[None, :] - C) / eps)
+            err = max(np.abs(P.sum(1) - a).max(),
+                      np.abs(P.sum(0) - b).max())
+            if err &lt; tol:
+                break
+    P = np.exp((f[:, None] + g[None, :] - C) / eps)
+    return P, i + 1</code></pre>
+<p>Two details are worth internalizing. First, the stopping rule checks the <em>marginal error</em> — the quantity you actually care about — not how much the potentials moved; potentials can crawl long after the plan is accurate, and vice versa. Second, every exponential argument here is shifted by its row or column maximum before exponentiating, so nothing overflows or underflows regardless of how small <code>eps</code> gets. This is the same stabilization the POT library exposes as <code>method="sinkhorn_log"</code>; you have just written it in fifteen lines.</p>
+
+<h2 id="step-3">Step 3: Move one histogram into another, and check the margins</h2>
+<p>Take two Gaussian histograms on a 50-bin grid — source centered at 0.3, target at 0.65 and wider — with squared-distance cost, and sweep <code>eps</code> over three orders of magnitude:</p>
+<pre><code class="language-python">x = np.linspace(0, 1, 50)
+a = np.exp(-0.5 * ((x - 0.3) / 0.08) ** 2);  a /= a.sum()
+b = np.exp(-0.5 * ((x - 0.65) / 0.12) ** 2); b /= b.sum()
+C = (x[:, None] - x[None, :]) ** 2
+
+for eps in [0.1, 0.01, 0.001, 0.0001]:
+    P, it = sinkhorn_log(a, b, C, eps)
+    err = max(np.abs(P.sum(1) - a).max(), np.abs(P.sum(0) - b).max())
+    print(f"eps={eps:g} iters={it} cost={np.sum(P*C):.6f} err={err:.1e}")</code></pre>
+<pre><code class="language-text">eps=0.1 iters=10 cost=0.139215 err=1.7e-15
+eps=0.01 iters=40 cost=0.128018 err=2.4e-10
+eps=0.001 iters=370 cost=0.124158 err=8.3e-10
+eps=0.0001 iters=5400 cost=0.123734 err=9.9e-10</code></pre>
+<p>Solving the exact linear program for the same problem (SciPy's <code>linprog</code>, HiGHS backend) gives the true optimum: <strong>0.123733</strong>. So read the sweep as a price list. At <code>eps = 0.01</code> you pay 3.5% over the exact cost and converge in 40 iterations. At <code>eps = 0.001</code> you are within 0.34% and need 370. At <code>eps = 0.0001</code> you match the LP to five decimal places and need 5,400 iterations — the iteration count explodes as <code>eps</code> shrinks, because the kernel gets peakier and the alternating projections converge more slowly. That trade-off is the whole practical art of Sinkhorn: <code>eps</code> is not an accuracy knob you set once, it is a budget you spend. A useful rule of thumb is to scale <code>eps</code> relative to the cost matrix — start near 1–5% of the median cost and only go lower if the bias shows up in your metric.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/sinkhorn-optimal-transport-from-scratch-measured-tutorial/img2.webp" alt="Chart of transport cost and iteration count versus epsilon: cost falls from 0.139 at epsilon 0.1 toward the exact LP optimum 0.123733, while iterations rise from 10 to 5400"><figcaption>Chart created for this tutorial from its own measurements: the epsilon sweep above, against the exact LP optimum (dashed). Bias and iteration count trade off directly.</figcaption></figure>
+<p>One more warning the sweep hides: the raw regularized cost is <em>biased</em> even when the two distributions are identical. Transporting <code>a</code> into itself at <code>eps = 0.01</code> returns a cost of 0.00406, not zero — the entropy term spreads mass off the diagonal and you pay for the spread. If you use Sinkhorn as a <em>distance</em> (a loss, a kernel, a divergence), use the debiased Sinkhorn divergence, <code>S(a,b) = OT_eps(a,b) - 0.5*OT_eps(a,a) - 0.5*OT_eps(b,b)</code>, which is zero when <code>a = b</code> and keeps the differentiability. If you use it as an <em>assignment</em>, the bias mostly does not matter — which is the next step.</p>
+
+<h2 id="step-4">Step 4: Assignment is transport with uniform marginals</h2>
+<p>Set both marginals uniform over <code>n</code> items and the transport plan becomes a soft permutation matrix — doubly stochastic, rows and columns summing to <code>1/n</code>. This is exactly the relaxation used for differentiable sorting, soft matching, and balanced expert assignment in mixture-of-experts layers, where the column constraint is what stops every token from piling onto one expert. Test it against the exact Hungarian algorithm on a random 8×8 cost matrix:</p>
+<pre><code class="language-python">from scipy.optimize import linear_sum_assignment
+rng = np.random.default_rng(7)
+C2 = rng.random((8, 8))
+r, c = linear_sum_assignment(C2)
+print("hungarian mean cost", C2[r, c].sum() / 8)   # 0.14272
+
+for eps in [0.1, 0.05, 0.01, 0.005]:
+    P, it = sinkhorn_log(np.full(8, 1/8), np.full(8, 1/8), C2, eps,
+                         iters=500, tol=1e-12)
+    print(eps, "soft cost", round(float(np.sum(P * C2)), 5),
+          "argmax match", int((P.argmax(1) == c).sum()), "/8",
+          "confidence", round(float(P.max(1).mean() * 8), 3))</code></pre>
+<pre><code class="language-text">hungarian mean cost 0.14272
+0.1  soft cost 0.19005 argmax match 7/8 confidence 0.542
+0.05 soft cost 0.16059 argmax match 8/8 confidence 0.712
+0.01 soft cost 0.14349 argmax match 8/8 confidence 0.972
+0.005 soft cost 0.14278 argmax match 8/8 confidence 0.998</code></pre>
+<p>(Note the trap at <code>eps = 0.1</code> the argmax assignment is not even a permutation — two rows claim column 5 — because a soft plan owes you nothing hard. Only as <code>eps</code> shrinks does the plan sharpen into the true assignment: full 8/8 match from <code>eps = 0.05</code> down, with mean row confidence rising from 0.54 to 0.998.) Note also what the iteration cap is doing: at <code>eps = 0.01</code> the marginal error after 500 iterations is still 3.1e-4, and after 2,000 it is 6.2e-5 — linear convergence with a rate that degrades as <code>eps</code> shrinks. In practice you cap iterations, accept a small marginal violation, and let the downstream loss absorb it; demanding 1e-9 marginals at small <code>eps</code> is how Sinkhorn layers become the slowest thing in a training step.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/sinkhorn-optimal-transport-from-scratch-measured-tutorial/img3.webp" alt="Three heatmaps of the soft assignment matrix at epsilon 0.1, 0.05 and 0.01, sharpening from a diffuse blur toward a clean permutation pattern"><figcaption>Chart created for this tutorial from its own measurements: the 8×8 soft assignment (scaled by 8) at three values of epsilon. The permutation emerges as epsilon shrinks.</figcaption></figure>
+
+<h2 id="step-5">Step 5: The gradient is the plan</h2>
+<p>Here is the property that puts Sinkhorn inside neural networks. Let <code>V(C)</code> be the regularized optimal value, <code>min_P sum(P*C) + eps*KL(P || a b^T)</code>. By the envelope theorem, the derivative of the value with respect to the cost matrix is simply the optimal plan: <code>dV/dC = P</code>. No unrolling the iterations, no implicit-function machinery — the plan <em>is</em> the gradient. Verify it numerically with central differences on the 8×8 problem at <code>eps = 0.05</code>:</p>
+<pre><code class="language-python">def V(a, b, C, eps):
+    P, _ = sinkhorn_log(a, b, C, eps)
+    return np.sum(P * C) + eps * np.sum(
+        P * (np.log(P + 1e-300) - np.log(np.outer(a, b))))
+
+a8 = b8 = np.full(8, 1 / 8); eps = 0.05; h = 1e-6
+P, _ = sinkhorn_log(a8, b8, C2, eps)
+num = np.zeros_like(C2)
+for i in range(8):
+    for j in range(8):
+        Cp = C2.copy(); Cp[i, j] += h
+        Cm = C2.copy(); Cm[i, j] -= h
+        num[i, j] = (V(a8, b8, Cp, eps) - V(a8, b8, Cm, eps)) / (2 * h)
+print("max |numeric grad - P| =", np.abs(num - P).max())</code></pre>
+<pre><code class="language-text">max |numeric grad - P| = 1.04e-10</code></pre>
+<p>Agreement to ten decimal places. Practically, this means that if your cost matrix is produced by a network — pairwise distances between learned embeddings, token-to-expert affinities, predicted matching scores — you can put the Sinkhorn value (or the plan itself) in the loss and backpropagate through it, with each iteration being a differentiable matrix-vector product on GPU. That is the mechanism underneath differentiable assignment layers, OT-based distribution-matching losses in generative modeling, and balanced-routing schemes that enforce expert capacity as a marginal constraint instead of a heuristic penalty.</p>
+
+<h2 id="step-6">Step 6: Scaling, and where it breaks</h2>
+<p>Each iteration costs one pass over the cost matrix, so the algorithm is <code>O(iters * n * m)</code> time and <code>O(n * m)</code> memory. Measured on the histogram problem at <code>eps = 0.001</code>: n=100 converges in 360 iterations and 0.06 s; n=500 takes 330 iterations and 1.8 s; n=1000 takes 310 iterations and 6.0 s in single-threaded NumPy log-domain form. Iteration count barely moves with n — the cost is the dense matrix. That quadratic memory is the real ceiling: at n=10,000 the cost matrix alone is 800 MB in float64, before you have computed anything. Past a few thousand points you need structure — low-rank or sliced approximations, minibatch OT, or a cost matrix that is never materialized because it factorizes (squared Euclidean cost does: <code>||x-y||^2 = ||x||^2 + ||y||^2 - 2 x·y</code>).</p>
+<p>The failure modes, collected: <strong>underflow</strong> if you exponentiate the raw kernel (use the log domain, always); <strong>iteration blow-up</strong> as <code>eps</code> shrinks (budget iterations, check marginals, consider epsilon-scaling — solve at large <code>eps</code> first and warm-start downward); <strong>biased distances</strong> if you report the raw regularized cost (de-bias it); <strong>soft plans that are not assignments</strong> at large <code>eps</code> (argmax can collide — if you need a hard permutation, run Hungarian on the plan or on the cost); and <strong>quadratic memory</strong> at scale. None of these are reasons to avoid the algorithm; all of them are reasons the fifteen-line version needs the guards shown here.</p>
+
+<h2 id="which-approach">Which approach should you use?</h2>
+<ul>
+<li><strong>Exact LP / Hungarian</strong> (SciPy <code>linear_sum_assignment</code>, POT <code>ot.emd</code>): when the problem is small, one-off, and you need the true optimum or a hard permutation. No differentiability, no GPU batching.</li>
+<li><strong>Sinkhorn, log-domain</strong> (what you built; POT <code>ot.sinkhorn(..., method="sinkhorn_log")</code>): when the plan or the distance lives inside a training loop, when you need soft assignments with enforced marginals (balanced routing, capacity constraints), or when you are comparing distributions at moderate scale. Tune <code>eps</code> against your cost scale and cap iterations.</li>
+<li><strong>Debiased Sinkhorn divergence</strong>: when Sinkhorn is a loss or a kernel and the self-transport bias would corrupt comparisons.</li>
+<li><strong>Sliced / low-rank / minibatch OT</strong>: when n is in the tens of thousands and the dense cost matrix is the bottleneck.</li>
+</ul>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>Optimal transport looks like an optimization problem and behaves, after one entropy term, like a normalization problem: rescale rows, rescale columns, repeat until both margins hold. You measured the price of that convenience precisely — a few percent of cost bias at practical <code>eps</code>, an iteration count that grows as <code>eps</code> shrinks, a soft assignment that sharpens into the Hungarian optimum, and a gradient that is literally the plan. Build the log-domain version once and a whole family of production techniques — balanced expert routing, distribution-matching losses, differentiable matching — stops being magic and becomes marginals you enforce on purpose.</p>
+
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>What does epsilon actually control?</h3><p>The strength of the entropy regularization. Large epsilon gives a diffuse plan close to the independence table a b^T, fast convergence, and noticeable cost bias (3.5% over exact at eps=0.01 in our histogram test, 12.5% at eps=0.1). Small epsilon approaches the exact transport plan but needs far more iterations — 5,400 versus 10 across our sweep. Scale epsilon relative to your cost matrix, not as an absolute constant.</p><h3>Why implement it in the log domain?</h3><p>Because exp(-C/eps) underflows to exactly zero in float64 whenever C/eps exceeds about 745, which happens immediately at small epsilon. Carrying dual potentials f and g and using log-sum-exp reductions keeps every intermediate in range; it is the same stabilization POT exposes as method="sinkhorn_log".</p><h3>Is the Sinkhorn cost a valid distance?</h3><p>The raw regularized cost is biased: transporting a distribution into itself returned 0.00406, not zero, in our test. Use the debiased Sinkhorn divergence — OT_eps(a,b) minus half of each self-transport term — when you need a loss or kernel that is zero for identical distributions.</p><h3>Can I backpropagate through it?</h3><p>Yes. The derivative of the regularized optimal value with respect to the cost matrix is the optimal plan itself (verified here to 1e-10 against numerical gradients), and each iteration is a differentiable matrix-vector product, so the whole layer composes with autograd frameworks.</p></section>
+
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li>Cuturi, Sinkhorn Distances: Lightspeed Computation of Optimal Transport (NeurIPS 2013) — entropic regularization, the diag(u)K diag(v) structure, Sinkhorn–Knopp matrix scaling. <a href="https://arxiv.org/abs/1306.0895" rel="nofollow">arxiv.org</a></li><li>POT: Python Optimal Transport — ot.sinkhorn / ot.sinkhorn2 API and the sinkhorn_log stabilized variant. <a href="https://pypi.org/project/POT/0.8.1/" rel="nofollow">pypi.org</a></li><li>All measurements in this tutorial were produced by running the code shown (NumPy 1.26.4, SciPy 1.11.4, seed 7); the exact optimum is from SciPy linprog (HiGHS) on the same 50×50 problem.</li></ul></section>
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="sinkhorn-optimal-transport-from-scratch-measured-tutorial"></div><div class="comments" data-comments="sinkhorn-optimal-transport-from-scratch-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/mixture-of-experts-routing-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Most parameters, few FLOPs: build Mixture-of-Experts routing from scratch and measure the collapse</h3><div class="meta">December 21, 2026 · 9 min read</div></a><a class="rel-card" href="/articles/constrained-decoding-grammar-mask-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Invalid JSON, made impossible: build constrained decoding from scratch and measure the mask</h3><div class="meta">December 24, 2026 · 11 min read</div></a><a class="rel-card" href="/articles/kalman-filter-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Kalman filter from scratch, measured: predict, update, and prove the gain is optimal</h3><div class="meta">December 23, 2026 · 10 min read</div></a><a class="rel-card" href="/articles/gated-delta-net-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Gated DeltaNet from scratch: a fixed-size memory that can erase, overwrite, and recall — measured</h3><div class="meta">December 24, 2026 · 11 min read</div></a></div></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
