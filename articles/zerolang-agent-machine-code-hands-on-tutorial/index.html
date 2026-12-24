@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Zerolang, hands-on: agent-written machine code, checked byte by byte before it runs — AI Frontier Post</title>
+<meta name="description" content="Zerolang deletes the programming language: your agent writes raw x86-64 hex, and a fail-closed verifier proves it bounded before anything runs. Install 0.17.0, publish a 25-byte byte-sum leaf gated by literal tests, watch six classes of bad code refused, and break the result three ways.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/zerolang-agent-machine-code-hands-on-tutorial/">
+<meta property="og:title" content="Zerolang, hands-on: agent-written machine code, checked byte by byte before it runs">
+<meta property="og:description" content="Zerolang deletes the programming language: your agent writes raw x86-64 hex, and a fail-closed verifier proves it bounded before anything runs. Install 0.17.0, publish a 25-byte byte-sum leaf gated by literal tests, watch six classes of bad code refused, and break the result three ways.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/zerolang-agent-machine-code-hands-on-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/zerolang-agent-machine-code-hands-on-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-24">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Zerolang, hands-on: agent-written machine code, checked byte by byte before it runs", "description": "Zerolang deletes the programming language: your agent writes raw x86-64 hex, and a fail-closed verifier proves it bounded before anything runs. Install 0.17.0, publish a 25-byte byte-sum leaf gated by literal tests, watch six classes of bad code refused, and break the result three ways.", "datePublished": "2026-12-24", "dateModified": "2026-12-24", "author": {"@type": "Person", "name": "Sofia Almeida"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/zerolang-agent-machine-code-hands-on-tutorial/", "image": "https://aifrontierpost.com/articles/zerolang-agent-machine-code-hands-on-tutorial/cover.webp"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is zerolang?", "acceptedAnswer": {"@type": "Answer", "text": "Zerolang (vercel-labs/zerolang) is an experimental toolchain from Vercel Labs in which coding agents author programs directly as x86-64, AArch64, or WebAssembly hex bytes, with no source language, compiler, assembler, or linker. A fail-closed static verifier checks every candidate before it runs, and each accepted revision binds an intent document, literal test cases, and the image in an authenticated receipt. It is Apache-2.0 licensed and had 6,025 stars when checked on December 24, 2026."}}, {"@type": "Question", "name": "How do I install zerolang?", "acceptedAnswer": {"@type": "Answer", "text": "Download the installer from zerolang.ai, read it, then run it with a pinned version: ZEROLANG_VERSION=0.17.0 sh install.sh, add ~/.zerolang/bin to your PATH, and check zero --version. The installer verifies the release SHA-256 before installing and needs no root. The 0.17.0 install here was an 18 MB zero binary plus a 1.7 MB guest-exec helper on Linux x86-64; macOS, Linux arm64/musl, and Windows x64 assets also exist."}}, {"@type": "Question", "name": "What does the zerolang verifier actually prove?", "acceptedAnswer": {"@type": "Answer", "text": "For a leaf under the zerolang-leaf-v1 ABI (read-only input pointer in rdi, length 0-4096 in rsi, int64 result in rax), it proves every path reaches ret, every memory access stays inside its declared span, every loop has a counter written once per iteration that ranks termination, and no raw syscalls or unverified indirect jumps appear. In this tutorial it refused an infinite loop, an unguarded read, a write to the input, a raw syscall, an indirect jump, and an off-by-one branch into an instruction interior, each with a named invariant and exit code 1."}}, {"@type": "Question", "name": "Is zerolang safe to run agent-written code with?", "acceptedAnswer": {"@type": "Answer", "text": "Only through its isolation paths. zero run-elf and zero run-leaf execute verified images in a guest with seccomp, namespaces, guard pages, and wall/CPU/memory limits, and an image the verifier refuses never runs. A zerolang app image run directly on the host is not sandboxed, which the project states plainly. Public test cases are examples, not proof of functional equivalence; the SMT prover that would strengthen that guarantee is still experimental in 0.17.0."}}, {"@type": "Question", "name": "What is zerolang good for, and what is it not for?", "acceptedAnswer": {"@type": "Answer", "text": "It fits small bounded functions an agent authors: checksums, counters, parsers' inner loops, and policy predicates that take up to 4096 input bytes and return one integer, plus verified AArch64 and WebAssembly modules. It is not for applications needing files, network, or rich output from a leaf, for large programs (images are bounded at 1 MiB), or for production systems needing a stability promise. Version 0.17.0 is a Vercel Labs experiment."}}]}</script>
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Zerolang, hands-on: agent-written machine code, checked byte by byte before it runs</h1>
+<p class="lede">Zerolang deletes the programming language: your agent writes raw x86-64 hex, and a fail-closed verifier proves it bounded before anything runs. Install 0.17.0, publish a 25-byte byte-sum leaf gated by literal tests, watch six classes of bad code refused, and break the result three ways.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 24, 2026 · 12 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Zerolang 0.17.0 (6,025 stars) deletes the programming language: agents write raw machine-code hex, and a fail-closed verifier proves it bounded — termination, memory, syscalls — before anything runs. We published a 25-byte byte-sum leaf gated by literal tests, watched six classes of bad code refused, and broke the result three ways. Every gate held.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> a verified byte-sum program — 25 authored bytes in an 8,192-byte image — bound to an intent document and four literal test cases by an authenticated receipt.</li><li><b>Verified here:</b> zero 0.17.0 on Linux x86-64 — checksum-verified install, scaffold, leaf verification (~6 ms each), gated write/test/receipt, six verifier refusals, breaking-edit and tamper gates, 50-case fuzz, register trace, AArch64 emulator run, MCP tools/list.</li><li><b>Honest limits:</b> leaf contract is 4096 input bytes in, one integer out; public cases are examples, not equivalence proof; SMT proving experimental; <code>zero skills</code> fails in the release binary without a checkout; direct app runs are unsandboxed.</li><li><b>Cost:</b> free, Apache-2.0. No account, no API key, no GPU; about 20 MB of disk.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/zerolang-agent-machine-code-hands-on-tutorial/cover.webp" alt="The 25-byte zerolang byte-sum leaf as hex with assembly comments, verify-leaf ok verified with 1 loop and 0 stack bytes, and run results: abc returns 294, empty returns 0, 4096 0xff bytes return 1044480"><figcaption>Diagram created for this tutorial from its own local zerolang 0.17.0 runs.</figcaption></figure>
+<div class="article-body">
+<p>Every coding agent writes text that a compiler then turns into machine code. <a href="https://github.com/vercel-labs/zerolang" rel="nofollow">vercel-labs/zerolang</a> removes the middle step: the agent writes the machine code directly, as hex bytes, and a verifier decides whether those bytes are allowed to run. There is no source language, no assembler, and no linker in the loop. The repository had 6,025 stars and 379 forks when we checked on December 24, 2026, and it was still appearing on that day's GitHub trending boards — notable because the project spent most of its life as something else. Created in May 2026 as an experimental graph-native language for agents, it pivoted in mid-December to the current design: intent in plain English, implementation as checked x86-64, AArch64, or WebAssembly bytes. The release installer gave us version 0.17.0.</p>
+<p>The bet is worth stating plainly. If an agent is going to write the code anyway, the human review surface does not have to be source text — it can be a short intent document, a set of literal test cases, and a verifier that fails closed on anything it cannot prove: unbounded loops, out-of-bounds reads, raw syscalls, indirect jumps. The bytes themselves are small enough to audit (the program in this tutorial is 25 bytes), and every accepted revision carries an authenticated receipt binding the intent, the tests, and the image together.</p>
+<p>We installed 0.17.0 in isolation on a 2-core Linux x86-64 VM and ran the whole loop: scaffold a project, write a byte-sum leaf, gate it with public test cases, watch the verifier refuse six classes of bad code, break a working program with a one-instruction edit and watch the test gate reject it, flip a byte in the built image, fuzz it, trace it, and run the AArch64 variant on the built-in emulator. Every command and output below is from that run. The project's own safety note belongs up front: zerolang executes machine code an author wrote, a binary run directly on a host is not sandboxed, and untrusted candidates belong in the isolated guest. That is exactly how we ran everything here.</p>
+
+<h2 id="what-you-need">What you'll need</h2>
+<ul>
+<li><strong>A supported machine.</strong> Release binaries cover Linux x64 and arm64 (glibc and musl), macOS arm64 and x64, and Windows x64. On Linux x86-64 the installer also drops a static <code>guest-exec</code> helper next to <code>zero</code>; the commands that run native leaves need it. AArch64 and WebAssembly code runs on built-in emulator/interpreter paths on every platform.</li>
+<li><strong>About 20 MB of disk.</strong> The installed 0.17.0 here was an 18 MB <code>zero</code> binary plus a 1.7 MB <code>guest-exec</code>. A scaffolded project is an 8,192-byte <code>app</code> image plus small records — 76 KB total for the finished project below.</li>
+<li><strong>No account, no API key, no GPU, no model.</strong> The toolchain is a single binary that prints JSON. A coding agent is the intended author, but every step below works by hand, which is how we verified it.</li>
+<li><strong>Version pinned:</strong> everything below is zero 0.17.0, leaf ABI <code>zerolang-leaf-v1</code>, Apache-2.0. The project has shipped 25 releases and its experimental commands (coverage, SMT proving) are explicitly allowed to change; pin the version in CI.</li>
+</ul>
+
+<h2 id="step-1-install">Step 1: Install, and read the installer first</h2>
+<p>The documented install pipes a shell script into <code>sh</code>. We downloaded and read it first: it resolves your platform asset, downloads it plus <code>CHECKSUMS.txt</code> from the GitHub release, verifies the SHA-256 before installing anything, installs without root into <code>~/.zerolang/bin</code>, and smoke-runs the result. Two environment variables matter: <code>ZEROLANG_VERSION</code> pins a release, and <code>ZEROLANG_PREFIX</code> chooses the install directory. Pin the version — this tutorial's outputs are 0.17.0's.</p>
+<pre><code class="language-bash">curl -fsSL https://zerolang.ai/install.sh -o install.sh
+less install.sh   # read it before you run it
+ZEROLANG_VERSION=0.17.0 sh install.sh
+export PATH="$HOME/.zerolang/bin:$PATH"
+zero --version
+zero --version --json</code></pre>
+<pre><code class="language-text">Downloading zero-linux-x64 from https://github.com/vercel-labs/zerolang/releases/latest/download
+Installed zero into /home/you/.zerolang/bin
+zero 0.17.0 (linux-x86_64)
+{"name":"zero","version":"0.17.0","platform":"linux-x86_64","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}</code></pre>
+<p>Two conventions to learn now, because every later step uses them: commands print JSON, a rejected artifact exits 1, and a usage error exits 2. That makes <code>zero</code> easy to drive from an agent loop or a CI gate — check the exit code, parse the <code>code</code> field for the reason.</p>
+
+<h2 id="step-2-scaffold">Step 2: Scaffold a project and read the contract</h2>
+<pre><code class="language-bash">zero new demo
+ls demo
+cat demo/intent.md demo/tests/public.json demo/project.json</code></pre>
+<p><code>zero new</code> took 6 ms and published a first verified revision from the <code>elf64-pie</code> template: an 8,192-byte static PIE image whose one authored range, <code>leaf_main</code>, sits at file offset 4352 with 128 bytes of capacity and a 4-byte starter leaf (<code>48 89 f0 c3</code> — move the length into the return register, return). The scaffold also writes the two human-owned files. <code>intent.md</code> states what the program prints, its input bounds, its non-goals, and a ruling for the empty-input edge case. <code>tests/public.json</code> starts as an empty case list. <code>project.json</code> records the target, the ABI, and the range table.</p>
+<p>The leaf ABI is the whole programming model, so learn it exactly. On entry, <code>rdi</code> points at a read-only input buffer and <code>rsi</code> holds its length, 0 to 4096 bytes. The leaf returns one signed 64-bit integer in <code>rax</code>, and the template's envelope — code you do not author — reads stdin, calls the leaf, prints the integer in decimal with a newline, and exits 0. Your program is the leaf. Everything the verifier proves is about those bytes: every path reaches <code>ret</code>, every read stays inside the declared span, every loop has a counter that provably makes progress.</p>
+<pre><code class="language-bash">zero observe --project demo --range leaf_main</code></pre>
+<p><code>observe</code> is the read path an agent uses before editing: it returns the range's capacity, used length, current bytes, a decoded instruction list, and the receipt digest of the revision those bytes belong to. No guessing about what is currently in the image.</p>
+
+<h2 id="step-3-leaf">Step 3: Write the byte-sum leaf, byte by byte</h2>
+<p>The program: print the sum of the unsigned input bytes. Empty input prints 0; <code>abc</code> (97 + 98 + 99) prints 294. Here is the complete implementation, as the instruction-framed hex the project uses for review. The comments are for humans; the verifier parses only the bytes.</p>
+<pre><code class="language-text">0000: 31 c0          ; xor eax, eax        sum = 0
+0002: 48 85 f6       ; test rsi, rsi       length == 0?
+0005: 74 11          ; jz 0018             yes: return 0
+0007: 31 d2          ; xor edx, edx        index = 0
+0009: 0f b6 0c 17    ; movzx ecx, byte [rdi+rdx]
+000d: 48 01 c8       ; add rax, rcx        sum += byte
+0010: 48 ff c2       ; inc rdx             index++
+0013: 48 39 f2       ; cmp rdx, rsi
+0016: 72 f1          ; jb 0009             index &lt; length: loop
+0018: c3             ; ret</code></pre>
+<p>Three details in those 25 bytes are load-bearing, and each maps to a verifier rule you will meet in Step 5. The <code>test rsi, rsi</code> guard at offset 2 is what proves the first read is in bounds. The read itself goes through <code>rdi+rdx</code> — input pointer plus loop counter — which is the shape the bounds proof expects. And <code>inc rdx</code> writes the counter exactly once per iteration with a constant step, which is how the verifier ranks the loop and proves termination. Remove any one of the three and the same algorithm stops verifying, even though a CPU would run it happily.</p>
+<p>Before putting bytes in a project, check them standalone. This is the inner loop an agent runs while drafting:</p>
+<pre><code class="language-bash">zero verify-leaf --hex "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3"</code></pre>
+<p>The report says <code>"ok": true, "code": "verified"</code> and, more usefully, states the facts it proved: 25 bytes, 10 instructions, 1 loop, 2 branches, 0 stack bytes, 0 calls, no callee-saved registers touched — decoded independently by two in-process decoders that must agree on every instruction boundary. Twenty consecutive verifications of this leaf took 0.128 s total on this VM, about 6 ms each including process startup. Verification is cheap enough to run on every candidate an agent proposes.</p>
+
+<h2 id="step-4-project">Step 4: Publish it as a project, gated by literal tests</h2>
+<p>A leaf alone is not a program. The project binds three things into one revision: the bytes, the intent, and public test cases. Write the intent and the cases first — they are the specification the bytes are accepted against.</p>
+<pre><code class="language-bash">cat &gt; intent.md &lt;&lt;'EOF'
+# Intent
+
+This program reads up to 4096 bytes of stdin and prints the sum of the
+unsigned byte values in decimal, followed by a newline, on stdout.
+It exits with status 0.
+
+## Behavior
+
+Empty input prints 0. The three bytes `abc` (97, 98, 99) print 294.
+A single 0xff byte prints 255.
+
+## Non-goals
+
+No arguments, no files, no network, and no output other than the one decimal line.
+
+## Rulings
+
+Bytes are unsigned; there is no overflow below the 4096-byte input cap
+(maximum sum 4096 * 255 = 1044480).
+EOF
+cat &gt; tests.json &lt;&lt;'EOF'
+{
+  "cases": [
+    {"name": "empty", "stdin_hex": "", "stdout": "0\n", "exit": 0},
+    {"name": "abc", "stdin_hex": "616263", "stdout": "294\n", "exit": 0},
+    {"name": "ff", "stdin_hex": "ff", "stdout": "255\n", "exit": 0},
+    {"name": "seq", "stdin_hex": "00010203", "stdout": "6\n", "exit": 0}
+  ]
+}
+EOF
+zero new checksum
+zero write --project checksum --range leaf_main \
+  --leaf-hex "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3" \
+  --intent-file intent.md --tests-file tests.json
+zero test --project checksum
+zero receipt --project checksum</code></pre>
+<p><code>zero write</code> verifies the range, runs every public case in the isolated guest, and only then publishes the revision — the report lists each case by name with its returned value. <code>zero test</code> re-checks the receipt, re-verifies every range, and re-executes the cases: 4 recorded, 4 passed. <code>zero receipt</code> confirms the current image hashes to the authenticated revision. One gotcha cost us a few minutes and will cost you the same if you skip it: every case needs a <code>name</code> field. Omit it and 0.17.0 rejects the suite with <code>suite-invalid</code> and the misleading message <code>"tests file is not JSON"</code> — the JSON is fine, the schema is not.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/zerolang-agent-machine-code-hands-on-tutorial/img3.webp" alt="Diagram of a zerolang project: intent.md, tests/public.json with four literal cases, an 8192-byte app image holding a 25-byte leaf in a 128-byte range, and an authenticated receipt, with the write, edit, tamper and fuzz gates and their outcomes"><figcaption>Diagram created for this tutorial from its own local zerolang 0.17.0 runs.</figcaption></figure>
+<p>Now run the built program the supported way, through the guest:</p>
+<pre><code class="language-bash">zero run-elf --elf checksum/app --project checksum --stdin-hex 616263</code></pre>
+<p>The report carries <code>"verified": true</code>, <code>"stdout": "3239340a"</code> — hex for <code>294\n</code> — and an isolation block confirming seccomp and namespaces were active, with limits (2 s wall, 1 s CPU, 16 MiB RSS) stated in the output. Note that <code>checksum/app</code> is mode 600 and not executable as shipped; that is deliberate. We copied it, set the execute bit, and confirmed it also runs directly (<code>printf abc | ./app</code> prints 294, and 4096 bytes of 0xff print 1044480, the documented maximum) — but a direct run is unsandboxed, and the project says so in plain language. Use <code>run-elf</code> for anything you did not write yourself.</p>
+
+<h2 id="step-5-refusals">Step 5: Watch the verifier refuse</h2>
+<p>The design stands or falls on what the verifier rejects, so we fed it the classics. Each candidate below exited 1 with a named invariant, and nothing ran:</p>
+<figure class="inline-art"><img class="story-image" src="/articles/zerolang-agent-machine-code-hands-on-tutorial/img2.webp" alt="Table of six refused zerolang leaves: infinite loop refused as non-monotone-back-edge, unguarded read and input write as illegal-memory-access, raw syscall and indirect jump as opcode-not-allowed, and an off-by-one branch as entry-into-interior"><figcaption>Diagram created for this tutorial from its own local zerolang 0.17.0 runs.</figcaption></figure>
+<pre><code class="language-bash">zero verify-leaf --hex "eb fe"          # jmp $ — infinite loop
+zero verify-leaf --hex "0f b6 07 c3"    # read [rdi] with no length guard
+zero verify-leaf --hex "c6 07 41 c3"    # write a byte into the input
+zero verify-leaf --hex "0f 05 c3"       # raw syscall
+zero verify-leaf --hex "ff e0"          # indirect jump through rax</code></pre>
+<ul>
+<li><code>eb fe</code> → <code>non-monotone-back-edge</code>: "the loop body has no register written exactly once that could rank the loop". Termination is proved from the counter shape, not assumed.</li>
+<li><code>0f b6 07 c3</code> → <code>illegal-memory-access</code>: "this access is not proven to stay inside the region's declared span". The same read verifies inside the guarded loop in Step 3; without the guard, it does not.</li>
+<li><code>c6 07 41 c3</code> → <code>illegal-memory-access</code>: "region buf is read-only".</li>
+<li><code>0f 05 c3</code> → <code>opcode-not-allowed</code>: "syscall: raw system calls are not part of the leaf ABI". Syscalls belong to the envelope, under a declared allowlist the whole-project verifier checks.</li>
+<li><code>ff e0</code> → <code>opcode-not-allowed</code>: "indirect jump requires a verified read-only constant jump table".</li>
+</ul>
+<p>The most instructive refusal was our own bug. Writing a second leaf that counts newline bytes, we computed the loop-back displacement one byte short (<code>72 ed</code> instead of <code>72 ec</code>), landing the branch in the middle of an instruction. The verifier refused it with <code>entry-into-interior</code> before anything executed. Fixed, the 30-byte, 12-instruction leaf verifies and returns 0, 2, 3, 0 for empty, <code>a\nb\nc</code>, three newlines, and <code>abc</code> respectively via <code>zero run-leaf</code>. That is the workflow the project is selling: the agent proposes bytes, the verifier names the exact invariant violated, the agent revises. No human reads hex unless they want to.</p>
+
+<h2 id="step-6-gates">Step 6: Break it three ways and check the gates</h2>
+<p>Verification at write time is only useful if later changes stay gated. Three experiments, all on copies of the checksum project:</p>
+<p><strong>A breaking edit.</strong> Change the accumulator instruction from add to subtract — same length, still verifies as a leaf, wrong program:</p>
+<pre><code class="language-bash">zero edit --project checksum-edit --range leaf_main \
+  --offset 13 --expected "48 01 c8" --new "48 29 c8"
+# {"ok": false, "code": "case-failed",
+#  "message": "abc: expected 294, got returned -294"}   exit 1</code></pre>
+<p>The edit ran the public cases against the candidate image, failed, and left the prior revision active — <code>zero revisions</code> still points at the good digest. Note the division of labour: the verifier proved the edited bytes were <em>safe</em> (bounded, terminating), and the literal tests caught that they were <em>wrong</em>. You need both, and the project is explicit that public cases are examples, not proof of equivalence.</p>
+<p><strong>A tampered image.</strong> Flip one byte of the authored leaf directly in the <code>app</code> file, bypassing the tooling entirely. Both <code>zero verify</code> and <code>zero test</code> refuse, exit 1, naming the undecodable byte and the allowlist it falls outside. The receipt chain means a hand-edited image cannot pass itself off as the accepted revision.</p>
+<p><strong>Fuzzing.</strong> <code>zero fuzz --project checksum --iterations 50 --seed 1</code> ran 50 seeded inputs through the guest: 50 exited cleanly, 0 crashes, with the derived syscall allowlist (<code>read, write, exit_group, rt_sigreturn</code>) reported alongside. And <code>zero trace-leaf</code> on the two-byte input <code>ab</code> returned 195 with a 15-step register trace — the debugging surface an agent uses when a case fails, comparing predicted against actual register state step by step.</p>
+
+<h2 id="step-7-arm64-mcp">Step 7: The same leaf contract on AArch64, and the MCP server</h2>
+<p>The leaf contract is not x86-only. The AArch64 starter leaf — move the length register to the return register, return — is 8 bytes, and it verifies and runs on this x86-64 host through the built-in emulator:</p>
+<pre><code class="language-bash">zero verify-leaf --target linux-aarch64 --hex "e0 03 01 aa c0 03 5f d6"
+zero run-leaf --target linux-aarch64 --code-hex "e00301aac0035fd6" --stdin-hex "616263"
+# resultDec: "3", verified: true
+zero new demo-arm64 --template elf64-pie-arm64
+zero verify --project demo-arm64
+zero run-elf --elf demo-arm64/app --project demo-arm64 --stdin-hex 616263
+# stdout: "330a"  ("3\n"), verified: true</code></pre>
+<p>For agent integration, <code>zero mcp</code> serves seven read-only tools over stdio — <code>zero_verify</code>, <code>zero_prove</code>, <code>zero_test</code>, <code>zero_lint</code>, <code>zero_offset_propose</code>, <code>zero_hex_index_search</code>, and <code>zero_hex_index_slice</code> — which we confirmed with a raw JSON-RPC initialize and tools/list exchange. Read-only is the right default: the agent can check and test through MCP, while publishing a revision stays a deliberate CLI act. One honest gap: <code>zero skills</code>, which the README presents as printing the version-matched agent skill, failed in the 0.17.0 release binary with <code>skills-not-found</code> unless <code>ZEROLANG_SKILLS_DIR</code> points at a checkout. The skill exists in the repository; the release binary does not bundle it. WebAssembly targets, the experimental SMT prover (<code>--experimental=prove</code>), and coverage were not exercised here.</p>
+
+<h2 id="alternatives">When to use this vs alternatives</h2>
+<ul>
+<li><strong>Versus a normal language plus tests (Rust, C, Go):</strong> keep the normal language for anything a human maintains. Source text, types, and a debugger beat hex bytes for team software. Zerolang's claim is narrower: when an agent is the author and the program is a small, bounded function, a verifier over the final bytes plus literal cases gives a stronger acceptance gate than reviewing generated source.</li>
+<li><strong>Versus Blood and other agent-first languages:</strong> Blood (covered here yesterday) keeps a human-readable language and moves agent support into effects, diagnostics, and bundled skills. Zerolang deletes the language and moves trust into the verifier and the receipt. Blood is the better bet for programs that grow; zerolang is the more radical answer for programs that must be small and provably bounded.</li>
+<li><strong>Versus WebAssembly sandboxes:</strong> Wasm gives you isolation and portability for arbitrary code, and zerolang also targets Wasm modules with its own verifier. The difference is the proof obligation: a Wasm sandbox contains a program that loops forever or reads its whole memory; the leaf verifier refuses to accept such a program in the first place. Containment and proof compose — they are not substitutes.</li>
+<li><strong>Versus eBPF-style verification:</strong> the closest established relative. eBPF proved that a strict verifier (bounded loops, checked memory access, no arbitrary calls) can make untrusted code safe to run in a sensitive place. Zerolang applies the same shape to agent-authored user programs, with intent documents and test receipts where eBPF has kernel helpers and maps.</li>
+<li><strong>Not for:</strong> anything needing files, network, arguments, or output beyond one integer from a leaf; large programs (authored ranges are capped, images bounded at 1 MiB); or production systems that need a stability promise. This is a Vercel Labs experiment at 0.17.0, and the safety section reads like one.</li>
+</ul>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>Zerolang is the most direct test yet of a question every agent-coding workflow now faces: if the agent writes the code, what exactly does the human review? Its answer — an intent document, literal cases, and a fail-closed verifier over the final bytes, bound together by an authenticated receipt — held up under every attempt we made to break it here. The verifier refused the infinite loop, the unguarded read, the raw syscall, the indirect jump, and our own off-by-one branch, each with a named invariant and exit 1. The test gate caught the safe-but-wrong edit. The receipt caught the tampered image. Verification cost about 6 ms per leaf, the whole toolchain is 20 MB, and the finished program is 25 authored bytes in an 8 KB image.</p>
+<p>The limits are equally clear. The leaf contract — up to 4096 input bytes in, one integer out — fits checksums, counters, parsers' inner loops, and policy predicates, not applications. Public cases are examples, not equivalence proofs, and the SMT prover that would close that gap is still experimental. The release binary's missing skill bundle shows the packaging is young. But as a demonstration that agent-written machine code can be made checkable before it runs — cheaply, deterministically, and without trusting the agent — 0.17.0 is convincing. Install it, write the 25-byte leaf, then try to sneak a bad one past it. That last part is where the design earns its keep.</p>
+
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/blood-language-anomaly-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>Blood, hands-on: Anomaly&#x27;s agent-first systems language, tested end to end</h3><div class="meta">December 24, 2026 · 11 min read</div></a><a class="rel-card" href="/articles/physika-blender-physics-agents-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>Physika, hands-on: rigid-body physics and fracture for AI agents, without Blender</h3><div class="meta">December 24, 2026 · 11 min read</div></a><a class="rel-card" href="/articles/shift-competing-patches-arena-mcp-hands-on-tutorial/"><span class="chip">Tutorials</span><h3>Shift, hands-on: one bug, competing patches, and a test author who never sees the code</h3><div class="meta">December 23, 2026 · 11 min read</div></a></div></section><section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>What is zerolang?</h3><p>Zerolang (vercel-labs/zerolang) is an experimental toolchain from Vercel Labs in which coding agents author programs directly as x86-64, AArch64, or WebAssembly hex bytes, with no source language, compiler, assembler, or linker. A fail-closed static verifier checks every candidate before it runs, and each accepted revision binds an intent document, literal test cases, and the image in an authenticated receipt. It is Apache-2.0 licensed and had 6,025 stars when checked on December 24, 2026.</p><h3>How do I install zerolang?</h3><p>Download the installer from zerolang.ai, read it, then run it with a pinned version: ZEROLANG_VERSION=0.17.0 sh install.sh, add ~/.zerolang/bin to your PATH, and check zero --version. The installer verifies the release SHA-256 before installing and needs no root. The 0.17.0 install here was an 18 MB zero binary plus a 1.7 MB guest-exec helper on Linux x86-64; macOS, Linux arm64/musl, and Windows x64 assets also exist.</p><h3>What does the zerolang verifier actually prove?</h3><p>For a leaf under the zerolang-leaf-v1 ABI (read-only input pointer in rdi, length 0-4096 in rsi, int64 result in rax), it proves every path reaches ret, every memory access stays inside its declared span, every loop has a counter written once per iteration that ranks termination, and no raw syscalls or unverified indirect jumps appear. In this tutorial it refused an infinite loop, an unguarded read, a write to the input, a raw syscall, an indirect jump, and an off-by-one branch into an instruction interior, each with a named invariant and exit code 1.</p><h3>Is zerolang safe to run agent-written code with?</h3><p>Only through its isolation paths. zero run-elf and zero run-leaf execute verified images in a guest with seccomp, namespaces, guard pages, and wall/CPU/memory limits, and an image the verifier refuses never runs. A zerolang app image run directly on the host is not sandboxed, which the project states plainly. Public test cases are examples, not proof of functional equivalence; the SMT prover that would strengthen that guarantee is still experimental in 0.17.0.</p><h3>What is zerolang good for, and what is it not for?</h3><p>It fits small bounded functions an agent authors: checksums, counters, parsers&#x27; inner loops, and policy predicates that take up to 4096 input bytes and return one integer, plus verified AArch64 and WebAssembly modules. It is not for applications needing files, network, or rich output from a leaf, for large programs (images are bounded at 1 MiB), or for production systems needing a stability promise. Version 0.17.0 is a Vercel Labs experiment.</p></section><section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li>GitHub — vercel-labs/zerolang repository and README (read Dec 24, 2026): 6,025 stars, 379 forks, created May 15, 2026, Apache-2.0; install assets, leaf ABIs, verifier rules, isolation, MCP server, safety note. <a href="https://github.com/vercel-labs/zerolang" rel="nofollow">github.com</a></li><li>Zerolang documentation — test suites and oracles (read Dec 24, 2026): literal tests/public.json schema including the required name field, guest limits, publication gating. <a href="https://github.com/vercel-labs/zerolang/blob/main/docs/content/docs/program-format/tests.mdx" rel="nofollow">github.com</a></li><li>GitHub trending board (read Dec 24, 2026): zerolang listed among the day's trending AI repositories.</li><li>Local run — zero 0.17.0 installed in isolation on Linux x86-64 (18 MB binary + 1.7 MB guest-exec, checksum-verified): scaffold, observe, verify-leaf, gated write/test/receipt, run-elf and direct run, six verifier refusals, newline-counter leaf, breaking edit, tampered image, 50-case fuzz, trace-leaf, AArch64 verify/run/project, MCP initialize and tools/list. WebAssembly targets, experimental SMT proving, and coverage were not exercised; zero skills failed in the release binary without ZEROLANG_SKILLS_DIR.</li></ul></section>
+</article>
+</div></main>
+
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
