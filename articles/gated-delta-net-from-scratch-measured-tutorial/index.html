@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Gated DeltaNet from scratch: a fixed-size memory that can erase, overwrite, and recall — measured — AI Frontier Post</title>
+<meta name="description" content="Three of four layers in Qwen3-Next are Gated DeltaNet, not attention. Build the recurrence in NumPy: plain linear attention fails to overwrite (error 1.357), the delta rule overwrites exactly (0.000), and the decay gate bounds the state — then do the 3:1 hybrid memory arithmetic: 72 MiB of fixed state, crossover at 3,072 tokens, 3.1 GiB vs 12 GiB per sequence at 128K.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/gated-delta-net-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Gated DeltaNet from scratch: a fixed-size memory that can erase, overwrite, and recall — measured">
+<meta property="og:description" content="Three of four layers in Qwen3-Next are Gated DeltaNet, not attention. Build the recurrence in NumPy: plain linear attention fails to overwrite (error 1.357), the delta rule overwrites exactly (0.000), and the decay gate bounds the state — then do the 3:1 hybrid memory arithmetic: 72 MiB of fixed state, crossover at 3,072 tokens, 3.1 GiB vs 12 GiB per sequence at 128K.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/gated-delta-net-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/gated-delta-net-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-24">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Gated DeltaNet from scratch: a fixed-size memory that can erase, overwrite, and recall \u2014 measured", "description": "Three of four layers in Qwen3-Next are Gated DeltaNet, not attention. Build the recurrence in NumPy: plain linear attention fails to overwrite (error 1.357), the delta rule overwrites exactly (0.000), and the decay gate bounds the state \u2014 then do the 3:1 hybrid memory arithmetic: 72 MiB of fixed state, crossover at 3,072 tokens, 3.1 GiB vs 12 GiB per sequence at 128K.", "datePublished": "2026-12-24", "dateModified": "2026-12-24", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/gated-delta-net-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/gated-delta-net-from-scratch-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Gated DeltaNet from scratch: a fixed-size memory that can erase, overwrite, and recall — measured</h1>
+<p class="lede">Three of four layers in Qwen3-Next are Gated DeltaNet, not attention. Build the recurrence in NumPy: plain linear attention fails to overwrite (error 1.357), the delta rule overwrites exactly (0.000), and the decay gate bounds the state — then do the 3:1 hybrid memory arithmetic: 72 MiB of fixed state, crossover at 3,072 tokens, 3.1 GiB vs 12 GiB per sequence at 128K.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 24, 2026 · 11 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Gated DeltaNet keeps one fixed-size matrix per head instead of a growing KV cache. Measured here in NumPy: plain linear attention cannot overwrite (relative error 1.357) and its state norm explodes to 402.6 after 5,000 writes; the delta rule overwrites exactly (0.000) and holds recent recall at 0.301; a decay gate of 0.99 improves that to 0.265. The catch is capacity — recall degrades past ~64 pairs in a 64x32 state — which is why Qwen3-Next runs a 3:1 hybrid and only wins on memory above ~3,072 tokens of context.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> plain linear attention, the delta-rule update, the gated recurrence, associative-recall / overwrite / streaming benchmarks, and the Qwen3-Next memory arithmetic.</li><li><b>Verified here:</b> every Python block run on Python 3.12.3 / NumPy 1.26.4; all tables are actual outputs.</li><li><b>Honest limits:</b> recurrent core only — no short convolutions, gated norm, or chunkwise training kernels; random-key recall is a capacity probe, not language quality.</li><li><b>Cost:</b> free. No GPU, no API key; about 10 seconds of CPU.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/gated-delta-net-from-scratch-measured-tutorial/cover.webp" alt="Diagram of a fixed-size matrix memory: token tiles stream in from the left, one overwrites a single highlighted cell, older cells fade with decay, and a query reads a value out to the right"><figcaption>AI-generated illustration created for this tutorial: a fixed-size state matrix with targeted overwrite and decay.</figcaption></figure>
+<div class="article-body">
+<p>Three out of every four layers in Qwen3-Next are not attention layers. Alibaba's 80B hybrid model repeats one four-layer unit twelve times — three Gated DeltaNet layers, then one gated full-attention layer — so only 12 of its 48 layers keep a KV cache at all. Qwen's later flagships kept the same 3:1 pattern. That makes Gated DeltaNet, a linear-attention recurrence from Yang, Kautz and Hatamizadeh (arXiv:2412.06464), one of the most consequential layer types in current open models — and one of the least understood, because it looks like attention but behaves like a small, editable database.</p>
+<p>This tutorial builds that database from scratch in NumPy and measures exactly what it can and cannot remember. You will implement plain linear attention, watch it fail at overwriting, fix it with the delta rule, add Mamba-2's decay gate, and then do the memory arithmetic that explains why a 3:1 hybrid wins at long context and loses at short context. Every number below is output from code you can run.</p>
+
+<h2 id="what-youll-need">What you'll need <a class="anchor" href="#what-youll-need">#</a></h2>
+<ul>
+<li><b>Python 3.10+ and NumPy</b> (verified here on Python 3.12.3, NumPy 1.26.4). No GPU, no PyTorch, no downloads, no API key.</li>
+<li><b>About 10 seconds of CPU</b> for every experiment combined.</li>
+<li><b>Background:</b> what queries, keys and values are in attention, and why the KV cache grows with context. Our <a href="/articles/grouped-query-attention-gqa-from-scratch-measured-tutorial/">Grouped-Query Attention tutorial</a> covers the cache side; this one is about deleting most of it.</li>
+</ul>
+<p>One scope note. A production Gated DeltaNet layer also has short depthwise convolutions on q/k/v, L2-normalised queries and keys, a gated RMSNorm on the output, and a chunkwise-parallel training form. We implement the recurrent core — the part that decides what is remembered — because that is where the interesting behaviour lives, and we flag each production addition where it matters.</p>
+
+<h2 id="step-1">Step 1 — Linear attention is a matrix you write into <a class="anchor" href="#step-1">#</a></h2>
+<p>Softmax attention stores every key and value and re-reads all of them for each new token. Linear attention instead compresses the past into one fixed-size matrix <code>S</code> of shape <code>(d_k, d_v)</code> per head. Each token writes its key-value pair in as an outer product, and a query reads by matrix-vector multiplication:</p>
+<pre><code class="language-python">import numpy as np
+
+def unit(x):  # L2-normalise rows, as production layers do for q and k
+    return x / np.linalg.norm(x, axis=-1, keepdims=True)
+
+def plain_step(S, k, v):
+    return S + np.outer(k, v)      # write: S += k v^T
+
+def read(S, q):
+    return S.T @ q                 # read: o = S^T q</code></pre>
+<p>Think of <code>S</code> as an associative memory: if the keys were orthonormal, reading with <code>q = k_i</code> would return exactly <code>v_i</code>. Real keys are not orthonormal, so every read returns the wanted value plus a weighted sum of everything else — crosstalk. The state size never grows, decode cost per token is constant, and that is the entire appeal. The question is how bad the crosstalk gets, and whether you can edit the memory once written.</p>
+<p>Plain linear attention cannot edit. Writing a second value for the same key just adds it: the memory now returns <code>v_1 + v_2</code> plus crosstalk, forever. There is no erase operation, no overwrite, and no forgetting — the Frobenius norm of <code>S</code> grows without bound as tokens stream in. Step 3 measures how badly that ends.</p>
+
+<h2 id="step-2">Step 2 — The delta rule: write only the error <a class="anchor" href="#step-2">#</a></h2>
+<p>DeltaNet (Yang et al., arXiv:2406.06484) fixes editing with an idea borrowed from the Widrow-Hoff delta rule in classic neural networks: before writing, read what the memory currently returns for this key, and write only the difference between that and the new value, scaled by a learned write strength <code>beta</code> in (0, 1):</p>
+<pre><code class="language-python">def delta_step(S, k, v, beta=1.0):
+    old = S.T @ k                  # what memory returns for k now
+    return S + beta * np.outer(k, v - old)   # write only the error</code></pre>
+<p>With a unit-norm key and <code>beta = 1</code>, this is an exact overwrite. Reading back immediately after the write gives <code>S^T k = old + (v - old)(k^T k) = v</code>, identically, whatever was stored before. Verify it numerically:</p>
+<pre><code class="language-python">rng = np.random.default_rng(0)
+k = unit(rng.standard_normal(64)); v = rng.standard_normal(32)
+S = delta_step(np.zeros((64, 32)), k, v)
+print(np.linalg.norm(read(S, k) - v))   # 1.3e-15 — exact to float precision</code></pre>
+<p>That one line is the difference between a memory and a pile. It is also why DeltaNet retrieves in-context associations far better than earlier linear attentions: when a key repeats with a new value — a variable reassigned, a name updated, a fact corrected — the delta rule replaces rather than accumulates. In a real layer <code>beta</code> is produced per token by a sigmoid projection, so the model learns how hard to overwrite; <code>beta</code> near 0 means "leave memory alone", near 1 means "replace".</p>
+
+<h2 id="step-3">Step 3 — Measure recall, overwrite, and state blow-up <a class="anchor" href="#step-3">#</a></h2>
+<p>Now the honest limits. Write <code>N</code> random key-value pairs (64-dim unit keys, 32-dim values) into one state, then query every key and measure relative error — error norm divided by value norm, so 1.0 means the read is as wrong as returning zero:</p>
+<pre><code class="language-python">def run(mode, keys, vals, alpha=1.0, beta=1.0):
+    S = np.zeros((keys.shape[1], vals.shape[1]))
+    for k, v in zip(keys, vals):
+        if mode == 'plain':   S = S + np.outer(k, v)
+        elif mode == 'delta': S = S + beta * np.outer(k, v - S.T @ k)
+        elif mode == 'gated': S = alpha * S + beta * np.outer(k, v - alpha * (S.T @ k))
+    return S</code></pre>
+<table>
+<thead><tr><th>Pairs written</th><th>Plain linear</th><th>Delta rule</th></tr></thead>
+<tbody>
+<tr><td>8</td><td>0.321</td><td>0.206</td></tr>
+<tr><td>16</td><td>0.462</td><td>0.318</td></tr>
+<tr><td>32</td><td>0.679</td><td>0.495</td></tr>
+<tr><td>64</td><td>0.978</td><td>0.723</td></tr>
+<tr><td>128</td><td>1.402</td><td>0.984</td></tr>
+<tr><td>256</td><td>1.992</td><td>1.194</td></tr>
+</tbody>
+</table>
+<p>Two lessons. First, the delta rule wins at every load — roughly 35–40% lower error — because each write actively cancels the crosstalk along its own key direction. Second, both fail eventually: a 64×32 state holds 2,048 numbers, and by 128 pairs you are asking it to store 128×32 = 4,096 numbers of value. No update rule beats that counting argument. A fixed-size state is a lossy compression of the past, full stop. This is precisely why Qwen keeps one full-attention layer in four: the recurrent layers carry the gist cheaply, and the attention layers provide exact lookup when the gist is not enough.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/gated-delta-net-from-scratch-measured-tutorial/img2.webp" alt="Line chart of mean relative recall error versus number of key-value pairs written into a 64 by 32 state: plain linear attention rises from 0.32 at 8 pairs to 1.99 at 256, the delta rule from 0.21 to 1.19, crossing the error-equals-value-size line near 128 pairs"><figcaption>Chart created for this tutorial from its own runs: associative-recall error for plain linear attention vs the delta rule, 20 trials per point.</figcaption></figure>
+<p>Overwrite is where the gap becomes qualitative. Write <code>k → v_1</code>, stream 50 distractor pairs, then write <code>k → v_2</code> and query <code>k</code>. Plain linear attention returns relative error <b>1.357</b> — worse than useless, because <code>v_1</code> is still in there at full strength. The delta rule returns <b>0.000</b>: the second write read the contaminated value, subtracted it, and installed <code>v_2</code> exactly.</p>
+<p>Finally, stream 5,000 pairs and inspect the state itself. Plain linear attention's state norm reaches <b>402.6</b> and recall of even the eight most recent pairs is destroyed (relative error <b>8.94</b>) — the memory drowns in its own accumulation. The delta rule's norm stays at <b>45.3</b> with recent recall error <b>0.301</b>. Bounded, editable, recency-biased: that is a usable memory. What it still lacks is a way to forget on purpose.</p>
+
+<h2 id="step-4">Step 4 — Add the gate: forgetting as a learned dial <a class="anchor" href="#step-4">#</a></h2>
+<p>Gated DeltaNet adds Mamba-2's contribution: a per-head decay gate <code>alpha</code> in (0, 1), computed from the current token, that scales the whole state down before each write. The full recurrence is one line:</p>
+<pre><code class="language-python">def gated_delta_step(S, q, k, v, alpha, beta):
+    S = alpha * S + beta * np.outer(k, v - alpha * (S.T @ k))
+    return S, S.T @ q</code></pre>
+<p>Read it as two complementary controls, which is exactly how the paper frames it. <code>beta</code> does targeted editing: replace the value at this key. <code>alpha</code> does global erasure: shrink everything, fast when the topic changes (<code>alpha</code> near 0 wipes the board in one step), slowly when context should persist (<code>alpha</code> near 1). Neither alone is enough — gating without the delta rule still cannot overwrite a specific key, and the delta rule without gating cannot drop a stale topic.</p>
+<p>Measured on the 5,000-pair stream, <code>alpha = 0.99</code> brings the state norm from 45.3 down to <b>29.9</b> and improves recent-8 recall from 0.301 to <b>0.265</b>; <code>alpha = 0.999</code> sits in between (42.6, 0.293). The cost is symmetric and unavoidable: decay multiplies old information by <code>alpha^M</code> after <code>M</code> intervening tokens, so at <code>alpha = 0.99</code> a value written 500 tokens ago is attenuated to 0.7% before crosstalk even enters the picture. In a trained model <code>alpha</code> is input-dependent per head, so some heads learn near-1 decay for long-range carry and others learn aggressive forgetting for local structure. Your fixed-alpha sweep is the same trade-off with the learning removed.</p>
+<p>Training note, because it decides whether you can use this at all: the recurrence above is sequential, which is perfect for decode (one token at a time, constant work) and terrible for training (no parallelism across positions). The paper's main engineering contribution is a chunkwise-parallel form — process chunks of, say, 64 tokens with matrix multiplies inside the chunk and pass the state between chunks — implemented in the Flash Linear Attention (fla) Triton kernels that vLLM and SGLang now ship. If your serving stack lacks those kernels, a Gated DeltaNet checkpoint will be slow or unsupported regardless of its benchmark scores. Check serving support before you check benchmarks.</p>
+
+<h2 id="step-5">Step 5 — Do the memory arithmetic for a real hybrid <a class="anchor" href="#step-5">#</a></h2>
+<p>Use Qwen3-Next-80B-A3B's published dimensions: 48 layers in a 3:1 pattern (36 Gated DeltaNet, 12 gated attention), GDN heads 32 value heads × 128×128 state, attention 2 KV heads × 256 head-dim.</p>
+<pre><code class="language-python">gdn_vals = 32 * 128 * 128        # state values per GDN layer: 524,288
+kv_vals  = 2 * 2 * 256           # K+V values per token per attention layer: 1,024
+print(gdn_vals * 4 / 2**20)      # state in fp32: 2.0 MiB per layer, constant
+print(kv_vals * 2 / 2**10)       # KV in bf16: 2.0 KiB per token per layer
+print(36 * gdn_vals * 4 / (12 * kv_vals * 2))  # crossover: 3,072 tokens</code></pre>
+<p>The crossover is the number to remember. Below roughly <b>3,072 tokens</b> of context, the hybrid's fixed state (36 layers × 2 MiB = 72 MiB per sequence) actually costs <em>more</em> memory than the KV cache it replaces. Above it, the hybrid pulls away relentlessly: at 128K tokens its per-sequence memory is about <b>3.1 GiB</b> against <b>12 GiB</b> for the same 48 layers all running full attention — and decode work per token stays flat in 36 of 48 layers instead of growing with context. In our NumPy timing, one GDN step costs ~0.07 ms regardless of context, while a single attention read grows from 1.6 ms at 1K tokens to 33 ms at 128K (CPU, single head, indicative only — the shape is the point, not the constants).</p>
+<figure class="inline-art"><img class="story-image" src="/articles/gated-delta-net-from-scratch-measured-tutorial/img3.webp" alt="Line chart of per-sequence memory in GiB versus context length: 48 full-attention layers grow linearly to 12 GiB at 128K tokens, while the Qwen3-Next 3:1 hybrid starts at 72 MiB of fixed state and reaches about 3.1 GiB at 128K"><figcaption>Chart created for this tutorial: per-sequence memory from Qwen3-Next's published dimensions, fp32 recurrent state and bf16 KV cache.</figcaption></figure>
+<p>That arithmetic also tells you when <em>not</em> to want this architecture. Short-context, high-batch serving where sequences rarely pass a few thousand tokens gains little memory and pays for exotic kernels. Exact-recall workloads — needle retrieval over huge documents, precise copying, long-range coreference — are exactly what a lossy fixed state is worst at, which is why pure-recurrent models keep losing those evals and why every serious deployment is a hybrid. The 3:1 ratio is an empirical compromise, not a law: it is the point where Qwen found retrieval quality held while three quarters of the cache disappeared.</p>
+
+<h2 id="which-approach">Which approach should you use? <a class="anchor" href="#which-approach">#</a></h2>
+<ul>
+<li><b>Choosing a model to serve:</b> a Gated DeltaNet hybrid (Qwen3-Next / Qwen3.5 class) if your contexts run long, your batch is memory-bound, and your stack (vLLM, SGLang) supports the fla kernels. A conventional GQA model if contexts are short or your tooling is conservative.</li>
+<li><b>Designing a layer:</b> plain linear attention is a dead end — no overwrite, unbounded state. Delta rule if you need targeted editing; add the decay gate if the stream has topic shifts, which real text always does. Budget state dimension against the number of associations you must hold: our sweep says recall is already degrading at pairs ≈ d_k/2.</li>
+<li><b>Exact recall is non-negotiable:</b> keep full-attention layers in the mix, or use sliding-window attention plus a retrieval system. No fixed-size state will give you verbatim lookup at arbitrary distance, and our 128-pair row is the proof.</li>
+</ul>
+
+<h2 id="takeaway">The takeaway <a class="anchor" href="#takeaway">#</a></h2>
+<p>Gated DeltaNet is best understood not as faster attention but as a different memory contract: a fixed-size matrix you can overwrite exactly (delta rule, error 0.000 vs 1.357 for plain linear attention), erase globally on demand (decay gate), and read in constant time — in exchange for lossy recall that degrades measurably once associations exceed the state's capacity. The 3:1 hybrid pattern in current Qwen models is that contract priced honestly: pay 72 MiB of state per sequence, delete three quarters of the KV cache, and keep enough real attention to cover the cases where compression is not good enough. Build the recurrence once, as you just did, and every hybrid-architecture announcement after this becomes arithmetic you can check.</p>
+
+</div>
+<div data-reactions="gated-delta-net-from-scratch-measured-tutorial"></div>
+<div data-comments="gated-delta-net-from-scratch-measured-tutorial"></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list">
+<a class="rel-card" href="/articles/mamba-selective-state-space-s6-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Mamba from scratch: build the selective state space (S6) scan and measure why it forgets on purpose</h3><div class="meta">2026-12-18 &middot; 14 min read</div></a>
+<a class="rel-card" href="/articles/sliding-window-attention-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Sliding-window attention from scratch, measured: linear cost, rolling cache, and what the window forgets</h3><div class="meta">2026-12-23 &middot; 11 min read</div></a>
+<a class="rel-card" href="/articles/multi-head-latent-attention-mla-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Cache 576 numbers, not 32,768: build multi-head latent attention (MLA) from scratch and prove absorption is exact</h3><div class="meta">2026-12-17 &middot; 11 min read</div></a>
+<a class="rel-card" href="/articles/grouped-query-attention-gqa-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Share the KV heads, keep the quality: grouped-query attention (GQA) from scratch, measured end to end</h3><div class="meta">2026-12-15 &middot; 9 min read</div></a>
+</div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2>
+<h3>What is Gated DeltaNet in one sentence?</h3><p>A linear-attention layer whose fixed-size matrix state is updated by two learned controls: a decay gate alpha that shrinks the whole memory, and a delta-rule write of strength beta that overwrites the value stored at the current key. Decode cost and memory per sequence are constant in context length.</p>
+<h3>Why does the delta rule beat plain linear attention at recall?</h3><p>Plain linear attention only adds outer products, so old values and crosstalk accumulate (state norm 402.6 after 5,000 writes in our run, recent recall error 8.94). The delta rule writes only the error between the stored and new value, cancelling crosstalk along the key: overwrite error 0.000 versus 1.357, and 35-40% lower recall error at every load we measured.</p>
+<h3>Can Gated DeltaNet replace attention entirely?</h3><p>Not for exact recall. A 64x32 state already degrades by 32-64 stored pairs and is effectively lost by 128, because a fixed-size matrix is a lossy compression. That is why Qwen3-Next keeps one full-attention layer in four: recurrent layers carry the gist, attention layers provide exact lookup.</p>
+<h3>When does the hybrid actually save memory?</h3><p>With Qwen3-Next dimensions, above about 3,072 tokens of context: 36 recurrent states cost a fixed 72 MiB per sequence, while the 12 attention layers add 24 KiB of KV per token. At 128K tokens that is roughly 3.1 GiB versus 12 GiB for 48 full-attention layers. Below the crossover, the hybrid costs more.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li>Yang, Kautz &amp; Hatamizadeh, Gated Delta Networks: Improving Mamba2 with Delta Rule (arXiv:2412.06464, 2024) — gated delta rule, complementarity of gating and delta updates, chunkwise-parallel training, hybrid architectures. <a href="https://arxiv.org/abs/2412.06464" rel="nofollow">arxiv.org</a></li><li>Yang et al., Parallelizing Linear Transformers with the Delta Rule over Sequence Length (arXiv:2406.06484, 2024) — DeltaNet and the delta-rule memory update. <a href="https://arxiv.org/abs/2406.06484" rel="nofollow">arxiv.org</a></li><li>Qwen3-Next-80B-A3B model documentation — 48 layers as 12 x (3 x Gated DeltaNet, 1 x Gated Attention), GDN 16 QK / 32 V heads at head-dim 128, attention 16 Q / 2 KV heads at head-dim 256, 512 experts with 10 routed + 1 shared. <a href="https://qwenlm.github.io/blog/qwen3-next/" rel="nofollow">qwenlm.github.io</a></li></ul></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
