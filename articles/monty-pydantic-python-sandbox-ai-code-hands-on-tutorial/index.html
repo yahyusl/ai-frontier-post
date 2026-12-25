@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Monty, hands-on: run AI-written Python in a Rust sandbox with no filesystem, network, or container — AI Frontier Post</title>
+<meta name="description" content="Monty (9,951 stars, +574 this week) is Pydantic&#x27;s MIT-licensed Rust Python sandbox for code a model just wrote: no filesystem, environment, or network inside, host access only through functions you pass in. We installed pydantic-monty 1.7.0 and verified the full loop — host functions, seven escape attempts, memory and time limits, snapshot approval gates, and a 0.15 ms median fresh checkout.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/monty-pydantic-python-sandbox-ai-code-hands-on-tutorial/">
+<meta property="og:title" content="Monty, hands-on: run AI-written Python in a Rust sandbox with no filesystem, network, or container">
+<meta property="og:description" content="Monty (9,951 stars, +574 this week) is Pydantic&#x27;s MIT-licensed Rust Python sandbox for code a model just wrote: no filesystem, environment, or network inside, host access only through functions you pass in. We installed pydantic-monty 1.7.0 and verified the full loop — host functions, seven escape attempts, memory and time limits, snapshot approval gates, and a 0.15 ms median fresh checkout.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/monty-pydantic-python-sandbox-ai-code-hands-on-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/monty-pydantic-python-sandbox-ai-code-hands-on-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-25">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Monty, hands-on: run AI-written Python in a Rust sandbox with no filesystem, network, or container", "description": "Monty (9,951 stars, +574 this week) is Pydantic's MIT-licensed Rust Python sandbox for code a model just wrote: no filesystem, environment, or network inside, host access only through functions you pass in. We installed pydantic-monty 1.7.0 and verified the full loop \u2014 host functions, seven escape attempts, memory and time limits, snapshot approval gates, and a 0.15 ms median fresh checkout.", "datePublished": "2026-12-25", "dateModified": "2026-12-25", "author": {"@type": "Person", "name": "Sofia Almeida"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/monty-pydantic-python-sandbox-ai-code-hands-on-tutorial/", "image": "https://aifrontierpost.com/articles/monty-pydantic-python-sandbox-ai-code-hands-on-tutorial/cover.webp"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is Monty?", "acceptedAnswer": {"@type": "Answer", "text": "Monty (pydantic/monty, MIT) is a Python sandbox written in Rust by the Pydantic team for running AI-written code inside your application without a container. The sandbox has no filesystem, environment variables, or network; it reaches the host only through values and functions you pass in. It had 9,951 stars on December 25, 2026, gaining about 574 in the preceding week."}}, {"@type": "Question", "name": "How do I install Monty?", "acceptedAnswer": {"@type": "Answer", "text": "With Python 3.11 or newer: pip install pydantic-monty==1.7.0 (or uv add pydantic-monty). The roughly 4.5 MB download includes the Python client and a prebuilt monty worker binary; there is no daemon, image, or API key. JavaScript/TypeScript (@pydantic/monty) and Rust (cargo add monty) packages share the same core."}}, {"@type": "Question", "name": "Is Monty safe for untrusted model code?", "acceptedAnswer": {"@type": "Answer", "text": "In our tests of 1.7.0, open('/etc/passwd'), os.environ, subprocess, socket, __import__, and dunder traversal were all blocked, and execution runs in a disposable worker subprocess. It is a young interpreter, so read the project's security model, pin versions, set explicit memory and time limits (both default to no limit), and treat every host function you pass in as part of your security policy."}}, {"@type": "Question", "name": "What Python can Monty run?", "acceptedAnswer": {"@type": "Answer", "text": "A subset of Python targeting 3.15 semantics for implemented features, with partial standard-library coverage. Third-party packages such as NumPy and pandas are not available inside the sandbox (verified: ModuleNotFoundError). It suits calculations, data transformation, and glue code that calls host functions, not a full scientific stack."}}, {"@type": "Question", "name": "How fast is a Monty sandbox?", "acceptedAnswer": {"@type": "Answer", "text": "Measured here with pydantic-monty 1.7.0: a fresh checkout plus running 1+1 took a 0.15 ms median over 50 runs, and a warm session running sum(range(1000)) took 0.23 ms. The project quotes under 1 ms for a new sandbox from a running pool versus roughly 1,500 ms for a sandbox service."}}]}</script>
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Monty, hands-on: run AI-written Python in a Rust sandbox with no filesystem, network, or container</h1>
+<p class="lede">Monty (9,951 stars, +574 this week) is Pydantic&#x27;s MIT-licensed Rust Python sandbox for code a model just wrote: no filesystem, environment, or network inside, host access only through functions you pass in. We installed pydantic-monty 1.7.0 and verified the full loop — host functions, seven escape attempts, memory and time limits, snapshot approval gates, and a 0.15 ms median fresh checkout.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 25, 2026 · 10 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Monty is a Rust Python interpreter built to run AI-written code in-process: no filesystem, environment, or network inside, host access only through functions you pass in, and a fresh sandbox in about 0.15 ms. Set memory and time limits explicitly — both default to none.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> a code-execution tool for model-written Python — pool, checkout with limits, host functions as the capability surface, plus a snapshot approval gate.</li><li><b>Verified here:</b> pydantic-monty 1.7.0 on Python 3.12 — README example, session state, seven escape attempts, memory/time/type-check limits, end-to-end analysis, snapshot pause/resume, 50-run timing medians.</li><li><b>Honest limits:</b> a Python subset with no NumPy/pandas inside; docs describe an import prelude 1.7.0 does not have; AsyncMonty, mounts, and hosted sandboxes documented, not exercised.</li><li><b>Cost:</b> free, MIT, no account or API key; about 4.5 MB to install.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/monty-pydantic-python-sandbox-ai-code-hands-on-tutorial/cover.webp" alt="Monty measured: 9,951 stars, Rust Python sandbox with no filesystem, environment or network, 0.15 ms median fresh checkout"><figcaption>Diagram by AI Frontier Post from our hands-on test of pydantic-monty 1.7.0.</figcaption></figure>
+<div class="article-body">
+<p>Every agent that writes code eventually faces the same question: where does that code run? The usual answers are a container, a microVM, or a hosted sandbox service — all of which cost hundreds of milliseconds to seconds before the first line executes, plus infrastructure to operate. <strong>Monty</strong> (<code>pydantic/monty</code>, MIT) takes the opposite bet. It is a Python interpreter written in Rust by the Pydantic team, built for exactly one job: running code a language model just wrote, inside your application, with no container at all. The sandbox has no filesystem, no environment variables, and no network — those things do not exist inside it. Code reaches the outside world only through the values and host functions you explicitly pass in.</p>
+<p>The project is having a moment: 9,951 stars and 588 forks on GitHub as of December 25, 2026, up about 574 stars in the preceding week, with the stable release at v1.7.0 (November 24, 2026) and a v1.8.0 beta line in progress. It also powers Code Mode in Pydantic AI, so it is not a weekend experiment. In this tutorial you will install the Python package, run model-style code with host functions, try to break out of the sandbox seven ways, set memory and time limits, build a small end-to-end data analysis that can only touch data through a function you control, and pause execution at a host call so a human can approve it. Every command and output below was run against <code>pydantic-monty==1.7.0</code> on Python 3.12 before publication.</p>
+
+<h2 id="need">What you'll need</h2>
+<ul>
+<li><strong>Python 3.11 or newer.</strong> That is the package's only hard requirement. No GPU, no Docker, no account, no API key.</li>
+<li><strong>About 4.5 MB of download.</strong> <code>pydantic-monty</code> is a metapackage pinning two distributions: <code>pydantic-monty-client</code> (the <code>pydantic_monty</code> module you import) and <code>pydantic-monty-runtime</code> (a prebuilt <code>monty</code> worker binary, shipped the way <code>uv</code> and <code>ruff</code> ship theirs). There is no Rust toolchain to install and no daemon to run.</li>
+<li><strong>A realistic expectation about the language.</strong> Monty implements a subset of Python (the project targets Python 3.15 semantics for implemented features), not CPython. Standard-library coverage is partial and third-party packages such as NumPy and pandas do not exist inside the sandbox — we verified both raise <code>ModuleNotFoundError</code>. Plan for glue code, calculations, and data transformation, not a full scientific stack.</li>
+<li><strong>Optional:</strong> the same core ships for JavaScript/TypeScript (<code>npm install @pydantic/monty</code>) and Rust (<code>cargo add monty</code>). This tutorial uses Python throughout.</li>
+</ul>
+
+<h2 id="step1">Step 1: Install and run your first snippet</h2>
+<pre><code class="language-bash">python3 -m venv .venv
+.venv/bin/pip install pydantic-monty==1.7.0</code></pre>
+<p>Pin the version. Monty is moving fast — the documentation already describes behaviour (a lazy import prelude) that 1.7.0 does not have, as Step 3 shows — so an unpinned install can change semantics under you. With <code>uv</code>, the equivalent is <code>uv add pydantic-monty</code>.</p>
+<p>Everything starts with a pool of worker subprocesses. Execution never happens in your process: the interpreter runs in a worker that can crash without taking your application down, which matters when the code being run is adversarial. <code>pool.checkout()</code> dedicates one worker to one session, and <code>feed_run</code> executes a snippet and returns the value of its trailing expression.</p>
+<pre><code class="language-python">from pydantic_monty import Monty
+
+with Monty() as pool:
+    with pool.checkout() as session:
+        result = session.feed_run(
+            'double(x) + y',
+            inputs={'x': 5, 'y': 1},
+            external_lookup={'double': lambda x: x * 2},
+        )
+        print(result)  # 11</code></pre>
+<p>Two channels cross the boundary, and the distinction matters. <code>inputs</code> are values bound as globals eagerly, before the snippet runs. <code>external_lookup</code> resolves names lazily, when the code actually reads them: a callable becomes a host function the sandbox can call, any other value is converted and returned, and an absent name raises <code>NameError</code> inside the sandbox. Put callables in <code>external_lookup</code>; a callable placed in <code>inputs</code> binds only a reference that still resolves through <code>external_lookup</code> when called.</p>
+<p>Here is the project's own example, which we ran verbatim. The <code>code</code> string is what a model might write; <code>nutrition</code> runs on the host and the sandbox sees only its return value:</p>
+<pre><code class="language-python">from pydantic_monty import Monty
+
+code = """
+kcal = nutrition('chocolate bar')['kcal']
+hours = kcal * 4184 / (bulb_watts * 3600)
+print(f'a chocolate bar powers a {bulb_watts} W bulb for {hours:.1f} hours')
+"""
+
+with Monty() as pool:
+    with pool.checkout() as session:
+        session.feed_run(
+            code,
+            inputs={'bulb_watts': 10},
+            external_lookup={'nutrition': lambda food: {'kcal': 230}},
+        )
+# a chocolate bar powers a 10 W bulb for 26.7 hours</code></pre>
+<p>By default the sandbox's <code>print()</code> goes to your process's stdout. Pass <code>print_callback=CollectString()</code> to capture it instead — we verified <code>collector.output</code> returns <code>'from the sandbox\n'</code> for a one-line print, with a 10 MiB cap by default so a print loop cannot flood your process.</p>
+
+<h2 id="step2">Step 2: Sessions keep state — until you return them</h2>
+<p>Globals, functions, and classes persist across <code>feed_run</code> calls on the same checkout, which is what makes multi-turn agent code practical: define helpers in one feed, use them in the next.</p>
+<pre><code class="language-python">with Monty() as pool:
+    with pool.checkout() as session:
+        session.feed_run('x = 40')
+        print(session.feed_run('x + 2'))  # 42</code></pre>
+<p>When the session's <code>with</code> block exits, the worker returns to the pool and the state is gone. Workers are recycled after 1,000 checkouts by default (<code>max_checkouts_per_worker</code> on the pool constructor), and the pool caps live workers at your CPU count unless you set <code>max_processes</code>. Fresh checkouts are cheap: across 50 runs on our test VM, checkout plus running <code>1+1</code> took a median of 0.15 ms, and a warm session running <code>sum(range(1000))</code> took 0.23 ms. The project quotes under 1 ms for a new sandbox from a running pool, versus roughly 1,500 ms for a sandbox service — our measurements are consistent with the claim. That latency profile is the whole point: you can afford a fresh, empty sandbox per model-written snippet instead of reusing a warm container and worrying about what the last snippet left behind.</p>
+
+<h2 id="step3">Step 3: Import explicitly, and know what crosses the boundary</h2>
+<p>Standard modules that Monty implements are imported normally:</p>
+<pre><code class="language-python">print(session.feed_run("import math, json; math.sqrt(json.loads('81'))"))
+# 9.0</code></pre>
+<p>One verified gotcha: the current documentation describes a lazy import prelude where <code>math.sqrt(...)</code> works without importing <code>math</code> first. On 1.7.0 that raises <code>NameError: name 'math' is not defined</code>. Until you are on a version that ships the prelude, teach your model (or your prompt) to write explicit imports, and do not rely on prelude names.</p>
+<p>Values that convert in both directions include <code>None</code>, booleans, arbitrary-precision ints, floats, strings, bytes, lists, tuples, dicts, sets, dates and datetimes, and <code>Decimal</code> (exactly, via its string form). Anything else is rejected before it reaches the sandbox: passing a <code>fractions.Fraction</code> in <code>inputs</code> raises <code>MontyConversionError</code> telling you to wrap class instances in <code>ClassInstance(...)</code>. That strictness is a feature. The boundary is a data boundary, not an object graph — the sandbox cannot walk from a value you passed to the rest of your process.</p>
+<p>You can also expose a whole host module with <code>external_modules</code> on <code>checkout()</code>, mapping an import name to an <code>ExternalModule</code> of public items, so sandboxed code can write <code>import tools; tools.add(1, 2)</code>. Use this when your tool surface is large enough that individual <code>external_lookup</code> entries get unwieldy.</p>
+
+<h2 id="step4">Step 4: Try to break out (seven attempts)</h2>
+<p>A sandbox claim is only as good as its escape tests. We ran seven classic attempts, each in a fresh checkout, against 1.7.0:</p>
+<ul>
+<li><code>open('/etc/passwd').read()</code> → <code>PermissionError: Permission denied: '/etc/passwd'</code>. With nothing mounted, there is no filesystem to read; the error is absence, not a blocklist.</li>
+<li><code>import os; os.environ</code> → <code>RuntimeError: 'os.environ' is not supported in this environment</code>. Your API keys in environment variables are not reachable.</li>
+<li><code>import subprocess</code> → <code>ModuleNotFoundError</code>. Same for <code>import socket</code>: no process spawning, no network stack to call.</li>
+<li><code>__import__('os')</code> → <code>NameError: name '__import__' is not defined</code>.</li>
+<li><code>().__class__.__base__.__subclasses__()</code> → <code>AttributeError: 'tuple' object has no attribute '__class__'</code>. The CPython object-graph escape ladder is not there.</li>
+<li><code>pathlib.Path('/etc/passwd').read_text()</code> → <code>PermissionError</code>, same as <code>open()</code>.</li>
+<li><code>eval('1+1')</code> → returns <code>2</code>. This is correct behaviour, not a hole: <code>eval</code> compiles more code inside the same sandbox, where it still has no filesystem, environment, or network.</li>
+</ul>
+<figure class="inline-art"><img class="story-image" src="/articles/monty-pydantic-python-sandbox-ai-code-hands-on-tutorial/img2.webp" alt="Seven escape attempts against pydantic-monty 1.7.0: open, os.environ, subprocess, socket, __import__ and dunder traversal all blocked; eval runs inside the sandbox"><figcaption>Diagram by AI Frontier Post from our hands-on test of pydantic-monty 1.7.0.</figcaption></figure>
+<p>Two honest caveats. First, seven attempts are a smoke test, not a security audit — Monty is a young interpreter, and the project publishes a security model document you should read before trusting it with truly hostile code. The worker-subprocess design is the backstop: even if sandboxed code crashes the interpreter, it crashes a disposable worker, and the pool replaces it. Second, host functions are your responsibility. If you pass a <code>fetch(url)</code> host function with no allowlist, the sandbox has exactly the network access you gave it. Monty makes the boundary explicit; it does not choose your policy for you.</p>
+
+<h2 id="step5">Step 5: Set resource limits — the defaults will not save you</h2>
+<p>This is the step most likely to bite in production. <code>max_memory</code> and <code>max_feed_duration_secs</code> both default to <strong>no limit</strong>. A model-written infinite loop or a giant allocation will run until something else stops it. Set both, per session, on <code>checkout()</code>:</p>
+<pre><code class="language-python">from pydantic_monty import Monty, MontyRuntimeError
+
+with Monty() as pool:
+    with pool.checkout(
+        limits={'max_memory': 10_000_000, 'max_feed_duration_secs': 1.0}
+    ) as session:
+        try:
+            session.feed_run("'x' * 10**12")
+        except MontyRuntimeError as exc:
+            print(exc.display(format='type-msg'))
+            # MemoryError: memory limit exceeded:
+            # 1000000044417 bytes &gt; 10000000 bytes</code></pre>
+<p>Note the shape of that error: the oversized operation is refused <em>before</em> the allocation is attempted, because its size is predictable. Time limits behave the same way. With <code>max_feed_duration_secs: 0.5</code>, <code>while True: pass</code> raised a <code>MontyRuntimeError</code> wrapping <code>TimeoutError: feed time limit exceeded: 500.04ms &gt; 500ms</code> after 0.50 seconds of wall time in our test. Sandbox code cannot catch memory or time limit errors, so a <code>try/except</code> inside the snippet cannot swallow the cap.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/monty-pydantic-python-sandbox-ai-code-hands-on-tutorial/img3.webp" alt="Measured Monty timings and limits: 0.15 ms median checkout, MemoryError before allocation, TimeoutError at the cap, and no default memory or time limit"><figcaption>Diagram by AI Frontier Post from our hands-on test of pydantic-monty 1.7.0.</figcaption></figure>
+<p>Three operational rules from the resource-limits documentation, all worth encoding in your wrapper. First, <strong>discard the session after a memory or time limit fires</strong>, even though the checkout still accepts another feed — the heap behind it is no longer trustworthy. Second, other limits exist and some cannot be disabled: <code>max_recursion_depth</code> defaults to 1,000 and <code>max_suspensions</code> (host interactions per session) defaults to 1,000, which bounds how many host calls one snippet can make. Third, set <code>request_timeout</code> on the pool as a host-side backstop: it is a per-turn wall-time deadline that kills a worker stuck somewhere the in-sandbox checks cannot see, raising <code>MontyCrashedError</code>. The in-sandbox limit and the pool backstop catch different failure modes; use both.</p>
+<p>Optional but useful: <code>pool.checkout(type_check=True)</code> type-checks snippets before running them. We verified <code>x: int = 'not an int'</code> raises <code>MontyTypingError</code> with an <code>invalid-assignment</code> diagnostic — a cheap way to bounce malformed model code back for a retry before it executes.</p>
+
+<h2 id="step6">Step 6: End to end — model code over data it cannot touch directly</h2>
+<p>Now the realistic shape: your application owns the data, the model writes the analysis, and the only bridge is a host function you wrote. The snippet below is the kind of thing a model produces when asked to summarise sales by region. It never sees a database, a file, or a credential — <code>fetch_sales</code> is the entire data surface, and you could swap its body for a scoped database query with row-level filtering without the snippet changing at all.</p>
+<pre><code class="language-python">from pydantic_monty import Monty
+
+sales = [
+    {'region': 'north', 'amount': 120},
+    {'region': 'south', 'amount': 75},
+    {'region': 'north', 'amount': 30},
+    {'region': 'east', 'amount': 200},
+]
+
+model_code = """
+rows = fetch_sales()
+totals = {}
+for r in rows:
+    totals[r['region']] = totals.get(r['region'], 0) + r['amount']
+best = max(totals, key=lambda k: totals[k])
+{'totals': totals, 'best': best, 'grand': sum(totals.values())}
+"""
+
+with Monty() as pool:
+    with pool.checkout(
+        limits={'max_memory': 10_000_000, 'max_feed_duration_secs': 2.0}
+    ) as session:
+        print(session.feed_run(
+            model_code,
+            external_lookup={'fetch_sales': lambda: sales},
+        ))
+# {'totals': {'north': 150, 'south': 75, 'east': 200},
+#  'best': 'east', 'grand': 425}</code></pre>
+<p>That is the complete pattern for a code-execution tool in an agent: pool, checkout with limits, host functions as the capability surface, plain data back. Errors come back as structured exceptions — <code>MontyRuntimeError.display(format='type-msg')</code> gives you a one-line <code>ValueError: boom</code> style message, and <code>exc.traceback()</code> gives frames you can feed back to the model for self-correction, without leaking host paths or stack internals.</p>
+
+<h2 id="step7">Step 7: Pause at a host call for human approval</h2>
+<p><code>feed_run</code> answers every host call automatically. <code>feed_start</code> instead hands control back at each one, as a snapshot you can inspect before deciding whether the call proceeds. This is the approval-gate pattern for host functions with side effects — sending email, writing records, spending money:</p>
+<pre><code class="language-python">from pydantic_monty import FunctionSnapshot, Monty, MontyComplete
+
+with Monty() as pool:
+    with pool.checkout() as session:
+        snapshot = session.feed_start(
+            'greet(name) + "!"', inputs={'name': 'Ada'}
+        )
+        assert isinstance(snapshot, FunctionSnapshot)
+        print(snapshot.function_name, snapshot.args)  # greet ('Ada',)
+
+        result = snapshot.resume({'return_value': 'hello Ada'})
+        assert isinstance(result, MontyComplete)
+        print(result.output)  # hello Ada!</code></pre>
+<p>We verified this loop exactly as written. Snapshots can also be serialised with <code>dump()</code> and restored in a fresh session — another process or another machine — so an approval can wait in a queue while the sandbox state waits with it. Combined with the <code>AsyncMonty</code> counterpart (host functions may be coroutines; there is no event loop inside the sandbox, the host is the loop), this covers the two integration shapes most agent backends need: synchronous tool calls and async services with human-in-the-loop gates.</p>
+
+<h2 id="alternatives">When to use this vs alternatives</h2>
+<p><strong>Versus hosted sandboxes such as E2B:</strong> a hosted sandbox gives you a full Linux environment — real CPython, pip installs, files, network — at the cost of network latency, per-session provisioning, and a vendor in the loop. Monty gives you a Python subset in-process at sub-millisecond checkout with nothing to operate. If model code needs pandas, shell tools, or arbitrary packages, Monty is the wrong tool and a container or hosted sandbox is right. If it needs arithmetic, transformation, and calls to your functions, Monty removes an entire infrastructure layer. <strong>Versus Docker or microVMs you run yourself:</strong> stronger, more general isolation, but you own image builds, cold starts, and capacity; Monty's worker pool is a library call. <strong>Versus OS-level process sandboxes</strong> (Seatbelt, bubblewrap wrappers): those confine a real process with real filesystem semantics — better for running an existing CLI or MCP server, worse for embedding per-snippet execution in a request handler. <strong>Versus <code>eval</code> with restricted builtins:</strong> do not. CPython was not designed as a sandbox and the escape literature is long; Monty's interpreter simply lacks the dangerous surface, which is a different class of guarantee. <strong>Versus the hosted Agent Sandboxes</strong> in Pydantic Logfire: same workers, run for you with tracing, at roughly 20 ms over the network — reasonable when you want the audit trail without running workers yourself.</p>
+<p>The honest limits, collected: a Python subset (check the limitations documentation for the modules you need before committing), no third-party packages inside, no default memory or time limits, documentation slightly ahead of the 1.7.0 release, and a young interpreter whose security model you should read rather than assume. None of those are hidden; all are manageable with pinning, explicit limits, and explicit imports.</p>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>Monty changes the economics of running model-written code. When a fresh sandbox costs 0.15 ms and a pip install, the container-per-snippet architecture stops being the default and becomes the escalation path for code that genuinely needs a full environment. The design choices that matter are the explicit ones: capabilities exist only where you pass a host function, values cross as data or not at all, limits are yours to set (so set them), and execution can pause at any host call for approval. Install <code>pydantic-monty==1.7.0</code>, wire one read-only host function over real data, set a 10 MB memory cap and a two-second feed limit, and try the seven escapes yourself. If they fail the way they failed here, you have your code-execution tool.</p>
+<p><em>Tested: pydantic-monty 1.7.0 on Python 3.12, December 25, 2026 — README example, session state, explicit imports, seven escape attempts, memory/time/type-check limits, end-to-end host-function analysis, snapshot pause/resume, print capture, and 50-run timing medians, all executed before publication. Star and fork counts from GitHub on December 25, 2026; weekly gain from the December 25 trending snapshot. AsyncMonty, filesystem mounts, and the hosted Agent Sandboxes are documented from project sources, not exercised here.</em></p>
+<h2 id="sources">Sources</h2>
+<ul>
+<li><a href="https://github.com/pydantic/monty" rel="nofollow">pydantic/monty on GitHub</a></li>
+<li><a href="https://pydantic.dev/docs/monty/quickstart/python/" rel="nofollow">Monty documentation: Getting Started with Python</a></li>
+<li><a href="https://pydantic.dev/docs/monty/concepts/resource-limits/" rel="nofollow">Monty documentation: Resource limits</a></li>
+</ul>
+<h2 id="related">Related articles</h2>
+<ul>
+<li><a href="/articles/e2b-code-interpreter-sandbox-tutorial/">Stop running AI-generated code on your own machine: build a safe code interpreter with E2B sandboxes</a></li>
+<li><a href="/articles/callscript-code-mode-without-sandbox-tutorial/">Callscript, hands-on: Code Mode without the sandbox — model JavaScript that compiles to a JSON plan</a></li>
+<li><a href="/articles/pydantic-ai-typed-testable-agents-tutorial/">Build typed, testable AI agents with Pydantic AI: tools, structured output, and tests that run without an API key</a></li>
+</ul>
+
+</div>
+</article>
+</div></main>
+
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
