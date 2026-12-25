@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Protect the 1% that matters: build AWQ activation-aware quantization from scratch and measure INT4 error — AI Frontier Post</title>
+<meta name="description" content="AWQ finds the roughly 1% of weight channels that activations make salient, scales them up before INT4 rounding, and folds the inverse into the previous layer. We build it in NumPy: protecting the wrong 1% does nothing (0.2075 vs 0.2076), the right 1% cuts INT3 error to 0.0673, and a 21-point alpha sweep halves INT4 output error from 0.0998 to 0.0460.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/awq-activation-aware-quantization-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Protect the 1% that matters: build AWQ activation-aware quantization from scratch and measure INT4 error">
+<meta property="og:description" content="AWQ finds the roughly 1% of weight channels that activations make salient, scales them up before INT4 rounding, and folds the inverse into the previous layer. We build it in NumPy: protecting the wrong 1% does nothing (0.2075 vs 0.2076), the right 1% cuts INT3 error to 0.0673, and a 21-point alpha sweep halves INT4 output error from 0.0998 to 0.0460.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/awq-activation-aware-quantization-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/awq-activation-aware-quantization-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-25">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Protect the 1% that matters: build AWQ activation-aware quantization from scratch and measure INT4 error", "description": "AWQ finds the roughly 1% of weight channels that activations make salient, scales them up before INT4 rounding, and folds the inverse into the previous layer. We build it in NumPy: protecting the wrong 1% does nothing (0.2075 vs 0.2076), the right 1% cuts INT3 error to 0.0673, and a 21-point alpha sweep halves INT4 output error from 0.0998 to 0.0460.", "datePublished": "2026-12-25", "dateModified": "2026-12-25", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/awq-activation-aware-quantization-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/awq-activation-aware-quantization-from-scratch-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Protect the 1% that matters: build AWQ activation-aware quantization from scratch and measure INT4 error</h1>
+<p class="lede">AWQ finds the roughly 1% of weight channels that activations make salient, scales them up before INT4 rounding, and folds the inverse into the previous layer. We build it in NumPy: protecting the wrong 1% does nothing (0.2075 vs 0.2076), the right 1% cuts INT3 error to 0.0673, and a 21-point alpha sweep halves INT4 output error from 0.0998 to 0.0460.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 25, 2026 · 10 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Not all weights are equal: the channels multiplied by large activations carry the output. Keep just 1% of channels in full precision chosen by activation magnitude and INT3 error falls from 0.2076 to 0.0673 in our test; choose them by weight size or at random and nothing improves. AWQ gets the same protection without mixed precision — scale salient channels up by s = mean|x|^alpha, quantize everything to INT4, fold 1/s into the previous layer. A 21-point alpha grid search finds alpha=0.35 and halves INT4 output error, 0.0998 to 0.0460. Push alpha to 1 and error explodes to 0.2345: protection has an optimum, and you find it by measuring.</div>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/awq-activation-aware-quantization-from-scratch-measured-tutorial/cover.webp" alt="AWQ alpha sweep: relative INT4 output error falls from 0.0998 at alpha 0 to a minimum of 0.0460 at alpha 0.35, then rises past the plain round-to-nearest baseline to 0.2345 at alpha 1"><figcaption>Chart created for this tutorial from its own measurements: 21-point alpha grid search, INT4 group-128 quantization, held-out activations.</figcaption></figure>
+<div class="article-body">
+<p>Every 4-bit model you have ever downloaded — the GGUF on your laptop, the AWQ checkpoint on Hugging Face, the GPTQ build in your inference server — rests on one empirical fact about transformers: <strong>not all weights are equally important, and the important ones are not the big ones</strong>. A weight channel that gets multiplied by large activations contributes far more to the layer's output than a large weight sitting on a quiet channel, so rounding error there costs far more. AWQ (Activation-aware Weight Quantization, Lin et al., MLSys 2024 Best Paper) turns that observation into the simplest effective INT4 recipe in production use: find the salient channels from calibration activations, scale them up before rounding so the quantizer treats them gently, and fold the inverse scale into the previous layer so inference costs nothing extra.</p>
+<p>This tutorial builds AWQ from scratch in NumPy and measures every claim. You will see the 1% experiment that motivates the method, the scaling trick that avoids mixed precision, the one-parameter grid search that replaces GPTQ's Hessian machinery, and the failure mode the paper warns about — protect too hard and you make things worse than doing nothing. All numbers are actual output from the code shown.</p>
+
+<h2 id="what-you-need">What you'll need</h2>
+<ul>
+<li><strong>Python 3.10+</strong> with NumPy (<code>pip install numpy</code>). No GPU, no model download, no API key.</li>
+<li><strong>Background:</strong> matrix multiplication and group quantization (one scale and zero-point per block of, say, 128 weights). Both are defined inline.</li>
+<li><strong>Cost:</strong> free. Measurements use NumPy 1.26.4, seed 7, a synthetic 256×512 weight matrix, and 2,048 calibration plus 2,048 held-out activation rows in which 5 of 512 channels (about 1%) run at 30× scale — mimicking the outlier-channel structure real transformers show. The paper's end-to-end results are cited separately and labeled as theirs.</li>
+</ul>
+
+<h2 id="step-1">Step 1: The setup — group quantization and a layer with salient channels</h2>
+<p>AWQ is weight-only quantization (W4A16): weights go to INT4, activations stay in FP16, and the kernel dequantizes on the fly. The quantizer is asymmetric group quantization along the input dimension — each output row is split into groups of 128 consecutive input channels, and each group gets its own scale and minimum:</p>
+<pre><code class="language-python">import numpy as np
+rng = np.random.default_rng(7)
+d, dout = 512, 256
+W = rng.standard_normal((dout, d)) * 0.05
+salient = np.zeros(d, bool)
+salient[rng.choice(d, 5, replace=False)] = True     # ~1% of channels
+
+def make_X(n, scale=30):
+    X = rng.standard_normal((n, d))
+    X[:, salient] *= scale                          # outlier channels
+    return X
+Xcal, Xtest = make_X(2048), make_X(2048)            # calibration / held out
+
+def quant(W, bits=4, g=128):
+    """Asymmetric group quantization along input dim, dequantized output."""
+    Wq = np.empty_like(W)
+    for i in range(0, d, g):
+        blk = W[:, i:i+g]
+        mn, mx = blk.min(1, keepdims=True), blk.max(1, keepdims=True)
+        sc = (mx - mn) / (2**bits - 1)
+        Wq[:, i:i+g] = np.round((blk - mn) / sc) * sc + mn
+    return Wq
+
+def err(Wq):                                        # relative output error
+    y, yq = Xtest @ W.T, Xtest @ Wq.T
+    return np.linalg.norm(y - yq) / np.linalg.norm(y)
+
+print(err(quant(W, 4)))   # 0.0998  plain INT4 round-to-nearest
+print(err(quant(W, 3)))   # 0.2076  plain INT3</code></pre>
+<p>Plain round-to-nearest (RTN) INT4 already costs about 10% relative output error on this layer, and INT3 costs 21%. The question AWQ asks is: <em>where</em> does that error come from? If it were spread evenly, only more bits would help. If it concentrates in a few channels, you can protect those and keep the rest cheap.</p>
+
+<h2 id="step-2">Step 2: The 1% experiment — salience lives in the activations</h2>
+<p>The paper's motivating experiment keeps a tiny fraction of weight channels in FP16 and quantizes the rest, varying only <em>how the protected channels are chosen</em>. Reproduce it at INT3, protecting 5 of 512 channels three ways: by mean activation magnitude on calibration data, by mean weight magnitude, and at random.</p>
+<pre><code class="language-python">sx = np.abs(Xcal).mean(0)                           # per-channel mean |x|
+for name, mask in [('activation', np.argsort(-sx)[:5]),
+                   ('weight',     np.argsort(-np.abs(W).mean(0))[:5]),
+                   ('random',     rng.choice(d, 5, replace=False))]:
+    Wq = quant(W, 3); Wq[:, mask] = W[:, mask]      # keep 1% exact
+    print(name, round(err(Wq), 4))</code></pre>
+<pre><code class="language-text">plain INT3 RTN        0.2076
+keep 1% by activation 0.0673
+keep 1% by weight     0.2075
+keep 1% at random     0.2075</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/awq-activation-aware-quantization-from-scratch-measured-tutorial/img2.webp" alt="Bar chart of INT3 relative output error: plain round-to-nearest 0.2076, keeping 1 percent of channels exact chosen by activation magnitude 0.0673, chosen by weight size 0.2075, chosen at random 0.2075"><figcaption>Chart created for this tutorial from its own measurements: the 1% protection experiment at INT3, group 128.</figcaption></figure>
+<p>That is the whole paper in four numbers. Protecting the right 1% cuts error by two-thirds; protecting the biggest weights does exactly as well as protecting random ones — nothing. The salient channels are invisible in the weight matrix (their weights are ordinary) and obvious in the activations (mean |x| about 30× the median channel here). The paper reports the same pattern end-to-end: on OPT-1.3B at INT3 group-128, keeping 1% of channels in FP16 chosen by activation magnitude drops perplexity from 119.00 to 16.91, while choosing by weight norm barely beats random.</p>
+<p>Mixed precision is the obvious fix and the wrong one: an FP16 island inside an INT4 matrix breaks the uniform kernel layout that makes 4-bit inference fast. AWQ's contribution is getting the same protection while keeping every weight in the same INT4 format.</p>
+
+<h2 id="step-3">Step 3: The scaling trick — protect by multiplying, not by exempting</h2>
+<p>For a linear layer <code>y = Wx</code>, pick a positive per-input-channel scale <code>s</code>. Then, exactly:</p>
+<pre><code class="language-text">y = W x = (W diag(s)) (diag(s)^-1 x)</code></pre>
+<p>Multiply weight column <code>j</code> by <code>s_j</code>, divide activation channel <code>j</code> by <code>s_j</code>, and the output is unchanged — verified in our setup to 5.3e-15, float64 round-off. The quantizer, however, sees a different matrix. A salient column scaled up by <code>s</code> occupies <code>s</code> times more of its group's INT4 range, so its <em>relative</em> rounding error shrinks by roughly 1/s; after dequantization you divide back by <code>s</code> and keep the finer resolution. The inverse scale folds into whatever produced the activations — the previous layer's output projection, or the norm gain — so at inference there is no extra operation at all. That is why AWQ checkpoints run at full INT4 kernel speed.</p>
+<p>There is a catch, and it sets up the next step: scaling salient columns up also stretches the min–max range of every group they sit in, which coarsens the grid for the other 127 channels in the group. Protection is a trade, not a free lunch — so the scale needs a strength knob, and the knob needs tuning.</p>
+
+<h2 id="step-4">Step 4: One knob, grid-searched — s = mean|x|^alpha</h2>
+<p>AWQ parameterizes the scale by a single exponent: <code>s_j = (mean|x_j|)^alpha</code>, normalized so the scales average to 1. Alpha = 0 means no scaling (plain RTN); alpha = 1 means scale proportional to activation magnitude. The paper grid-searches 20 values of alpha per layer on calibration data, minimizing the layer's output error. Do exactly that:</p>
+<pre><code class="language-python">def awq(alpha, bits=4, g=128, Xc=Xcal):
+    s = np.abs(Xc).mean(0) ** alpha
+    s = s / s.mean()
+    return quant(W * s, bits, g) / s
+
+curve = [(a, err(awq(a))) for a in np.linspace(0, 1, 21)]
+best = min(curve, key=lambda t: t[1])
+print(best)              # (0.35, 0.0460)
+print(curve[-1])         # (1.0, 0.2345)  -- worse than RTN</code></pre>
+<p>The optimum here is alpha = 0.35, where the salient channels get scales around 5.3 (the scale vector ranges 0.93 to 5.31) and INT4 output error falls from 0.0998 to <strong>0.0460 — a 54% reduction</strong>, with every weight still INT4. The curve is a clean U: error falls monotonically to alpha ≈ 0.3–0.4, then rises, crosses the RTN baseline near alpha = 0.75, and at alpha = 1 reaches 0.2345, more than double the unprotected error. That right-hand wall is the group-range effect from Step 3 winning: over-scaled salient columns inflate every group's step size until the damage to the other 99% exceeds the protection. The paper saw the same wall in perplexity — on OPT-6.7B a fixed scale of 2 on salient channels improved things, while 4 hurt — which is precisely why alpha is searched per layer instead of set by hand.</p>
+<p>Two sanity checks on the signal itself. Scaling by weight magnitude instead of activation magnitude, with the same alpha sweep, never beats RTN at any alpha (best 0.0998, at alpha = 0) — the Step 2 lesson again, now inside the method. And on a control layer with no outlier channels at all, AWQ's best alpha improves error from 0.09984 to 0.09980: essentially nothing, correctly. The method only spends protection where calibration data says salience exists.</p>
+
+<h2 id="step-5">Step 5: Where AWQ helps — bit-width, group size, calibration size</h2>
+<p>Sweep the three knobs a practitioner actually chooses. First bit-width, each with its own best alpha:</p>
+<pre><code class="language-text">bits    RTN     AWQ     best alpha
+2       0.4986  0.2285  0.35
+3       0.2076  0.0981  0.35
+4       0.0998  0.0460  0.35
+8       0.0058  0.0027  0.35</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/awq-activation-aware-quantization-from-scratch-measured-tutorial/img3.webp" alt="Grouped bar chart on a log scale comparing round-to-nearest and AWQ relative output error at 2, 3, 4 and 8 bits; AWQ roughly halves the error at every bit-width"><figcaption>Chart created for this tutorial from its own measurements: RTN vs AWQ at four bit-widths, group 128, best alpha per width.</figcaption></figure>
+<p>AWQ roughly halves output error at every width, including INT8 where there is little left to save — the salient-channel error dominates the residual at all precisions, so removing it scales the whole curve down. Note AWQ INT3 (0.0981) matches plain RTN INT4 (0.0998): on this layer, activation-aware scaling is worth about one bit.</p>
+<p>Group size trades metadata against accuracy, and AWQ stacks with it rather than substituting for it:</p>
+<pre><code class="language-text">group   RTN     AWQ     best alpha
+32      0.0784  0.0327  0.40
+64      0.0881  0.0390  0.40
+128     0.0998  0.0460  0.35
+512     0.1145  0.0653  0.25</code></pre>
+<p>Smaller groups help both methods (finer local grids), and AWQ's relative gain persists throughout. The production default, group 128, is the metadata sweet spot: one FP16 scale and zero-point per 128 weights adds about 0.25 bits per weight. Finally, calibration size: estimating mean |x| from just 32 rows already finds alpha = 0.35 and error 0.0458; 128, 512 and 2,048 rows all land at 0.0460. Per-channel mean magnitude is a very low-variance statistic, which is why the paper quantizes a 70B model in about ten minutes on one GPU with a small calibration set — there is no Hessian to invert and no reconstruction loop, just a mean and a 20-point search per layer. (The reference implementation additionally searches a per-group weight-clipping ratio; the mechanism above is the core.)</p>
+
+<h2 id="which-approach">Which approach should you use?</h2>
+<ul>
+<li><strong>AWQ</strong> when you want a fast, robust W4A16 checkpoint with uniform kernels and minimal calibration risk. Its search space is one number per layer, so it rarely overfits the calibration set, and it generalizes across domains better than reconstruction-based methods in the paper's tests.</li>
+<li><strong>GPTQ</strong> when you can afford the heavier calibration: it compensates rounding error column-by-column using the activation Hessian and can edge out AWQ on some models, at the cost of slower quantization and more calibration sensitivity. We build it in the related tutorial below.</li>
+<li><strong>QuaRot / rotation methods</strong> when you also need INT4 <em>activations</em> (W4A4): AWQ protects weights only, and diagonal scaling cannot remove activation outliers — rotation can. Also linked below.</li>
+<li><strong>Plain RTN</strong> at INT8, or when you have no representative calibration data at all. A wrong salience estimate is worse than none — recall alpha = 1.</li>
+</ul>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>AWQ is a lesson in measuring the right thing. The weights that matter are not the large ones; they are the ones the data amplifies, and a per-channel mean of |x| over a few dozen calibration rows identifies them. Scale those channels up by mean|x|^alpha, let a 21-point grid search pick alpha against held-out output error, fold the inverse into the previous layer, and INT4 error halves — 0.0998 to 0.0460 here — with no mixed precision, no Hessian, and no runtime cost. Respect the U-curve: protection past the optimum destroys the very groups it was meant to save. That combination — a sharp observation, one knob, and a cheap search — is why AWQ checkpoints are the default 4-bit artifact across the open-model ecosystem.</p>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li>Lin et al., AWQ: Activation-aware Weight Quantization for On-Device LLM Compression and Acceleration (MLSys 2024 Best Paper) — salient-weight observation, s = s_X^alpha grid search, OPT-1.3B INT3 perplexity 119.00 to 16.91 keeping 1% by activation. <a href="https://arxiv.org/abs/2306.00978" rel="nofollow">arxiv.org</a></li><li>Reference implementation: mit-han-lab/llm-awq (MIT license), including the TinyChat runtime. <a href="https://github.com/mit-han-lab/llm-awq" rel="nofollow">github.com</a></li><li>All measurements in this tutorial were produced by running the code shown (NumPy 1.26.4, seed 7) on a synthetic 256×512 layer with 5 of 512 activation channels at 30× scale, 2,048 calibration and 2,048 held-out rows; they demonstrate the mechanism, not end-to-end model quality.</li></ul></section>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="awq-activation-aware-quantization-from-scratch-measured-tutorial"></div><div class="comments" data-comments="awq-activation-aware-quantization-from-scratch-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/quarot-hadamard-rotation-quantization-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Rotate the outliers away: build QuaRot-style Hadamard quantization from scratch and measure INT4 error</h3><div class="meta">2026-12-24 · 11 min read</div></a><a class="rel-card" href="/articles/gptq-hessian-error-compensation-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>GPTQ from scratch, measured: quantize one column, let the rest absorb the error</h3><div class="meta">2026-12-22 · 11 min read</div></a><a class="rel-card" href="/articles/sinkhorn-optimal-transport-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Sinkhorn from scratch, measured: turn a cost matrix into a transport plan you can differentiate through</h3><div class="meta">2026-12-24 · 11 min read</div></a><a class="rel-card" href="/articles/grouped-query-attention-gqa-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Share the KV heads, keep the quality: grouped-query attention (GQA) from scratch, measured end to end</h3><div class="meta">2026-12-15 · 9 min read</div></a></div></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
