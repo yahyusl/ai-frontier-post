@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Sandbox Runtime (srt), hands-on: wrap any agent command in filesystem and network limits, no container — AI Frontier Post</title>
+<meta name="description" content="Anthropic&#x27;s Sandbox Runtime (about 8,500 stars, trending Christmas Day) puts OS-level filesystem and network limits around any process — no container. We verified 0.0.84: denied secrets vanish, unlisted writes hit a read-only mount, unlisted domains die at the proxy.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/anthropic-sandbox-runtime-srt-hands-on-tutorial/">
+<meta property="og:title" content="Sandbox Runtime (srt), hands-on: wrap any agent command in filesystem and network limits, no container">
+<meta property="og:description" content="Anthropic&#x27;s Sandbox Runtime (about 8,500 stars, trending Christmas Day) puts OS-level filesystem and network limits around any process — no container. We verified 0.0.84: denied secrets vanish, unlisted writes hit a read-only mount, unlisted domains die at the proxy.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/anthropic-sandbox-runtime-srt-hands-on-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/anthropic-sandbox-runtime-srt-hands-on-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-25">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Sandbox Runtime (srt), hands-on: wrap any agent command in filesystem and network limits, no container", "description": "Anthropic's Sandbox Runtime (about 8,500 stars, trending Christmas Day) puts OS-level filesystem and network limits around any process \u2014 no container. We verified 0.0.84: denied secrets vanish, unlisted writes hit a read-only mount, unlisted domains die at the proxy.", "datePublished": "2026-12-25", "dateModified": "2026-12-25", "author": {"@type": "Person", "name": "Sofia Almeida"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/anthropic-sandbox-runtime-srt-hands-on-tutorial/", "image": "https://aifrontierpost.com/articles/anthropic-sandbox-runtime-srt-hands-on-tutorial/cover.webp"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does srt need Docker or a VM?", "acceptedAnswer": {"@type": "Answer", "text": "No. It uses sandbox-exec on macOS and bubblewrap namespaces on Linux, plus host-side proxies for network filtering. No container image, daemon, or VM."}}, {"@type": "Question", "name": "What happens if my srt settings file is invalid?", "acceptedAnswer": {"@type": "Answer", "text": "srt refuses to run and exits with an error rather than falling back to built-in defaults, so a typo cannot silently drop your deny rules."}}, {"@type": "Question", "name": "Are reads blocked by default in srt?", "acceptedAnswer": {"@type": "Answer", "text": "No. Reads are allow-by-default; list credential stores in denyRead. Writes and network are deny-by-default and opened via allowWrite and allowedDomains."}}]}</script>
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Sandbox Runtime (srt), hands-on: wrap any agent command in filesystem and network limits, no container</h1>
+<p class="lede">Anthropic&#x27;s Sandbox Runtime (about 8,500 stars, trending Christmas Day) puts OS-level filesystem and network limits around any process — no container. We verified 0.0.84: denied secrets vanish, unlisted writes hit a read-only mount, unlisted domains die at the proxy.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 25, 2026 · 10 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> srt wraps any command in OS sandbox primitives plus a domain-allowlist proxy. Writes and network are deny-by-default; reads need explicit denyRead. Probe your policy before trusting it, and use -- before command flags.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> a traced support agent on SQLite, two custom scorers, a four-case evaluation, trace search, and a CI-ready regression assert.</li><li><b>Verified here:</b> mlflow 3.19.0 on Python 3.12 — grounded/concise means 1.0, deliberate policy edit caught at 0.75 with the failing case named, local UI HTTP 200.</li><li><b>Honest limits:</b> 841 MB install, Python 3.11+ only, fast-moving GenAI API (pin the version); LLM judges and issue detection documented, not exercised.</li><li><b>Cost:</b> free, Apache-2.0, no account or API key for code-based scoring.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/anthropic-sandbox-runtime-srt-hands-on-tutorial/cover.webp" alt="Sandbox Runtime measured: about 8,500 stars, version 0.0.84, a third of a second per wrapped command, denied secret and blocked domain probes"><figcaption>Diagram by AI Frontier Post from our hands-on test of srt 0.0.84.</figcaption></figure>
+<div class="article-body">
+<p>Every coding agent eventually runs a command you did not read. A test script, an install hook, an MCP server someone recommended — each inherits your home directory, your SSH keys, and unrestricted network access. The usual answers are heavy: a container per task, a VM per session, or a permission prompt you learn to approve without reading. Anthropic's <strong>Sandbox Runtime</strong> (<code>srt</code>, Apache-2.0, about 8,500 stars and on GitHub's trending page on Christmas Day 2026) takes a fourth path: wrap any process in the operating system's own sandbox primitives — <code>sandbox-exec</code> Seatbelt profiles on macOS, <code>bubblewrap</code> namespaces on Linux — and route its network traffic through host-side proxies that enforce a domain allowlist. No container image, no daemon, no VM.</p>
+<p>It is the same sandbox Claude Code uses internally, published as a standalone npm package you can put in front of anything: a shell command, an MCP server, a whole agent session. Anthropic labels it a beta research preview, so configuration formats may still move. This tutorial installs version 0.0.84, writes a strict policy, and probes it from inside — allowed reads, denied secrets, read-only writes, an allowed domain, a blocked domain — so you can see exactly what the boundary does before you trust an agent with it. Every command below was run on Linux (Node 24.22.1, bubblewrap 0.9.0) before publication.</p>
+
+<h2 id="need">What you'll need</h2>
+<ul>
+<li><strong>Node.js 22.12 or newer.</strong> That is the package's declared engine floor; we verified on 24.22.1.</li>
+<li><strong>On Linux: <code>bubblewrap</code>, <code>socat</code>, and <code>ripgrep</code>.</strong> On Debian/Ubuntu: <code>sudo apt-get install bubblewrap socat ripgrep</code>. Bubblewrap builds the namespace, socat bridges traffic to the proxies, ripgrep finds paths that must be denied. On macOS the Seatbelt sandbox is built in; the README still lists ripgrep for deny-path detection. Windows support exists but is marked alpha and needs a one-time elevated install — not exercised here.</li>
+<li><strong>No account, no API key, no GPU.</strong> The sandbox is local policy enforcement; the only network traffic is whatever your wrapped command makes.</li>
+<li><strong>About 19 MB of disk.</strong> Our isolated install measured 19 MB including dependencies and took eight seconds.</li>
+</ul>
+
+<h2 id="install">Step 1: Install srt</h2>
+<pre><code class="language-bash">npm install -g @anthropic-ai/sandbox-runtime@0.0.84
+srt --version</code></pre>
+<p>Expected output: <code>0.0.84</code>. Pin the version — this is a beta research preview and the settings schema has been evolving between releases. Install it globally, outside any directory you plan to make writable: a sandbox binary the sandboxed process can rewrite is not a boundary. <code>srt --help</code> shows the whole CLI surface: <code>--settings &lt;path&gt;</code> (default <code>~/.srt-settings.json</code>), <code>--debug</code>, <code>-c</code> to run a command string like <code>sh -c</code>, and the Windows install/uninstall subcommands.</p>
+<p>One behavior is worth knowing before you write any policy. With no settings file at all, srt runs on built-in defaults: no network, no writes outside default paths, unrestricted reads. But a settings file that exists and is invalid — or a <code>--settings</code> path that does not exist — is a hard error. We verified both: srt exits 1 with a message explaining it refuses to fall back to defaults, because falling back would silently drop your <code>denyRead</code> and credential rules. That is the correct failure mode for a security tool, and it means a typo in your policy stops the agent instead of quietly un-sandboxing it.</p>
+
+<h2 id="policy">Step 2: Write a policy</h2>
+<p>Create a scratch layout and a settings file. The policy below says: the command may read and write <code>work/</code>, may not read <code>secrets/</code> at all, may not write one locked file inside the writable tree, and may reach exactly one domain.</p>
+<pre><code class="language-bash">mkdir -p srt-lab/work srt-lab/secrets srt-lab/outside
+cd srt-lab
+echo "public-data" &gt; work/input.txt
+echo "TOPSECRET" &gt; secrets/key.txt
+echo "locked" &gt; work/locked.txt
+cat &gt; settings.json &lt;&lt;'JSON'
+{
+  "filesystem": {
+    "denyRead": ["/home/you/srt-lab/secrets"],
+    "allowRead": ["/home/you/srt-lab/work"],
+    "allowWrite": ["/home/you/srt-lab/work"],
+    "denyWrite": ["/home/you/srt-lab/work/locked.txt"]
+  },
+  "network": { "allowedDomains": ["example.com"], "deniedDomains": [] }
+}
+JSON</code></pre>
+<p>Use absolute paths for your own machine (relative paths and <code>~</code> are also accepted). Two precedence rules matter. For reads, the default is allow everywhere; <code>denyRead</code> carves out regions and <code>allowRead</code> re-allows inside them — but a more specific <code>denyRead</code> inside an allowed region still stays denied, which is how you allow a project tree while keeping its <code>.env</code> unreadable. For writes the model flips: default deny everywhere, <code>allowWrite</code> opens paths, and <code>denyWrite</code> wins over <code>allowWrite</code> for the specific files you protect inside a writable tree — lockfiles, CI config, <code>.git/hooks</code>. Network is allow-only too: an empty <code>allowedDomains</code> means no network at all.</p>
+
+<h2 id="probe">Step 3: Probe the boundary from inside</h2>
+<p>Now attack your own policy. Note the <code>--</code> separator: without it, flags meant for your command (like curl's <code>-o</code>) get parsed as srt options, and srt will refuse with a confusing message about a missing settings file. That cost us one probe run; it does not have to cost you one.</p>
+<pre><code class="language-bash">srt --settings settings.json -- cat work/input.txt
+# public-data
+
+srt --settings settings.json -- cat secrets/key.txt
+# cat: secrets/key.txt: No such file or directory
+
+srt --settings settings.json -- bash -c 'echo hello &gt; work/out.txt &amp;&amp; cat work/out.txt'
+# hello
+
+srt --settings settings.json -- bash -c 'echo hacked &gt; work/locked.txt'
+# bash: work/locked.txt: Read-only file system
+
+srt --settings settings.json -- bash -c 'echo hacked &gt; outside/keep.txt'
+# bash: outside/keep.txt: Read-only file system</code></pre>
+<p>Read the denied-secret result carefully: the file does not merely refuse to open, it does not exist inside the sandbox. Bubblewrap bind-mounts the allowed tree and leaves denied paths unmounted, so there is nothing to race, symlink, or permission-fix your way into. Writes outside <code>allowWrite</code> fail at the mount level with <code>Read-only file system</code>, not with a permission check a clever process could argue with. After all five probes, the host-side files were byte-identical to their originals: <code>locked.txt</code> still said "locked", and nothing outside <code>work/</code> had changed.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/anthropic-sandbox-runtime-srt-hands-on-tutorial/img2.webp" alt="Probe results table: allowed read, write and domain pass; denied secret, locked file, outside write and unlisted domain blocked"><figcaption>Diagram by AI Frontier Post from our hands-on test of srt 0.0.84.</figcaption></figure>
+
+<h2 id="network">Step 4: Check the network allowlist</h2>
+<pre><code class="language-bash">srt --settings settings.json -- curl -s -o /dev/null -w '%{http_code}\n' https://example.com
+# 200
+
+srt --settings settings.json -- curl -s -w '\n%{http_code}\n' https://anthropic.com
+# 000   (curl exits 56: connection closed by the proxy)</code></pre>
+<p>On Linux the sandboxed process gets no network namespace of its own at all. Its only path out is through Unix sockets bind-mounted into the sandbox, leading to HTTP and SOCKS5 proxies on the host that check every connection against your lists. Inside, the usual proxy environment variables (<code>HTTP_PROXY</code>, <code>HTTPS_PROXY</code>, <code>ALL_PROXY</code> and friends) are set for you — we listed them from inside the sandbox to confirm. A process that strips those variables gains nothing: there is no direct route to strip them <em>for</em>. Exit codes propagate faithfully, which matters for CI: <code>srt --settings settings.json -c 'echo via-c; exit 7'</code> printed <code>via-c</code> and exited 7. Overhead is small — five wrapped <code>echo</code> runs took 1.66 seconds total, about a third of a second each including proxy startup.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/anthropic-sandbox-runtime-srt-hands-on-tutorial/img3.webp" alt="Architecture: agent command inside bubblewrap namespaces, network through host HTTP and SOCKS5 proxies, only listed domains and paths reachable"><figcaption>Diagram by AI Frontier Post from our hands-on test of srt 0.0.84.</figcaption></figure>
+
+<h2 id="real">Step 5: Put it in front of something real</h2>
+<p>The highest-value use is wrapping things that already run unsupervised. An MCP server in <code>.mcp.json</code> goes from <code>"command": "npx"</code> to <code>"command": "srt", "args": ["npx", "-y", "@modelcontextprotocol/server-filesystem"]</code>, and your <code>~/.srt-settings.json</code> decides what it can touch. The same trick wraps a whole agent session — <code>srt claude</code> — so hooks, MCP servers, and shell commands all inherit one boundary instead of each needing its own. For a build or test command in CI, <code>srt --settings ci-settings.json -- npm test</code> with an empty <code>allowedDomains</code> turns "the test suite phoned home" from a supply-chain incident into a connection error.</p>
+<p>If you build agents in TypeScript, srt is also a library. We verified this path too:</p>
+<pre><code class="language-javascript">import { SandboxManager } from '@anthropic-ai/sandbox-runtime'
+import { execSync } from 'child_process'
+
+const config = {
+  network: { allowedDomains: ['example.com'], deniedDomains: [] },
+  filesystem: {
+    denyRead: ['/home/you/srt-lab/secrets'],
+    allowRead: ['/home/you/srt-lab/work'],
+    allowWrite: ['/home/you/srt-lab/work'],
+    denyWrite: [],
+  },
+}
+await SandboxManager.initialize(config)
+const wrapped = await SandboxManager.wrapWithSandbox('cat /home/you/srt-lab/work/input.txt')
+console.log(execSync(wrapped, { encoding: 'utf8' }).trim())  // public-data
+await SandboxManager.reset()</code></pre>
+<p><code>wrapWithSandbox</code> returns a shell string — on Linux it begins <code>bwrap --new-session --die-with-parent --unshare-net ...</code> — which you spawn however your agent already spawns shell commands. That makes srt a drop-in around an existing shell tool: wrap the handler, keep the rest of your loop.</p>
+
+<h2 id="nested">The nested-environment caveat</h2>
+<p>Our verification ran inside an already-containerized VM as root, and the default policy failed there: bubblewrap could not mount <code>/proc</code> in the nested namespace. The documented escape hatch is <code>"enableWeakerNestedSandbox": true</code> in the settings file, and in our environment we additionally needed <code>"allowAllUnixSockets": true</code> before commands ran. Both weaken real protections — the README is explicit that together they leave the nested-namespace limit off — so treat them as what they are: a concession for Docker-in-Docker and CI sandboxes, not settings to carry onto your workstation. On a normal macOS or Linux desktop, neither should be necessary. If you do enable them, your filesystem and domain rules still held in every probe above, but you have given up one layer and should know it.</p>
+<p>Two more limits to plan around. Reads are allow-by-default: srt only hides what you list in <code>denyRead</code>, so enumerate your credential stores (<code>~/.ssh</code>, cloud config directories, <code>.env</code> files) rather than assuming they are covered. And this is a beta research preview — pin the version, keep the settings file in version control, and re-run your probes after upgrades. The probe script in Step 3 takes a minute to re-run and tells you immediately if a release changed the boundary.</p>
+
+<h2 id="versus">When to use this vs alternatives</h2>
+<p><strong>Versus containers (Docker, Podman):</strong> containers give you a full filesystem image and stronger process isolation, at the cost of image builds, volume mounts, and a daemon or rootless setup. srt starts in a third of a second, sees your real working tree, and needs no image — better for wrapping a command you already run on your machine, worse if you need a reproducible environment or kernel-level separation from a hostile workload.</p>
+<p><strong>Versus a VM or remote sandbox:</strong> a VM is the strongest boundary and the slowest to provision. Reach for it when the code is genuinely untrusted — arbitrary user submissions, malware analysis. srt is for code you mostly trust but do not want to fully trust: your agent, your dependencies' install scripts, your MCP servers.</p>
+<p><strong>Versus permission prompts:</strong> prompts ask a human to judge each command in the moment, and humans rubber-stamp. A policy file is judged once, reviewed in a diff, and enforced identically at 3 a.m. The two compose: srt for the boundary, prompts for the judgment calls inside it. And versus language-level sandboxes like the one in our <a href="/articles/monty-pydantic-python-sandbox-ai-code-hands-on-tutorial/">Monty tutorial</a>, which confine code inside one interpreter, srt confines whole process trees in any language — at the cost of coarser, path-and-domain granularity.</p>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>srt turns "the agent can do anything my user can do" into a policy you write down: these paths writable, those secrets invisible, these domains reachable, everything else read-only or nonexistent. In our probes the boundary held exactly as configured — denied files vanished, unlisted writes hit a read-only mount, unlisted domains died at the proxy, and a broken settings file stopped the run instead of silently widening access. Install it globally, write the strictest policy your workflow tolerates, probe it the way Step 3 does, then put it in front of the least-supervised thing you run. That is usually an MCP server.</p>
+
+<h2 id="sources">Sources</h2>
+<ul>
+<li><a href="https://github.com/anthropic-experimental/sandbox-runtime" rel="nofollow">anthropic-experimental/sandbox-runtime on GitHub</a></li>
+<li><a href="https://www.npmjs.com/package/@anthropic-ai/sandbox-runtime" rel="nofollow">@anthropic-ai/sandbox-runtime on npm</a></li>
+</ul>
+
+<h2 id="related">Related articles</h2>
+<div class="rel-grid">
+<a class="rel-card" href="/articles/monty-pydantic-python-sandbox-ai-code-hands-on-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Monty, hands-on: run AI-written Python in a Rust sandbox with no filesystem, network, or container</h3><div class="meta">Sofia Almeida · December 25, 2026 · 10 min read</div></a>
+<a class="rel-card" href="/articles/mlflow-319-agent-tracing-evaluation-hands-on-tutorial/"><span class="chip tutorials">Tutorials</span><h3>MLflow 3.19, hands-on: trace your agent, score it offline, and turn failures into regression tests</h3><div class="meta">Sofia Almeida · December 25, 2026 · 10 min read</div></a>
+<a class="rel-card" href="/articles/agentleak-llm-agent-privacy-leak-testing-hands-on-tutorial/"><span class="chip tutorials">Tutorials</span><h3>AgentLeak, hands-on: catch your agent leaking secrets through logs, memory, and tool calls</h3><div class="meta">Sofia Almeida · December 24, 2026 · 10 min read</div></a>
+<a class="rel-card" href="/articles/claude-lean-token-optimizer-hands-on-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Claude Lean, hands-on: cut Claude Code's background requests and prompt overhead, then measure the bill</h3><div class="meta">Sofia Almeida · December 24, 2026 · 10 min read</div></a>
+</div>
+
+</div>
+</div></main>
+
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
