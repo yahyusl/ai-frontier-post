@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>MLflow 3.19, hands-on: trace your agent, score it offline, and turn failures into regression tests — AI Frontier Post</title>
+<meta name="description" content="MLflow (30,062 stars, +785 this week) shipped 3.19.0 on December 21 with trace search, issue detection from Python, and traces-to-regression-tests. We installed it and verified the full loop offline: typed-span tracing, plain-Python scorers, trace search, and a deliberate break the evaluation caught at grounded/mean 0.75.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/mlflow-319-agent-tracing-evaluation-hands-on-tutorial/">
+<meta property="og:title" content="MLflow 3.19, hands-on: trace your agent, score it offline, and turn failures into regression tests">
+<meta property="og:description" content="MLflow (30,062 stars, +785 this week) shipped 3.19.0 on December 21 with trace search, issue detection from Python, and traces-to-regression-tests. We installed it and verified the full loop offline: typed-span tracing, plain-Python scorers, trace search, and a deliberate break the evaluation caught at grounded/mean 0.75.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/mlflow-319-agent-tracing-evaluation-hands-on-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/mlflow-319-agent-tracing-evaluation-hands-on-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-25">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "MLflow 3.19, hands-on: trace your agent, score it offline, and turn failures into regression tests", "description": "MLflow (30,062 stars, +785 this week) shipped 3.19.0 on December 21 with trace search, issue detection from Python, and traces-to-regression-tests. We installed it and verified the full loop offline: typed-span tracing, plain-Python scorers, trace search, and a deliberate break the evaluation caught at grounded/mean 0.75.", "datePublished": "2026-12-25", "dateModified": "2026-12-25", "author": {"@type": "Person", "name": "Sofia Almeida"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/mlflow-319-agent-tracing-evaluation-hands-on-tutorial/", "image": "https://aifrontierpost.com/articles/mlflow-319-agent-tracing-evaluation-hands-on-tutorial/cover.webp"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Do I need an API key to evaluate with MLflow?", "acceptedAnswer": {"@type": "Answer", "text": "No. Code-based scorers are plain Python and run fully offline. You need a model only for LLM-judge scorers and issue detection."}}, {"@type": "Question", "name": "Why did get_trace return None right after my call?", "acceptedAnswer": {"@type": "Answer", "text": "Trace logging is asynchronous. Pass flush=True to mlflow.get_trace() to wait for pending writes before reading."}}, {"@type": "Question", "name": "File store or SQLite?", "acceptedAnswer": {"@type": "Answer", "text": "SQLite. Evaluation datasets and self-hosted issue detection require a SQL-backed server, so starting on SQL avoids a migration."}}]}</script>
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>MLflow 3.19, hands-on: trace your agent, score it offline, and turn failures into regression tests</h1>
+<p class="lede">MLflow (30,062 stars, +785 this week) shipped 3.19.0 on December 21 with trace search, issue detection from Python, and traces-to-regression-tests. We installed it and verified the full loop offline: typed-span tracing, plain-Python scorers, trace search, and a deliberate break the evaluation caught at grounded/mean 0.75.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 25, 2026 · 10 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> MLflow 3.19 closes the agent-quality loop: trace with typed spans, score with plain-Python scorers offline, search traces by predicate, and turn failures into regression tests. Two traps: read traces with flush=True, and search with locations, not the deprecated experiment_ids.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> a traced support agent on SQLite, two custom scorers, a four-case evaluation, trace search, and a CI-ready regression assert.</li><li><b>Verified here:</b> mlflow 3.19.0 on Python 3.12 — grounded/concise means 1.0, deliberate policy edit caught at 0.75 with the failing case named, local UI HTTP 200.</li><li><b>Honest limits:</b> 841 MB install, Python 3.11+ only, fast-moving GenAI API (pin the version); LLM judges and issue detection documented, not exercised.</li><li><b>Cost:</b> free, Apache-2.0, no account or API key for code-based scoring.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/mlflow-319-agent-tracing-evaluation-hands-on-tutorial/cover.webp" alt="MLflow 3.19 measured: 30,062 stars, +785 in 7 days, trace-score-regress loop with grounded mean falling 1.0 to 0.75"><figcaption>Diagram by AI Frontier Post from our hands-on test of mlflow 3.19.0.</figcaption></figure>
+<div class="article-body">
+<p>MLflow used to mean experiment tracking for model training. That is no longer the center of the project. The current release line is an agent engineering platform — tracing, evaluation, prompt management, and failure investigation — and the market has noticed: <strong>mlflow/mlflow</strong> (Apache-2.0) sat at 30,062 stars on December 25, 2026, up 785 stars in seven days, an accelerating pace of about 112 stars a day against a 30-day average of 37. The trigger is visible in the release notes. MLflow 3.19.0 shipped December 21 with issue detection you can start from Python, structured trace search, and a workflow for turning production traces into evaluation datasets — in other words, a closed loop from "the agent did something wrong" to "here is the regression test that proves it is fixed."</p>
+<p>This tutorial builds that loop locally, with no API key and no model calls. You will trace a small support agent with typed spans, score it with two plain-Python scorers through <code>mlflow.genai.evaluate()</code>, search the stored traces, then break the agent on purpose and watch the evaluation catch exactly one wrong answer. Everything below was run against <code>mlflow==3.19.0</code> on Python 3.12 before publication, including the two API traps that cost us time so they do not cost you any.</p>
+
+<h2 id="need">What you'll need</h2>
+<ul>
+<li><strong>Python 3.11 or newer.</strong> 3.19.0 dropped older versions; the install will refuse on 3.10.</li>
+<li><strong>About 850 MB of disk</strong> for the virtual environment. MLflow is not a light install — our venv measured 841 MB. Budget for that in CI images.</li>
+<li><strong>No account, no API key, no GPU.</strong> The scorers in this tutorial are deterministic Python. LLM judges are supported by the same API but are not exercised here.</li>
+<li><strong>A SQL backend for the new features.</strong> We use SQLite, which is enough for tracing, evaluation, and trace search locally. Evaluation datasets and issue detection on a self-hosted server also require SQL, so starting on SQLite rather than the file store saves a migration later.</li>
+</ul>
+
+<h2 id="install">Step 1: Install and point MLflow at SQLite</h2>
+<pre><code class="language-bash">python3 -m venv .venv
+.venv/bin/pip install "mlflow==3.19.0"
+.venv/bin/python -c "import mlflow; print(mlflow.__version__)"</code></pre>
+<p>Expected output: <code>3.19.0</code>. Our install took just under four minutes on a 2-core VM, mostly wheel downloads. Pin the version: the tracing and GenAI evaluation APIs are moving quickly between minor releases, and two details in this tutorial (the <code>locations</code> parameter and <code>flush=True</code>) are exactly the kind of thing that changes.</p>
+<p>Two lines configure storage. <code>set_tracking_uri</code> with a SQLite URI creates the database and its tables on first use; <code>set_experiment</code> creates the experiment if it does not exist.</p>
+<pre><code class="language-python">import mlflow
+
+mlflow.set_tracking_uri("sqlite:///mlflow.db")
+mlflow.set_experiment("support-agent")</code></pre>
+
+<h2 id="trace">Step 2: Trace an agent with typed spans</h2>
+<p>The agent here is deliberately small — a policy lookup with a retriever step — because the point is the instrumentation, not the model. Swap the dictionary for your vector store and the string template for your LLM call; the decorators stay identical. <code>@mlflow.trace</code> records inputs, outputs, timing, and nesting. The <code>span_type</code> argument is what makes traces filterable later: <code>AGENT</code>, <code>RETRIEVER</code>, <code>TOOL</code>, and <code>LLM</code> are the types you will use most.</p>
+<pre><code class="language-python">DOCS = {
+    "refund": "Refunds are issued within 5 business days to the original payment method.",
+    "shipping": "Standard shipping takes 3-5 business days; express takes 1-2.",
+    "warranty": "Every product includes a 2-year warranty covering manufacturing defects.",
+}
+
+@mlflow.trace(span_type="RETRIEVER")
+def retrieve(topic: str) -&gt; str:
+    return DOCS.get(topic, "")
+
+@mlflow.trace(span_type="AGENT")
+def support_agent(question: str) -&gt; str:
+    topic = next((k for k in DOCS if k in question.lower()), "unknown")
+    context = retrieve(topic)
+    if not context:
+        return "I don't have information about that. Please contact support."
+    return f"Based on our policy: {context}"
+
+answer = support_agent("How long does a refund take?")
+print(answer)</code></pre>
+<p>Output: <code>Based on our policy: Refunds are issued within 5 business days to the original payment method.</code></p>
+<p>Now read the trace back. This is the first trap: trace logging is asynchronous, so an immediate read can find nothing — in our first run it returned <code>None</code> with a warning about corrupted span data. Pass <code>flush=True</code> to wait for pending writes. Note also that the accessor is <code>get_last_active_trace_id()</code> plus <code>get_trace()</code>; there is no <code>get_last_active_trace()</code> in 3.19.0.</p>
+<pre><code class="language-python">trace = mlflow.get_trace(mlflow.get_last_active_trace_id(), flush=True)
+print(trace.info.trace_id)
+print([(s.name, s.span_type) for s in trace.data.spans])</code></pre>
+<p>Output (your trace ID will differ):</p>
+<pre><code class="language-text">tr-d3f72506f8ddc3065d92a9e25b8f6ef4
+[('support_agent', 'AGENT'), ('retrieve', 'RETRIEVER')]</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/mlflow-319-agent-tracing-evaluation-hands-on-tutorial/img2.webp" alt="One traced agent call: support_agent AGENT span calling retrieve RETRIEVER span, stored in SQLite, read back with flush=True"><figcaption>Diagram by AI Frontier Post from our hands-on test of mlflow 3.19.0.</figcaption></figure>
+
+<h2 id="score">Step 3: Score it with plain-Python scorers</h2>
+<p>Most agent quality checks do not need a judge model. "Does the answer contain the policy figure?" and "Is it under 30 words?" are code. MLflow's <code>@scorer</code> decorator turns a function into an evaluation metric: declare only the inputs you need — <code>inputs</code>, <code>outputs</code>, <code>expectations</code>, <code>trace</code> — and return a bool, a number, or a <code>Feedback</code> object when you want a rationale attached to the verdict.</p>
+<pre><code class="language-python">from mlflow.genai import scorer
+from mlflow.entities import Feedback
+
+@scorer
+def grounded(outputs: str, expectations: dict) -&gt; Feedback:
+    ok = expectations["expected_contains"].lower() in outputs.lower()
+    return Feedback(
+        value=ok,
+        rationale="expected phrase present" if ok else "expected phrase missing",
+    )
+
+@scorer
+def concise(outputs: str) -&gt; bool:
+    return len(outputs.split()) &lt;= 30</code></pre>
+<p>The dataset is a list of dicts: <code>inputs</code> are passed to your function, <code>expectations</code> are handed to scorers. Include the refusal case — an agent that invents a gift-card policy is exactly the failure this setup exists to catch.</p>
+<pre><code class="language-python">data = [
+    {"inputs": {"question": "How long does a refund take?"},
+     "expectations": {"expected_contains": "5 business days"}},
+    {"inputs": {"question": "How fast is shipping?"},
+     "expectations": {"expected_contains": "3-5 business days"}},
+    {"inputs": {"question": "What does the warranty cover?"},
+     "expectations": {"expected_contains": "2-year warranty"}},
+    {"inputs": {"question": "Do you sell gift cards?"},
+     "expectations": {"expected_contains": "don't have information"}},
+]
+
+results = mlflow.genai.evaluate(
+    data=data, predict_fn=support_agent, scorers=[grounded, concise]
+)
+print(results.metrics)
+print(results.result_df[["request", "grounded/value", "concise/value"]])</code></pre>
+<p>Output from our run:</p>
+<pre><code class="language-text">{'concise/mean': 1.0, 'grounded/mean': 1.0}
+                                         request  grounded/value  concise/value
+0   {'question': 'How long does a refund take?'}            True           True
+1          {'question': 'How fast is shipping?'}            True           True
+2  {'question': 'What does the warranty cover?'}            True           True
+3        {'question': 'Do you sell gift cards?'}            True           True</code></pre>
+<p>Each evaluation is also logged as an MLflow run with a trace per case, so the per-case scores, rationales, and spans are inspectable in the UI (Step 5) rather than only in this DataFrame. The whole script — one traced call plus the four-case evaluation — ran in about ten seconds.</p>
+
+<h2 id="search">Step 4: Search traces like you mean it</h2>
+<p>Structured trace search is one of the 3.19.0 headline features, and the Python side is <code>search_traces</code> with a filter string. Second trap: the <code>experiment_ids</code> parameter is deprecated in 3.19.0 and emits a <code>FutureWarning</code>; use <code>locations</code> with the experiment ID.</p>
+<pre><code class="language-python">exp = mlflow.get_experiment_by_name("support-agent")
+traces = mlflow.search_traces(locations=[exp.experiment_id], return_type="list")
+print(len(traces))  # 5: one manual call + four evaluation cases
+
+errors = mlflow.search_traces(
+    locations=[exp.experiment_id],
+    filter_string="trace.status = 'ERROR'",
+    return_type="list",
+)
+print(len(errors))  # 0</code></pre>
+<p>Filters combine trace name, status, latency, and assessment values, which is how you answer "show me failed traces slower than five seconds" without reading traces one by one. With an AI Gateway endpoint configured, the UI's Filter with AI dialog turns that sentence into the predicate for you; the predicate itself is the same object you are writing here.</p>
+
+<h2 id="regress">Step 5: Break it, and watch the loop close</h2>
+<p>Now simulate the classic production accident: someone edits the policy source and the refund window silently changes. Re-run the identical evaluation against the edited agent.</p>
+<pre><code class="language-python">DOCS["refund"] = "Refunds are issued within 30 business days."
+
+results2 = mlflow.genai.evaluate(
+    data=data, predict_fn=support_agent, scorers=[grounded, concise]
+)
+print(results2.metrics)
+print(results2.result_df[["request", "grounded/value", "grounded/rationale"]])</code></pre>
+<pre><code class="language-text">{'concise/mean': 1.0, 'grounded/mean': 0.75}
+                                         request  grounded/value       grounded/rationale
+0   {'question': 'How long does a refund take?'}           False  expected phrase missing
+1          {'question': 'How fast is shipping?'}            True   expected phrase present
+2  {'question': 'What does the warranty cover?'}            True   expected phrase present
+3        {'question': 'Do you sell gift cards?'}            True   expected phrase present</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/mlflow-319-agent-tracing-evaluation-hands-on-tutorial/img3.webp" alt="Regression results: grounded mean falls from 1.00 to 0.75 after the policy edit while concise stays at 1.00"><figcaption>Diagram by AI Frontier Post from our hands-on test of mlflow 3.19.0.</figcaption></figure>
+<p>That is the entire value proposition in one number: <code>grounded/mean</code> drops from 1.0 to 0.75, the failing case names itself, and the rationale says why. Assert on it in CI — <code>assert results2.metrics["grounded/mean"] == 1.0</code> — and the policy edit cannot merge unnoticed. In a real deployment the dataset grows from production: 3.19.0 lets you add a trace from the same experiment directly into an evaluation dataset (Add record → From traces), so the case that embarrassed you in production becomes the case that gates the next release.</p>
+<p>To inspect everything visually, start the server against the same database:</p>
+<pre><code class="language-bash">.venv/bin/mlflow server --backend-store-uri sqlite:///mlflow.db --host 127.0.0.1 --port 5000</code></pre>
+<p>Open <code>http://127.0.0.1:5000</code>, pick the <code>support-agent</code> experiment, and use the Traces tab. We verified the server boots on this backend and serves the UI (HTTP 200); note it spawns several worker processes, so give it a few seconds and do not be surprised by the memory footprint on a small machine. The server binds localhost-only by default — exposing it beyond that requires explicit <code>--allowed-hosts</code> and CORS configuration, which is the right default for a tool holding your prompts and outputs.</p>
+
+<h2 id="alternatives">When to use this vs alternatives</h2>
+<p><strong>Langfuse</strong> is the closest comparison: also open source, also tracing plus scores, with a polished UI. Choose it if you want a hosted option with the same data model, or your stack is TypeScript-first. Choose MLflow if you already run it for model tracking, want the evaluation-dataset and issue-detection loop in the same system, or need the broader registry and gateway features. <strong>LangSmith</strong> is the managed, LangChain-native option; it removes the self-hosting work at the cost of sending trace data to a vendor. <strong>Plain pytest with assertions</strong> beats all three for a handful of deterministic cases — reach for MLflow when you need traces from production traffic, per-case rationales a teammate can browse, and datasets that grow from real failures rather than from imagination. The honest costs of MLflow are the 841 MB install, a fast-moving GenAI API surface (pin your version), and a server that is heavier than a single-process tool.</p>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>MLflow 3.19.0 earns its star spike for one reason: it closes the loop. Trace with typed spans, score with code where code suffices and judges where it does not, search traces with predicates instead of eyeballs, and convert the failures you find into evaluation records that gate the next change. You can run the whole loop offline on SQLite before committing to any infrastructure — and when you do commit, back up the database before upgrading, as the 3.19.0 notes themselves warn.</p>
+<p><em>Tested: mlflow 3.19.0 on Python 3.12.3, December 25, 2026 — install (841 MB venv), SQLite backend, typed-span tracing, trace read-back with flush, two custom scorers over four cases (grounded/mean and concise/mean both 1.0), trace search with locations and status filter, a deliberate policy-edit regression (grounded/mean 0.75, failing case identified), and the local server UI (HTTP 200). Star counts from the December 25, 2026 trending snapshot. LLM judges, issue detection, evaluation datasets in the UI, and the AI Gateway are documented from project sources, not exercised here.</em></p>
+
+<h2 id="faq">FAQ</h2>
+<h3>Do I need an API key to evaluate with MLflow?</h3>
+<p>No. Code-based scorers are plain Python and run fully offline, as in this tutorial. You need a model only for LLM-judge scorers and issue detection.</p>
+<h3>Why did get_trace return None right after my call?</h3>
+<p>Trace logging is asynchronous. Pass <code>flush=True</code> to <code>mlflow.get_trace()</code> to wait for pending writes before reading.</p>
+<h3>File store or SQLite?</h3>
+<p>SQLite. Evaluation datasets and self-hosted issue detection require a SQL-backed server, so starting on SQL avoids a migration when you adopt them.</p>
+
+<h2 id="sources">Sources</h2>
+<ul>
+<li><a href="https://github.com/mlflow/mlflow" rel="nofollow">mlflow/mlflow on GitHub</a></li>
+<li><a href="https://mlflow.org/releases" rel="nofollow">MLflow 3.19.0 release highlights (December 21, 2026)</a></li>
+<li><a href="https://mlflow.org/docs/latest/genai/eval-monitor/scorers/custom" rel="nofollow">MLflow documentation: custom code-based scorers</a></li>
+</ul>
+<h2 id="related">Related articles</h2>
+<ul>
+<li><a href="/articles/langfuse-llm-observability-tracing-scores-tutorial/">Langfuse, hands-on: trace an LLM pipeline, score every run, and catch regressions before users do</a></li>
+<li><a href="/articles/agentleak-llm-agent-privacy-leak-testing-hands-on-tutorial/">AgentLeak, hands-on: catch your agent leaking secrets through logs, memory, and tool calls</a></li>
+<li><a href="/articles/nvidia-garak-llm-vulnerability-scanner-hands-on-tutorial/">garak, hands-on: scan your LLM app for prompt injection before attackers do</a></li>
+</ul>
+
+</div>
+</article>
+</div></main>
+
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
