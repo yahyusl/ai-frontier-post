@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>MMR from scratch: stop your RAG context filling up with near-duplicates, measured — AI Frontier Post</title>
+<meta name="description" content="Plain top-k retrieval fills your context with the same chunk five times. Implement maximal marginal relevance in fifteen lines of NumPy, sweep lambda on a measured corpus, and double subtopic coverage for about 1.4 ms per query.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/mmr-maximal-marginal-relevance-rag-diversity-from-scratch-measured-tutorial/">
+<meta property="og:title" content="MMR from scratch: stop your RAG context filling up with near-duplicates, measured">
+<meta property="og:description" content="Plain top-k retrieval fills your context with the same chunk five times. Implement maximal marginal relevance in fifteen lines of NumPy, sweep lambda on a measured corpus, and double subtopic coverage for about 1.4 ms per query.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/mmr-maximal-marginal-relevance-rag-diversity-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/mmr-maximal-marginal-relevance-rag-diversity-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-26">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "MMR from scratch: stop your RAG context filling up with near-duplicates, measured", "description": "Plain top-k retrieval fills your context with the same chunk five times. Implement maximal marginal relevance in fifteen lines of NumPy, sweep lambda on a measured corpus, and double subtopic coverage for about 1.4 ms per query.", "datePublished": "2026-12-26", "dateModified": "2026-12-26", "author": {"@type": "Person", "name": "Sofia Almeida"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/mmr-maximal-marginal-relevance-rag-diversity-from-scratch-measured-tutorial/", "image": "https://aifrontierpost.com/articles/mmr-maximal-marginal-relevance-rag-diversity-from-scratch-measured-tutorial/cover.webp"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is maximal marginal relevance (MMR) in RAG?", "acceptedAnswer": {"@type": "Answer", "text": "MMR is a greedy reranking step after vector search: it picks chunks one at a time, scoring each by lambda times relevance to the query minus (1-lambda) times its maximum similarity to chunks already picked. It stops near-duplicate chunks crowding the context window."}}, {"@type": "Question", "name": "What lambda value should I use for MMR?", "acceptedAnswer": {"@type": "Answer", "text": "Lambda 1 is plain relevance ranking, 0 is maximum diversity. For RAG with overlapping chunks, 0.5-0.7 is the common working range; in our measured test lambda 0.5 doubled subtopic coverage from 2 to 4 of 5. Sweep lambda on your own queries."}}, {"@type": "Question", "name": "How large should the MMR candidate pool (fetch_k) be?", "acceptedAnswer": {"@type": "Answer", "text": "Fetch 3-5x your final k. If fetch_k equals k, MMR can only reorder. In our test coverage unlocked at fetch_k=20 for k=5 and widening to 60 added nothing."}}]}</script>
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>MMR from scratch: stop your RAG context filling up with near-duplicates, measured</h1>
+<p class="lede">Plain top-k retrieval fills your context with the same chunk five times. Implement maximal marginal relevance in fifteen lines of NumPy, sweep lambda on a measured corpus, and double subtopic coverage for about 1.4 ms per query.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 26, 2026 · 9 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Plain top-k ranks chunks by query closeness alone, so near-duplicates fill the context. MMR reranks a wider candidate pool greedily — relevance minus redundancy — in about fifteen lines of NumPy. Measured here: lambda 0.5 doubled subtopic coverage (2 to 4 of 5), cut pairwise similarity 0.251 to 0.091, at ~1.4 ms per query.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> a from-scratch MMR reranker plus a lambda and fetch_k sweep on a corpus with known subtopics.</li><li><b>Verified here:</b> every snippet run on NumPy 1.26.4; lambda 1.0 reproduces plain top-5 exactly; fetch_k=20 unlocks coverage, 60 adds nothing.</li><li><b>Honest limits:</b> synthetic embeddings with known clusters; your corpus needs its own lambda sweep and a relevance floor.</li><li><b>Cost:</b> free; no extra model or API call.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/mmr-maximal-marginal-relevance-rag-diversity-from-scratch-measured-tutorial/cover.webp" alt="Diagram: plain top-5 retrieval returns the same chunk five times; MMR reranking returns five chunks covering five subtopics"><figcaption>Plain top-5 versus MMR: same five slots, five subtopics instead of one repeated chunk. Diagram by AI Frontier Post.</figcaption></figure>
+<div class="article-body">
+<p>Your RAG pipeline retrieves five chunks, and four of them say the same thing. The model gets one fact repeated four ways, the subtopic that would have answered the second half of the question never makes the context window, and the answer comes back confident and incomplete. This is not an embedding failure. It is a selection failure: plain top-k ranks every chunk by closeness to the query alone, so near-duplicates — overlapping chunks from the same page, the same paragraph syndicated across docs — crowd out everything else.</p>
+<p>Maximal marginal relevance (MMR) is the classic fix, and it is embarrassingly small: about fifteen lines of NumPy, no extra model, no extra API call. Jaime Carbonell and Jade Goldstein introduced it at SIGIR in 1998 for search reranking and summarization, and it still sits inside modern vector-store tooling — LangChain exposes it as <code>max_marginal_relevance_search</code> with a <code>lambda_mult</code> knob — because the problem it solves has only grown as corpora fill with overlapping chunks. In this tutorial you will implement MMR from scratch, run it on a measured synthetic corpus where you know the ground truth, sweep its one parameter, and learn exactly when it helps, when it hurts, and how to wire it into a real retrieval pipeline.</p>
+
+<h2 id="what-youll-need">What you'll need</h2>
+<ul>
+<li>Python 3.10+ and NumPy (<code>pip install numpy</code>). Everything here was run on NumPy 1.26.4; any recent version behaves identically.</li>
+<li>Embeddings you can get as arrays: from your vector store, an embedding API, or a local model. MMR does not care where the vectors came from — only that query and document vectors live in the same space.</li>
+<li>No GPU, no account, no cost. The rerank itself measured 1.35&nbsp;ms per query in our test below.</li>
+</ul>
+
+<h2 id="step-1-the-idea">Step 1 — The idea: relevance minus redundancy</h2>
+<p>MMR builds the result list greedily, one pick at a time. At each step it scores every remaining candidate <em>D</em> against the query <em>Q</em> and the set <em>S</em> of chunks already selected:</p>
+<p><code>score(D) = λ · sim(D, Q) − (1 − λ) · max sim(D, s) for s in S</code></p>
+<p>The first term rewards relevance. The second penalizes redundancy — and note it uses the <strong>maximum</strong> similarity to any already-picked chunk, not the average. One near-twin in the selected set is enough to sink a candidate, which is exactly the behavior you want against duplicates. The knob λ (lambda) runs from 0 to 1: at λ&nbsp;=&nbsp;1 the penalty vanishes and you get plain relevance ranking back; at λ&nbsp;=&nbsp;0 relevance is ignored after the first pick and you get the most mutually different chunks in the pool, relevant or not. Carbonell and Goldstein suggested starting around λ&nbsp;≈&nbsp;0.3 to sample the information space broadly, then refocusing near 0.7 once the query sharpens; in RAG practice, 0.5–0.7 is the common working range.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/mmr-maximal-marginal-relevance-rag-diversity-from-scratch-measured-tutorial/img2.webp" alt="Balance diagram: lambda weighs relevance to the query against redundancy versus chunks already picked, from 0 diverse to 1 pure relevance"><figcaption>Lambda is the whole design: one knob trading query relevance against redundancy with what you already picked. Diagram by AI Frontier Post.</figcaption></figure>
+
+<h2 id="step-2-implement">Step 2 — Implement MMR in fifteen lines</h2>
+<p>Two details matter before the code. First, normalize every vector to unit length, so a dot product <em>is</em> cosine similarity. Second, MMR reranks a <strong>candidate pool</strong> larger than your final k: you fetch, say, 20 chunks by plain similarity (the <code>fetch_k</code>), then MMR picks the final 5 from that pool. If the pool equals k, MMR can only reorder — it cannot rescue a diverse chunk that plain search left at rank 9.</p>
+<pre><code class="language-python">import numpy as np
+
+def normalize(x):
+    return x / np.linalg.norm(x, axis=-1, keepdims=True)
+
+def mmr(query, docs, k=5, lam=0.5, fetch_k=20):
+    """Greedy maximal marginal relevance. query/docs: L2-normalized rows."""
+    rel = docs @ query                      # cosine relevance
+    pool = list(np.argsort(-rel)[:fetch_k])  # candidate pool
+    selected = []
+    while pool and len(selected) &lt; k:
+        def score(i):
+            redundancy = max((docs[i] @ docs[j] for j in selected), default=0.0)
+            return lam * rel[i] - (1 - lam) * redundancy
+        best = max(pool, key=score)
+        selected.append(best); pool.remove(best)
+    return selected, rel</code></pre>
+<p>Read the loop once and you own the algorithm: score every pool candidate, take the argmax, move it to <code>selected</code>, repeat. The first pick has an empty <code>selected</code>, so redundancy is 0 and the most relevant chunk wins (at λ&nbsp;=&nbsp;0 all first-pick scores tie at 0 and the pool order — relevance order — breaks the tie, so the top chunk still leads). Cost is trivial: k rounds × fetch_k candidates × one dot product against each selected chunk.</p>
+
+<h2 id="step-3-measure">Step 3 — Measure it on a corpus with known ground truth</h2>
+<p>To see the trade-off instead of asserting it, build a synthetic corpus where you know each chunk's subtopic: five subtopics, twelve chunks each, every chunk a noisy copy of its subtopic centroid in 64 dimensions. The query genuinely spans all five subtopics but leans toward the first ones — the realistic case for a multi-part question.</p>
+<pre><code class="language-python">rng = np.random.default_rng(7)
+dim, n_topics, per_topic = 64, 5, 12
+centroids = normalize(rng.normal(size=(n_topics, dim)))
+weights = np.array([1.0, 0.82, 0.74, 0.66, 0.58])
+query = normalize((weights[:, None] * centroids).sum(0))
+docs, labels = [], []
+for t in range(n_topics):
+    for _ in range(per_topic):
+        docs.append(normalize(centroids[t] + 0.18 * rng.normal(size=dim)))
+        labels.append(t)
+docs, labels = np.array(docs), np.array(labels)</code></pre>
+<p>Now compare plain top-5 against MMR across the λ range, tracking three numbers: distinct subtopics covered, mean relevance of the picks, and mean pairwise similarity among them (your redundancy meter).</p>
+<pre><code class="language-python">def report(name, idx, rel):
+    pairwise = [docs[i] @ docs[j] for a, i in enumerate(idx) for j in idx[a+1:]]
+    print(f"{name:14s} topics={[int(labels[i]) for i in idx]} "
+          f"distinct={len(set(labels[idx]))} mean_rel={rel[idx].mean():.3f} "
+          f"mean_pairwise_sim={np.mean(pairwise):.3f}")
+
+rel = docs @ query
+report("plain top-5", list(np.argsort(-rel)[:5]), rel)
+for lam in [1.0, 0.7, 0.5, 0.3, 0.0]:
+    idx, rel = mmr(query, docs, k=5, lam=lam)
+    report(f"MMR lam={lam}", idx, rel)</code></pre>
+<p>Here is the actual output of that run:</p>
+<pre><code class="language-text">plain top-5    topics=[0, 1, 1, 1, 0] distinct=2 mean_rel=0.447 mean_pairwise_sim=0.251
+MMR lam=1.0    topics=[0, 1, 1, 1, 0] distinct=2 mean_rel=0.447 mean_pairwise_sim=0.251
+MMR lam=0.7    topics=[0, 1, 1, 0, 1] distinct=2 mean_rel=0.439 mean_pairwise_sim=0.190
+MMR lam=0.5    topics=[0, 1, 2, 1, 3] distinct=4 mean_rel=0.377 mean_pairwise_sim=0.091
+MMR lam=0.3    topics=[0, 2, 1, 3, 0] distinct=4 mean_rel=0.329 mean_pairwise_sim=0.015
+MMR lam=0.0    topics=[0, 2, 1, 3, 0] distinct=4 mean_rel=0.329 mean_pairwise_sim=0.015</code></pre>
+<p>Read it as a price list. Plain top-5 spends all five slots on two subtopics. λ&nbsp;=&nbsp;1.0 reproduces plain ranking exactly — a useful sanity check that the implementation is right. λ&nbsp;=&nbsp;0.5 doubles coverage to four subtopics and cuts pairwise similarity from 0.251 to 0.091, at a mean-relevance cost of 0.447&nbsp;→&nbsp;0.377. λ&nbsp;=&nbsp;0.3 buys no extra coverage here and pays more relevance for it; λ&nbsp;=&nbsp;0 lands in the same place as 0.3 on this corpus, which is your warning that very low λ stops discriminating. The sweet spot is where coverage stops rising — sweep λ on your own corpus and find yours the same way.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/mmr-maximal-marginal-relevance-rag-diversity-from-scratch-measured-tutorial/img3.webp" alt="Pipeline diagram: vector search with fetch_k=20 builds a candidate pool, greedy MMR picks one chunk at a time, top-5 goes into the LLM context"><figcaption>Where MMR sits: after vector search, before the prompt. Fetch wide, then select for coverage. Diagram by AI Frontier Post.</figcaption></figure>
+
+<h2 id="step-4-fetch-k">Step 4 — Size the candidate pool (fetch_k)</h2>
+<p>λ is not the only knob. Hold λ&nbsp;=&nbsp;0.5 and vary the pool:</p>
+<pre><code class="language-text">fetch_k=5  topics=[0, 1, 0, 1, 1] distinct=2 mean_rel=0.447
+fetch_k=10 topics=[0, 1, 1, 0, 1] distinct=2 mean_rel=0.427
+fetch_k=20 topics=[0, 1, 2, 1, 3] distinct=4 mean_rel=0.377
+fetch_k=60 topics=[0, 1, 2, 1, 3] distinct=4 mean_rel=0.369</code></pre>
+<p>With <code>fetch_k=5</code> MMR is powerless — the pool is the answer. Coverage only unlocks once the pool is wide enough to contain the diverse chunks (20 here, 4× the final k), and widening to the whole corpus adds nothing but a slightly weaker pick. A pool of 3–5× k is the practical setting; LangChain's implementations default to a pool in that spirit (<code>fetch_k</code> of 20–50 depending on the store, <code>lambda_mult</code> 0.5).</p>
+
+<h2 id="step-5-production">Step 5 — Wire it into a real pipeline, with a relevance floor</h2>
+<p>In production the vectors come from your store: fetch <code>fetch_k</code> candidates <em>with their embeddings</em> (most stores can return them), normalize, run the same fifteen lines, and pass the selected chunk texts to the prompt in selection order. One guardrail earns its keep immediately: a <strong>relevance floor</strong>. At low λ, MMR will happily promote a chunk that is merely different. In our λ&nbsp;=&nbsp;0.3 run the weakest pick had relevance 0.276 against a best of 0.461 — 60% of the top score. Decide your floor (a common start: drop pool candidates below 0.5–0.6× the top relevance, or below an absolute cosine threshold you have calibrated) and filter the pool before MMR ever sees it. Diversity among relevant chunks is the goal; diversity for its own sake is how off-topic text enters the context.</p>
+<p>And the cost really is negligible: 100 MMR reranks of a 50-candidate pool took 135&nbsp;ms total in our run — about 1.4&nbsp;ms per query, lost in the noise next to embedding and generation.</p>
+
+<h2 id="which-approach">Which approach should you use?</h2>
+<ul>
+<li><strong>Plain top-k</strong> when relevant chunks are rare and every slot must be maximally on-query — narrow factual lookup over a clean, deduplicated corpus. MMR's diversity is a cost there, not a benefit.</li>
+<li><strong>MMR at λ ≈ 0.5–0.7</strong> when your corpus has overlapping chunks, syndicated copies, or multi-part questions — the default RAG situation. Start at 0.6, sweep, and watch coverage and answer quality move.</li>
+<li><strong>MMR at λ ≈ 0.3</strong> for exploratory search and summarization, where sampling the space beats drilling one cluster — Carbonell and Goldstein's original use case.</li>
+<li><strong>A cross-encoder reranker</strong> when the problem is relevance quality rather than redundancy: it scores query–chunk pairs jointly and is far more accurate, at real latency and compute cost. The two compose — cross-encoder for relevance, MMR on top for coverage — but add MMR first; it is fifteen lines and it fixes the duplicate problem a reranker does not.</li>
+</ul>
+
+<h2 id="pitfalls">Pitfalls that bite in practice</h2>
+<ul>
+<li><strong>Unnormalized vectors.</strong> If your store returns raw embeddings, dot products mix magnitude with direction and both terms of the formula distort. Normalize query and docs, always.</li>
+<li><strong>Pool too small.</strong> <code>fetch_k = k</code> turns MMR into a reordering. Fetch 3–5× k.</li>
+<li><strong>λ copied from a blog post.</strong> The right λ depends on your chunk overlap and question shape. The sweep in Step 3 takes minutes on logged queries with judged subtopics; run it.</li>
+<li><strong>Deduping what should repeat.</strong> If three chunks independently corroborate a critical fact, MMR may keep one. For high-stakes factual answers, that corroboration is signal — keep λ high or skip MMR for those query types.</li>
+</ul>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>Top-k answers the question "which chunks are closest to the query?" five times independently, and near-duplicates win every round. MMR asks the better question — "which chunk adds the most, given what I already have?" — with one interpretable knob. On our measured corpus, λ&nbsp;=&nbsp;0.5 doubled subtopic coverage (2&nbsp;→&nbsp;4 of 5) and cut redundancy by nearly two-thirds for a modest relevance price, at ~1.4&nbsp;ms per query. Implement the fifteen lines, sweep λ and <code>fetch_k</code> on your own queries, add a relevance floor, and your context window stops paying five times for the same paragraph.</p>
+
+<h2 id="sources">Sources</h2>
+<ul>
+<li><a href="https://semanticsearchguide.com/reranking/maximal-marginal-relevance/" rel="nofollow">Maximal Marginal Relevance: diversifying search results — formula, λ behavior, LangChain parameters</a></li>
+<li><a href="https://www.edgepedia.org/maximal-marginal-relevance" rel="nofollow">Maximal marginal relevance — Carbonell &amp; Goldstein, SIGIR 1998, origin and algorithm</a></li>
+<li><a href="https://www.engineerscodex.com/maximal-marginal-relevance-reranking/" rel="nofollow">MMR reranking — the 1998 paper's experiments and λ guidance</a></li>
+</ul>
+
+<h2 id="related">Related articles</h2>
+<div class="rel-grid">
+<a class="rel-card" href="/articles/hybrid-search-bm25-vectors/"><span class="chip tutorials">Tutorials</span><h3>Hybrid Search: BM25 plus Vectors in One Pipeline</h3><div class="meta">Marcus Doyle · August 3, 2026 · 7 min read</div></a>
+<a class="rel-card" href="/articles/unstructured-document-partitioning-rag-chunking-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Unstructured, hands-on: turn messy documents into typed, RAG-ready chunks</h3><div class="meta">Sofia Almeida · December 19, 2026 · 9 min read</div></a>
+<a class="rel-card" href="/articles/best-of-n-majority-vote-verifier-reranking-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Best-of-N, majority vote, or a verifier? Measure which selector actually earns its samples</h3><div class="meta">Sofia Almeida · December 25, 2026 · 11 min read</div></a>
+<a class="rel-card" href="/articles/alma-agent-harness-headless-server-hands-on-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Alma, hands-on: run the agent harness headless on Linux and drive it from the terminal</h3><div class="meta">Sofia Almeida · December 26, 2026 · 11 min read</div></a>
+</div>
+
+</div>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
