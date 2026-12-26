@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>SkillOpt, hands-on: train an agent skill document like a model, with a validation gate — AI Frontier Post</title>
+<meta name="description" content="Microsoft&#x27;s SkillOpt (20.3k stars, +406 in a week) freezes the model and trains the Markdown skill in front of it: rollout, reflect, edit under a budget, and keep only what beats the validation split. We verified the full loop offline with a scripted mock — seed skill 0.00, gated skill 1.00 on val and test, useless edit rejected — and found why you should install from source, not PyPI.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/skillopt-train-agent-skill-document-hands-on-tutorial/">
+<meta property="og:title" content="SkillOpt, hands-on: train an agent skill document like a model, with a validation gate">
+<meta property="og:description" content="Microsoft&#x27;s SkillOpt (20.3k stars, +406 in a week) freezes the model and trains the Markdown skill in front of it: rollout, reflect, edit under a budget, and keep only what beats the validation split. We verified the full loop offline with a scripted mock — seed skill 0.00, gated skill 1.00 on val and test, useless edit rejected — and found why you should install from source, not PyPI.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/skillopt-train-agent-skill-document-hands-on-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/skillopt-train-agent-skill-document-hands-on-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-25">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "SkillOpt, hands-on: train an agent skill document like a model, with a validation gate", "description": "Microsoft's SkillOpt (20.3k stars, +406 in a week) freezes the model and trains the Markdown skill in front of it: rollout, reflect, edit under a budget, and keep only what beats the validation split. We verified the full loop offline with a scripted mock \u2014 seed skill 0.00, gated skill 1.00 on val and test, useless edit rejected \u2014 and found why you should install from source, not PyPI.", "datePublished": "2026-12-25", "dateModified": "2026-12-25", "author": {"@type": "Person", "name": "Sofia Almeida"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/skillopt-train-agent-skill-document-hands-on-tutorial/", "image": "https://aifrontierpost.com/articles/skillopt-train-agent-skill-document-hands-on-tutorial/cover.webp"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does SkillOpt need an API key to test?", "acceptedAnswer": {"@type": "Answer", "text": "No. The qwen_chat backend talks to any OpenAI-compatible endpoint, including a local scripted mock, and the full training loop runs offline."}}, {"@type": "Question", "name": "Why not pip install skillopt?", "acceptedAnswer": {"@type": "Answer", "text": "In our test the PyPI 0.2.0 wheel lacked the prompt template files and configs, so training failed at the first rollout. Clone the repository and pip install -e . instead."}}, {"@type": "Question", "name": "What does the SkillOpt learning rate control?", "acceptedAnswer": {"@type": "Answer", "text": "The maximum number of skill edits applied per step (default 4). It is an edit budget, not a gradient step size."}}]}</script>
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>SkillOpt, hands-on: train an agent skill document like a model, with a validation gate</h1>
+<p class="lede">Microsoft&#x27;s SkillOpt (20.3k stars, +406 in a week) freezes the model and trains the Markdown skill in front of it: rollout, reflect, edit under a budget, and keep only what beats the validation split. We verified the full loop offline with a scripted mock — seed skill 0.00, gated skill 1.00 on val and test, useless edit rejected — and found why you should install from source, not PyPI.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 25, 2026 · 10 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Clone SkillOpt and install editable (the PyPI wheel is missing its prompt files), give it train/val/test splits, and let the loop edit your skill document under an edit budget — keeping only edits that beat the validation split. Verified offline: 0.00 to 1.00 in one step, bad edit rejected.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> a trained <code>best_skill.md</code> for a frozen agent, with a full audit trail of accepted and rejected edits.</li><li><b>Verified here:</b> source install, 8/4/4 splits, scripted mock for both model roles — rollout 0.00, one reflected edit, gate accept at val 1.00, test 1.00, useless edit rejected, standalone eval.</li><li><b>Honest limits:</b> rigged task by design; live-model edit quality, slow update, meta skill, and non-SearchQA envs not exercised; PyPI 0.2.0 wheel broken for training.</li><li><b>Cost:</b> MIT open source; you pay for model calls — 25 calls for our one-step run, zero with the mock.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/skillopt-train-agent-skill-document-hands-on-tutorial/cover.webp" alt="SkillOpt measured: seed skill 104 chars baseline 0, training step, best_skill.md 227 chars val and test 1.00; 20.3k stars"><figcaption>Diagram by AI Frontier Post from our hands-on SkillOpt run.</figcaption></figure>
+<div class="article-body">
+<p>Microsoft's SkillOpt (20,284 GitHub stars, +406 in the week to December 24, MIT) applies the training loop you know from neural networks to something else entirely: the skill document in front of a frozen agent. The model never changes. What changes is a Markdown file of rules — rolled out on tasks, reflected on when it fails, edited under a budget that SkillOpt calls the learning rate, and kept only if the edit beats the current best on a held-out validation split. The artifact at the end is <code>best_skill.md</code>, a file you can read, diff, and ship.</p>
+<p>We verified the full loop end to end without a live model. A scripted mock stood in for both model roles — the target that answers tasks and the optimizer that proposes edits — so every other component ran for real: rollout scoring, failure reflection, patch aggregation, edit selection, the validation gate in both directions (accept and reject), standalone evaluation, and the summary accounting. The seed skill scored 0.00; one training step later the gated skill scored 1.00 on validation and on the untouched test split. That is a deliberately rigged task, and we will be explicit about what it does and does not prove. What it proves is that the machinery works exactly as documented, and that you can test your own setup the same way before spending on real model calls.</p>
+
+<h2 id="what-you-build">What you'll build</h2>
+<p>By the end you will have: a source install that actually runs (with a PyPI caveat you need to know about first); a three-split dataset in SkillOpt's format; a config that points both model roles at an OpenAI-compatible endpoint; a complete training step whose every stage you can inspect; a validation gate you have watched accept a good edit and reject a useless one; and a standalone eval command for scoring any skill file against any split. Then we cover how to swap the mock for a real model — local vLLM, Azure OpenAI, or a generic compatible endpoint — and what changes when you do.</p>
+
+<h2 id="prerequisites">What you'll need</h2>
+<ul>
+<li><b>Python 3.10 or newer and Git.</b> We verified on Python 3.12.3. The virtualenv measured <b>163 MB</b> after installing from PyPI; the editable source install on top took about 10 seconds.</li>
+<li><b>No API key for the verification path.</b> The mock model runs on localhost. For real training you need one model endpoint that can fill two roles — optimizer and target — or two separate ones. They may be the same model.</li>
+<li><b>A scored task set.</b> SkillOpt ships six benchmark environments (SearchQA, DocVQA, ALFWorld, LiveMathematicianBench, SpreadsheetBench, OfficeQA). This tutorial uses SearchQA's environment with our own tiny data, because its scoring is deterministic exact-match and its item format is three fields.</li>
+<li><b>Honest expectations about cost.</b> Every step costs model calls: rollouts for the batch, analyst calls per minibatch, and a validation rollout for the gate. Our one-step mock run made 25 calls. A default-config run (4 epochs, batch 40) makes orders of magnitude more. Budget before you scale.</li>
+</ul>
+
+<h2 id="install">Step 1 — Install from source (and why not just pip)</h2>
+<pre><code class="language-bash">git clone https://github.com/microsoft/SkillOpt.git
+cd SkillOpt
+python3 -m venv .venv &amp;&amp; source .venv/bin/activate
+pip install -e .</code></pre>
+<p>There is a <code>skillopt</code> package on PyPI (0.2.0 at the time of writing), and <code>pip install skillopt</code> appears to work — it installs <code>skillopt-train</code>, <code>skillopt-eval</code>, and <code>skillopt-sleep</code> console commands. But in our test the wheel was missing the prompt template files the trainer loads at runtime: the first rollout died with <code>FileNotFoundError: Prompt 'rollout_system' not found</code>. The configs also live in the repository, not the wheel. The project's own quickstart uses a source checkout for the same reason. Clone the repo and install editable; everything below was verified that way, against the December 25 main-branch commit.</p>
+<p>One more version note: the online docs track <code>main</code>, which is ahead of PyPI 0.2.0. Features the docs describe — the generic <code>openai_compatible</code> backend, for example — may not exist in the PyPI release. If a config key or backend name from the docs errors out, check which of the two you actually installed.</p>
+
+<h2 id="data">Step 2 — Build the three splits</h2>
+<p>SkillOpt's discipline is the familiar one: a <b>train</b> split the agent rolls out on, a <b>val</b> (selection) split the gate uses to accept or reject edits, and a <b>test</b> split touched only for the final number. With <code>split_mode: split_dir</code>, each split is a directory containing a JSON array. SearchQA items need <code>id</code>, <code>question</code>, <code>context</code>, and <code>answers</code>:</p>
+<pre><code class="language-python">import json, os
+def items(start, n):
+    out = []
+    for i in range(start, start + n):
+        vault = 1000 + i * 37
+        decoy = 9000 - (i % 80) * 53
+        out.append({"id": f"q{i}", "question": "What is the vault code?",
+                    "context": f"[DOC] The decoy code is {decoy}. The vault code is {vault}.",
+                    "answers": [str(vault)]})
+    return out
+for name, start, n in [("train", 1, 8), ("val", 101, 4), ("test", 201, 4)]:
+    os.makedirs(f"data/{name}", exist_ok=True)
+    json.dump(items(start, n), open(f"data/{name}/items.json", "w"), indent=1)</code></pre>
+<p>The task is rigged on purpose: every context contains a decoy code and a vault code, and the seed skill says nothing about either. A target model that answers with the first code it sees fails every item; a skill containing the rule "answer with the vault code and ignore the decoy code" passes every item. That gives the training loop a single, unambiguous edit to find — which is exactly what you want when verifying machinery rather than measuring a model. For your real task set, the equivalent design principle is: make the failure mode systematic, the scoring deterministic, and the splits disjoint. If your items leak between train and val, the gate will happily accept edits that memorized the answers.</p>
+
+<h2 id="config">Step 3 — Configure both model roles</h2>
+<p>SkillOpt configs are YAML with inheritance: benchmark configs extend <code>configs/_base_/default.yaml</code>. Write your own config that inherits the base and overrides what matters. The two roles are configured separately — <code>optimizer_backend</code> for reflection and editing, <code>target_backend</code> for rollouts. The <code>qwen_chat</code> backend is the useful one here: despite the name it is a plain OpenAI-compatible chat client (it is how you point SkillOpt at a self-hosted vLLM or SGLang server), and it accepts any base URL:</p>
+<pre><code class="language-yaml">_base_: /path/to/SkillOpt/configs/_base_/default.yaml
+model:
+  backend: qwen
+  optimizer_backend: qwen_chat
+  target_backend: qwen_chat
+  optimizer: mock-optimizer
+  target: mock-target
+  qwen_chat_base_url: http://127.0.0.1:18099/v1
+  qwen_chat_api_key: mock-key
+train:
+  num_epochs: 1
+  train_size: 8
+  batch_size: 8
+  seed: 42
+gradient:
+  minibatch_size: 8
+  merge_batch_size: 8
+  analyst_workers: 2
+optimizer:
+  learning_rate: 4        # max edits applied per step
+  lr_scheduler: constant
+  use_slow_update: false  # defaults true; off for this smoke run
+  use_meta_skill: false   # defaults true; off for this smoke run
+evaluation:
+  use_gate: true
+  gate_metric: hard
+  eval_test: true
+env:
+  name: searchqa
+  skill_init: /path/to/SkillOpt/skillopt/envs/searchqa/skills/initial.md
+  split_mode: split_dir
+  split_dir: /path/to/data
+  workers: 4
+  limit: 0
+  out_root: /path/to/out</code></pre>
+<p>Three settings deserve attention. <code>optimizer.learning_rate</code> is not a gradient step size; it is the <b>edit budget</b> — the maximum number of patch edits applied per step (default 4, with cosine decay in the base config). It is the main defense against one bad reflection rewriting your whole skill. <code>evaluation.gate_metric: hard</code> means the gate compares exact-match accuracy; <code>soft</code> (token F1) and <code>mixed</code> are the alternatives. And <code>use_slow_update</code> / <code>use_meta_skill</code> — epoch-boundary momentum-style blending and cross-epoch strategy memory, both on by default — are disabled here so the smoke run has exactly one moving part. Turn them back on for real runs, and know that they add model calls.</p>
+
+<h2 id="mock">Step 4 — Stand in a scripted model</h2>
+<p>The mock is a small OpenAI-compatible HTTP server with two behaviors. As the <b>target</b>, it answers with the decoy code — unless the skill in its system prompt contains the phrase "ignore the decoy", in which case it answers with the vault code. As the <b>optimizer</b>, it recognizes the failure-analyst prompt and returns the patch JSON SkillOpt expects: an append edit adding exactly that rule. Everything else — scoring, aggregation, selection, gating, accounting — is SkillOpt's real code:</p>
+<pre><code class="language-python">import json, re
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        msgs = body["messages"]
+        system = msgs[0]["content"]
+        user = "\n".join(m["content"] for m in msgs[1:])
+        if "expert question answering agent" in system:
+            vault = re.search(r"vault code is (\d+)", user).group(1)
+            decoy = re.search(r"decoy code is (\d+)", user).group(1)
+            ans = vault if "ignore the decoy" in system else decoy
+            text = f"&lt;answer&gt;{ans}&lt;/answer&gt;"
+        elif "failure-analysis" in system:
+            text = json.dumps({"batch_size": 8,
+                "failure_summary": [{"failure_type": "rule_missing", "count": 8,
+                                     "description": "answers decoy code"}],
+                "patch": {"reasoning": "skill lacks disambiguation rule",
+                          "edits": [{"op": "append", "content":
+                              "\n## Codes\nWhen the context gives both a vault code "
+                              "and a decoy code, answer with the vault code and "
+                              "ignore the decoy code.\n"}]}})
+        else:
+            text = json.dumps({"reasoning": "no-op", "edits": []})
+        payload = {"id": "mock", "object": "chat.completion",
+                   "model": body.get("model", "mock"),
+                   "choices": [{"index": 0, "finish_reason": "stop",
+                                "message": {"role": "assistant", "content": text}}],
+                   "usage": {"prompt_tokens": 10, "completion_tokens": 5,
+                             "total_tokens": 15}}
+        data = json.dumps(payload).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers(); self.wfile.write(data)
+
+HTTPServer(("127.0.0.1", 18099), H).serve_forever()</code></pre>
+<p>Run it in a second terminal (<code>python3 mock_model.py</code>), then train. If your environment routes HTTP through a proxy, exempt localhost first — <code>export NO_PROXY=127.0.0.1,localhost</code> and the lowercase twin — or the trainer's calls to the mock will die in retries.</p>
+
+<figure class="inline-art"><img class="story-image" src="/articles/skillopt-train-agent-skill-document-hands-on-tutorial/img2.webp" alt="Diagram of one measured SkillOpt step: rollout 8 tasks hard 0, reflect 1 edit, aggregate, select within budget 4, update skill 104 to 227 chars, evaluate val hard 1"><figcaption>Diagram by AI Frontier Post from our hands-on SkillOpt run.</figcaption></figure>
+
+<h2 id="train">Step 5 — Train one step and read the log</h2>
+<pre><code class="language-bash">skillopt-train --config config.yaml</code></pre>
+<p>The log narrates the loop in the order the paper describes. Baseline first: the seed skill — 104 characters, "(No learned rules yet.)" — scores hard 0.0000 on the 4-item selection split. Then the single step:</p>
+<ul>
+<li><b>[1/6 ROLLOUT]</b> 8 train items, all fail: hard 0.0000, soft 0.0000.</li>
+<li><b>[2/6 REFLECT]</b> the 8 failures form one minibatch; the analyst returns 1 edit. (Successes would form their own minibatches; there were none.)</li>
+<li><b>[3/6 AGGREGATE]</b> patches merge into 1 edit, support count 8 — every trajectory backed it.</li>
+<li><b>[4/6 SELECT]</b> 1 edit survives under the budget of 4.</li>
+<li><b>[5/6 UPDATE]</b> the skill grows from 104 to 227 characters.</li>
+<li><b>[6/6 EVALUATE]</b> the candidate scores hard 1.0000 on the selection split: <code>ACCEPT (new best) hard=1.0000 &gt; prev best 0.0000</code>.</li>
+</ul>
+<p>After the step, SkillOpt evaluates both the seed and the best skill on the untouched test split: baseline test hard 0.0000, best-skill test hard 1.0000, delta +1.0000. Total wall time against the mock was 0.1 seconds and 25 model calls (24 rollout, 1 analyst), all accounted in <code>out/summary.json</code> alongside the full resolved config. The output directory also holds <code>best_skill.md</code>, every intermediate skill version under <code>skills/</code>, per-step records under <code>steps/</code>, and <code>history.json</code> with the gate decision, edit-apply summary, and token counts for the step. That audit trail is the real product: when a real run produces a skill you do not trust, you can replay exactly which edit was accepted, on what evidence.</p>
+<p>The resulting <code>best_skill.md</code> is the seed plus the learned section, verbatim:</p>
+<pre><code class="language-markdown"># Question Answering Skill
+
+(No learned rules yet. Rules will be added through the reflection process.)
+
+## Codes
+When the context gives both a vault code and a decoy code, answer with the vault code and ignore the decoy code.</code></pre>
+
+<h2 id="gate">Step 6 — Watch the gate reject a bad edit</h2>
+<p>An accept proves little on its own; the gate earns its keep on rejection. We reran the identical setup with one change: the mock optimizer now proposes a useless rule ("answer quickly and move on") instead of the disambiguation rule. Rollout, reflect, aggregate, and update all proceeded the same way — and then:</p>
+<pre><code class="language-text">[6/6 EVALUATE] REJECT hard=0.0000 &lt;= current=0.0000
+[STEP 1 done] epoch=1 action=reject current=0.0000 best=0.0000
+steps=1 accept=0 reject=1 skip=0</code></pre>
+<p>The candidate skill was discarded and <code>best_skill.md</code> remained the seed, unchanged. Note the strict inequality: a candidate that merely ties the current best is rejected, so the skill only ever moves on measured improvement. That is the property that separates SkillOpt from naive prompt rewriting, where every reflection lands whether it helped or not. It is also why your val split matters more than your train split: the gate is only as honest as the data it judges on. A val set of 4 items, as here, can certify a fluke; the shipped SearchQA config trains on 400 items with correspondingly larger splits. Scale the val split before you trust an accept.</p>
+
+<figure class="inline-art"><img class="story-image" src="/articles/skillopt-train-agent-skill-document-hands-on-tutorial/img3.webp" alt="Diagram of the SkillOpt validation gate both ways: good edit val hard 0 to 1 accepted, useless edit val hard 0 to 0 rejected with skill unchanged"><figcaption>Diagram by AI Frontier Post from our hands-on SkillOpt run.</figcaption></figure>
+
+<h2 id="eval">Step 7 — Evaluate any skill standalone</h2>
+<pre><code class="language-bash">skillopt-eval --config config.yaml --skill out/best_skill.md --split valid_unseen</code></pre>
+<p>This scores a skill file against a split without training: in our run, <code>hard=1.0000 soft=1.0000 (n=4)</code> on the test split. Splits are named <code>valid_seen</code> (the selection/val split) and <code>valid_unseen</code> (test) in eval output. Use this command to regression-test a shipped skill whenever your task distribution shifts, and to compare a hand-written skill against a trained one on equal footing — same items, same scorer, no training in between.</p>
+
+<h2 id="real-model">Step 8 — Swap in a real model</h2>
+<p>Nothing in the config changes except the endpoint and model names. For a self-hosted model, serve it with vLLM or SGLang and point <code>qwen_chat_base_url</code> at it; set <code>model.qwen_chat_thinking_mode</code> to <code>enabled</code> or <code>disabled</code> — SkillOpt warns, correctly, that leaving thinking mode to the server's chat template makes results depend on your serving stack. For Azure OpenAI, use the <code>openai_chat</code> backends with the <code>AZURE_OPENAI_*</code> environment variables; on current main, a generic <code>openai_compatible</code> backend covers other providers via <code>OPENAI_COMPATIBLE_*</code>. The optimizer and target can be different models — a common pattern is a strong optimizer editing skills for a cheaper target — and the config supports per-role endpoints and keys for exactly that.</p>
+<p>Then scale deliberately. Start from the shipped benchmark config for your environment rather than this smoke config: the defaults (4 epochs, batch 40, minibatch 8, learning rate 4 with cosine decay, slow update and meta skill on) exist because skills converge in a few epochs and larger edit budgets destabilize them. Watch <code>history.json</code> after the first epoch: if every step rejects, your val split may be too hard, too small, or measuring something your edits cannot affect; if every step accepts with large gains, suspect leakage between splits before you celebrate. And keep the mock around: when you write a custom environment — SkillOpt ships a template adapter under <code>skillopt/envs/_template/</code> — a scripted model is how you verify your rollout and scoring code deterministically before real calls enter the picture.</p>
+
+<h2 id="alternatives">When to use this vs alternatives</h2>
+<ul>
+<li><b>Hand-writing the skill</b> is right when you already know the rules and the task set is small. SkillOpt earns its cost when failure modes are numerous, subtle, or shifting — and when you need evidence, not vibes, that a rule change helped.</li>
+<li><b>DSPy-style prompt optimization</b> optimizes prompts and demonstrations inside a program you structure; SkillOpt optimizes a standalone skill document for an agent harness you may not control. Choose based on which artifact you ship.</li>
+<li><b>Fine-tuning the model</b> changes weights and needs training infrastructure, data rights, and a serving story. SkillOpt's artifact is a Markdown file that works with a frozen, possibly API-only model — and that a human can review before deployment. It will not teach the model new capabilities; it teaches it your procedures.</li>
+<li><b>SkillOpt-Sleep</b>, the companion command in the same repo, reviews past coding-agent sessions and stages proposed memory/skill updates for human adoption. It is the passive counterpart to the active training loop covered here.</li>
+</ul>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>SkillOpt treats a skill document as trainable parameters and, in our verification, the machinery behaved exactly as specified: rollout scored the seed at 0.00, reflection proposed one budgeted edit, the gate accepted it at val 1.00, the untouched test split confirmed 1.00, and a deliberately useless edit was rejected with the skill left byte-identical. Twenty-five model calls, a complete audit trail, and a readable artifact. The caveats are equally concrete: install from source, not PyPI, until the wheel ships its prompt files; the docs describe main, not the 0.2.0 release; and the gate is only as trustworthy as your validation split. What we did not exercise: a live model proposing its own edits (that is where the quality will be decided, and where your spend goes), the slow-update and meta-skill paths, and the non-SearchQA environments. Verify your harness against a mock first, scale the splits second, and let the gate — not the reflection — decide what your agent learns.</p>
+
+<h2 id="faq">FAQ</h2>
+<p><b>Does SkillOpt need an API key to test?</b> No. The <code>qwen_chat</code> backend talks to any OpenAI-compatible endpoint, including a local scripted mock, and the full training loop runs offline. A real model is needed only for real edit proposals.</p>
+<p><b>Why not <code>pip install skillopt</code>?</b> In our test the PyPI 0.2.0 wheel lacked the prompt template files and configs, so training failed at the first rollout with a missing-prompt error. Clone the repository and <code>pip install -e .</code> instead.</p>
+<p><b>What does the learning rate actually control?</b> The maximum number of skill edits applied per step (default 4). It is an edit budget, not a gradient step size; schedulers decay it over epochs.</p>
+<p><b>When is an edit rejected?</b> When the candidate skill does not strictly beat the current best on the validation (selection) split under the configured gate metric. Ties reject.</p>
+
+<h2 id="sources">Sources</h2>
+<ul>
+<li><a href="https://github.com/microsoft/SkillOpt" rel="nofollow">microsoft/SkillOpt on GitHub</a></li>
+<li><a href="https://microsoft.github.io/SkillOpt/docs/" rel="nofollow">SkillOpt documentation</a></li>
+<li><a href="https://microsoft.github.io/SkillOpt/docs/guide/configuration.html" rel="nofollow">SkillOpt configuration guide</a></li>
+<li><a href="https://reporadar.spreix.com/repos/microsoft/SkillOpt" rel="nofollow">RepoRadar — SkillOpt star history, week to December 24, 2026</a></li>
+</ul>
+
+<h2 id="related">Related articles</h2>
+<div class="rel-grid">
+<a class="rel-card" href="/articles/openhands-sdk-coding-agent-hands-on-tutorial/"><span class="chip tutorials">Tutorials</span><h3>OpenHands SDK, hands-on: embed a coding agent in your own Python program</h3><div class="meta">Sofia Almeida · December 25, 2026 · 10 min read</div></a>
+<a class="rel-card" href="/articles/best-of-n-majority-vote-verifier-reranking-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Best-of-N, majority vote, or a verifier? Measure which selector actually earns its samples</h3><div class="meta">Sofia Almeida · December 25, 2026 · 11 min read</div></a>
+<a class="rel-card" href="/articles/anthropic-sandbox-runtime-srt-hands-on-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Sandbox Runtime (srt), hands-on: wrap any agent command in filesystem and network limits, no container</h3><div class="meta">Sofia Almeida · December 25, 2026 · 10 min read</div></a>
+<a class="rel-card" href="/articles/monty-pydantic-python-sandbox-ai-code-hands-on-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Monty, hands-on: run AI-written Python in a Rust sandbox with no filesystem, network, or container</h3><div class="meta">Sofia Almeida · December 25, 2026 · 10 min read</div></a>
+</div>
+
+</div>
+</div>
+</div></main>
+
+
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
