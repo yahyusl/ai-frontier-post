@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>No position embeddings at all: ALiBi linear attention biases from scratch, measured — AI Frontier Post</title>
+<meta name="description" content="ALiBi gives a transformer word order with zero position parameters: each head subtracts a fixed slope times distance from its attention scores. We build it in NumPy, measure every head&#x27;s memory horizon, find exactly how far a content needle can be retrieved from, and show why attended distance saturates as sequences grow — the mechanism behind train-short, test-long extrapolation.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/alibi-attention-linear-biases-length-extrapolation-from-scratch-measured-tutorial/">
+<meta property="og:title" content="No position embeddings at all: ALiBi linear attention biases from scratch, measured">
+<meta property="og:description" content="ALiBi gives a transformer word order with zero position parameters: each head subtracts a fixed slope times distance from its attention scores. We build it in NumPy, measure every head&#x27;s memory horizon, find exactly how far a content needle can be retrieved from, and show why attended distance saturates as sequences grow — the mechanism behind train-short, test-long extrapolation.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/alibi-attention-linear-biases-length-extrapolation-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/alibi-attention-linear-biases-length-extrapolation-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-27">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "No position embeddings at all: ALiBi linear attention biases from scratch, measured", "description": "ALiBi gives a transformer word order with zero position parameters: each head subtracts a fixed slope times distance from its attention scores. We build it in NumPy, measure every head's memory horizon, find exactly how far a content needle can be retrieved from, and show why attended distance saturates as sequences grow \u2014 the mechanism behind train-short, test-long extrapolation.", "datePublished": "2026-12-27", "dateModified": "2026-12-27", "author": {"@type": "Person", "name": "Sofia Almeida"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/alibi-attention-linear-biases-length-extrapolation-from-scratch-measured-tutorial/", "image": "https://aifrontierpost.com/articles/alibi-attention-linear-biases-length-extrapolation-from-scratch-measured-tutorial/cover.webp", "articleSection": "Tutorials"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does ALiBi have any learnable parameters?", "acceptedAnswer": {"@type": "Answer", "text": "No. The slopes are fixed by the geometric schedule 2^(-8h/H) before training and shared across layers. Trainable slopes gave weaker extrapolation in the original paper."}}, {"@type": "Question", "name": "Why does BLOOM's code add +m*j instead of subtracting m*(i-j)?", "acceptedAnswer": {"@type": "Answer", "text": "Because -m(i-j) = m*j - m*i, and -m*i is constant across each query row, so softmax cancels it. The forms agree to machine precision under a causal mask."}}, {"@type": "Question", "name": "How far back can an ALiBi head actually retrieve?", "acceptedAnswer": {"@type": "Answer", "text": "With a strong +8 content-logit advantage, the shallowest head of an 8-head model captures 95% of attention mass at 128 tokens back, 18% at 1,024, and effectively zero at 4,096."}}, {"@type": "Question", "name": "Can I add ALiBi to a pretrained RoPE model to extend its context?", "acceptedAnswer": {"@type": "Answer", "text": "Not usefully. The bias changes every head's attention regime and content logits must be calibrated against the distance toll during training."}}]}</script>
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>No position embeddings at all: ALiBi linear attention biases from scratch, measured</h1>
+<p class="lede">Delete the position embeddings entirely and subtract a fixed penalty per token of distance from every attention score. That is ALiBi, the positional scheme inside BLOOM and MPT — and because the penalty is exact arithmetic, you can compute precisely what it buys (length extrapolation) and what it costs (a hard ceiling on distant retrieval). We build it from scratch and measure both.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 27, 2026 · 11 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> ALiBi adds −m<sub>h</sub>·(i−j) to head h's attention logits, with slopes on a geometric ladder ending at 1/256 and no learnable parameters. Inside the softmax that is an exponential decay kernel: 99% of neutral attention mass sits within 9 tokens for the steepest 8-head slope and 1,178 for the shallowest. A needle with a +8 content advantage is retrievable at 128 tokens by the four shallowest heads, at 1,024 only by the shallowest (18% mass), and at 4,096 by none. Mean attended distance saturates (255.5 tokens for m = 1/256) instead of growing with sequence length, which is why models trained at 1,024 extrapolate to 2,048.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> ALiBi slope schedule, biased attention head, horizon and needle measurements — NumPy only</li><li><b>Measured:</b> per-head horizons (99% mass within 9–1,178 tokens); needle retrieval vs distance; attended-distance saturation to L = 65,536</li><li><b>Stack:</b> Python, NumPy 1.26.4; no GPU or downloads</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/alibi-attention-linear-biases-length-extrapolation-from-scratch-measured-tutorial/cover.webp" alt="Attention weight versus distance behind the query for the eight ALiBi head slopes on a log scale: steep slopes decay within tens of tokens, the shallowest slope of 1/256 still carries weight past a thousand tokens"><figcaption>Zero-content attention kernels for the 8-head ALiBi slope schedule. Diagram by AI Frontier Post.</figcaption></figure>
+<div class="article-body">
+<p>Every transformer needs to know word order, and almost every design pays for it with vectors: learned position embeddings added to the token embeddings, sinusoidal tables, or rotary rotations applied to queries and keys. ALiBi — Attention with Linear Biases, from Press, Smith and Lewis (ICLR 2022) — pays with nothing. There is no position vector anywhere in the model. Instead, each attention head subtracts a fixed penalty from its scores, proportional to how far back a key sits. That is the entire mechanism, it has zero learnable parameters, and it was good enough to ship in BLOOM, MPT and Falcon-RW.</p>
+<p>Why learn it now, when RoPE dominates new architectures? Because ALiBi is the cleanest possible lens on a question every long-context design has to answer: what does position information <em>do</em> to attention as sequences grow past the training length? With ALiBi you can compute the answer exactly, in closed form, on a laptop — and the numbers explain both its famous length extrapolation and its hard ceiling on distant retrieval. This tutorial builds it from scratch in NumPy and measures four things: the slope schedule, each head's effective memory horizon, how far a content "needle" can be retrieved from, and why attended distance saturates as sequences grow.</p>
+
+<h2 id="what-you-need">What you'll need</h2>
+<ul>
+<li><b>Python 3 with NumPy</b> (we used NumPy 1.26.4). No GPU, no downloads, no model weights — every experiment is exact arithmetic on attention logits.</li>
+<li><b>Scaled dot-product attention</b> in your head: scores = QK<sup>T</sup>/√d, causal mask, softmax, multiply by V. ALiBi modifies exactly one of those steps.</li>
+<li><b>Twenty minutes.</b> The four code blocks form one script; run them in order and you reproduce every number in this article.</li>
+</ul>
+
+<h2 id="step-1">Step 1: The slope schedule — one fixed number per head</h2>
+<p>For a query at position <i>i</i> and a key at position <i>j</i> ≤ <i>i</i>, head <i>h</i> computes</p>
+<p style="text-align:center"><code>score(i, j) = q_i · k_j / sqrt(d) − m_h · (i − j)</code></p>
+<p>Two details matter. First, the bias is added <em>after</em> the 1/√d scaling, so a slope of 0.5 means half a logit per token of distance, in the same units the softmax sees. Second, the slope <i>m<sub>h</sub></i> is not learned and not per-layer: the same set of slopes is used in every layer, fixed before training starts. Press et al. tried making the slopes trainable; extrapolation got worse and training got about 3% slower, so the published recipe keeps them frozen.</p>
+<p>For <i>H</i> heads where <i>H</i> is a power of two, the slopes are the geometric sequence <i>m<sub>h</sub></i> = 2<sup>−8h/H</sup> for h = 1…H. Eight heads therefore get 1/2, 1/4, 1/8, …, 1/256 — a 128× spread from steepest to shallowest. When <i>H</i> is not a power of two, the authors' code (and Hugging Face's BLOOM implementation, which follows it) takes the slopes for the largest power of two below <i>H</i>, then fills the remaining heads with every other slope from the next power of two up. That is why a 12-head model's slope list looks unsorted: the four interpolated slopes are appended at the end.</p>
+<pre><code class="language-python">import math
+import numpy as np
+
+def alibi_slopes(n_heads):
+    """Fixed ALiBi slopes, Press et al. (2022) / BLOOM convention."""
+    def power_of_two(h):
+        start = 2.0 ** (-8.0 / h)
+        return [start ** (i + 1) for i in range(h)]
+    if math.log2(n_heads).is_integer():
+        return np.array(power_of_two(n_heads))
+    p = 2 ** math.floor(math.log2(n_heads))
+    return np.array(power_of_two(p) + power_of_two(2 * p)[0::2][: n_heads - p])
+
+print("8 heads :", alibi_slopes(8))
+print("12 heads:", np.round(alibi_slopes(12), 4))
+print("16 heads:", np.round(alibi_slopes(16), 4))</code></pre>
+<p>Expected output:</p>
+<pre><code>8 heads : [0.5        0.25       0.125      0.0625     0.03125    0.015625
+ 0.0078125  0.00390625]
+12 heads: [0.5     0.25    0.125   0.0625  0.0312  0.0156  0.0078  0.0039
+ 0.7071  0.3536  0.1768  0.0884]
+16 heads: [0.7071 0.5    0.3536 0.25   0.1768 0.125  0.0884 0.0625
+ 0.0442 0.0313 0.0221 0.0156 0.011  0.0078 0.0055 0.0039]</code></pre>
+<p>Notice what the schedule guarantees regardless of head count: the shallowest slope is always 2<sup>−8</sup> = 1/256, and adding heads densifies the ladder rather than extending it. A 32-head model starts at 2<sup>−0.25</sup> ≈ 0.84 and still ends at 1/256. The exponent 8 is the method's single hyperparameter, and the paper reports the results are not very sensitive to it — slopes in (0, 1), denser near zero, are what matter.</p>
+
+<h2 id="step-2">Step 2: Add the bias to a real attention head</h2>
+<p>The implementation is three lines inside an otherwise standard causal head. Build the distance matrix <i>i − j</i>, multiply by the slope, subtract:</p>
+<pre><code class="language-python">def alibi_attention(Q, K, V, slope):
+    """One causal head. Q,K,V: (L, d). Bias added AFTER 1/sqrt(d) scaling."""
+    L, d = Q.shape
+    scores = Q @ K.T / math.sqrt(d)
+    i = np.arange(L)[:, None]; j = np.arange(L)[None, :]
+    scores = scores - slope * np.maximum(i - j, 0)   # the whole method
+    scores = np.where(j <= i, scores, -1e30)          # causal mask
+    e = np.exp(scores - scores.max(axis=1, keepdims=True))
+    weights = e / e.sum(axis=1, keepdims=True)
+    return weights @ V, weights
+
+rng = np.random.default_rng(0)
+Q = rng.normal(size=(6, 8)); K = rng.normal(size=(6, 8)); V = np.eye(6)
+_, w = alibi_attention(Q, K, V, slope=0.5)
+print("last-row weights, m=0.5 :", np.round(w[-1], 3))
+_, w = alibi_attention(Q, K, V, slope=1/256)
+print("last-row weights, m=1/256:", np.round(w[-1], 3))</code></pre>
+<pre><code>last-row weights, m=0.5 : [0.003 0.01  0.08  0.068 0.047 0.791]
+last-row weights, m=1/256: [0.022 0.049 0.235 0.121 0.051 0.521]</code></pre>
+<p>Same queries, same keys, same content scores — only the slope changes. The steep head (m = 0.5) puts 79% of its mass on the current token and is nearly blind five steps back (0.3%). The shallow head (m = 1/256) still favours the present, because the content scores happen to, but keeps 2–24% on every earlier position. Neither head was told anything about absolute position; the bias depends only on distance, so the pair (i, j) and the pair (i + 1000, j + 1000) receive identical treatment. Hold onto that translation invariance — it is the whole extrapolation story in Step 5.</p>
+<p>One algebraic fact worth internalising before Step 3: because the bias sits <em>inside</em> the softmax, a linear penalty in logit space is an exponential decay in weight space. A key <i>d</i> tokens back has its unnormalised weight multiplied by exp(−m·d) relative to an identical key at distance zero. ALiBi is, head by head, a bank of exponential decay kernels with different half-lives — the cover chart plots exactly those kernels for the 8-head schedule.</p>
+
+<h2 id="step-3">Step 3: Measure each head's memory horizon</h2>
+<p>Set all content logits to zero and the attention distribution over distance is a pure geometric distribution, w(d) ∝ exp(−m·d). Its mean, and the distances containing 90% and 99% of the mass, are the head's effective horizon — how far back it can see before content even enters the argument:</p>
+<pre><code class="language-python">def horizon(m):
+    d = np.arange(200_000)
+    w = np.exp(-m * d); w /= w.sum()
+    cdf = np.cumsum(w)
+    return (d * w).sum(), np.searchsorted(cdf, 0.90), np.searchsorted(cdf, 0.99)
+
+for m in (0.5, 0.125, 1/32, 1/256):
+    mean, d90, d99 = horizon(m)
+    print(f"m={m:.5f}  mean distance {mean:6.1f}  90% within {d90:4d}  99% within {d99:4d}")</code></pre>
+<pre><code>m=0.50000  mean distance    1.5  90% within    4  99% within    9
+m=0.12500  mean distance    7.5  90% within   18  99% within   36
+m=0.03125  mean distance   31.5  90% within   73  99% within  147
+m=0.00391  mean distance  255.5  90% within  589  99% within  1178</code></pre>
+<p>Read that table as the architecture's built-in division of labour. The steepest head is a local syntax head whether it wants to be or not: 99% of its zero-content mass lies within 9 tokens. The shallowest head is the only one whose horizon reaches past a thousand tokens — and even it concentrates 90% of its mass within 589 tokens when content is neutral. Content can override these priors, but it has to pay the toll: to merely <em>tie</em> with the current token, a key 1,000 tokens back needs a content-logit advantage of m·1000, which is 500 for the steepest head, 125 at m = 1/8, and 3.9 for the shallowest. Attention logits of magnitude 500 do not occur in trained models. For most heads, distant retrieval is not unlikely — it is arithmetically foreclosed.</p>
+
+<h2 id="step-4">Step 4: The needle test — how far can content reach?</h2>
+<p>Make the toll concrete. Give one distant key a content advantage of +8 logits over every other key — a strong match, roughly e<sup>8</sup> ≈ 3,000× the unnormalised weight of a neutral key — and measure the attention mass it captures as a function of its distance, per head:</p>
+<pre><code class="language-python">def needle_mass(m, distance, advantage=8.0):
+    d = np.arange(distance + 1)
+    logits = -m * d
+    logits[distance] += advantage      # one distant key matches content
+    w = np.exp(logits - logits.max()); w /= w.sum()
+    return w[distance]
+
+for dist in (128, 1024, 4096):
+    print(f"needle at {dist:5d}:",
+          np.round([needle_mass(m, dist) for m in alibi_slopes(8)], 4))</code></pre>
+<pre><code>needle at   128: [0.     0.     0.     0.0571 0.6312 0.8785 0.931  0.9471]
+needle at  1024: [0.     0.     0.     0.     0.     0.     0.0077  0.1782]
+needle at  4096: [0.     0.     0.     0.     0.     0.     0.     0.0001]</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/alibi-attention-linear-biases-length-extrapolation-from-scratch-measured-tutorial/img3.webp" alt="Attention mass captured by a needle key with a plus-eight content-logit advantage versus its distance, for the eight ALiBi slopes: each head's retrieval collapses over roughly one octave of distance, the shallowest head surviving to about a thousand tokens"><figcaption>Needle retrieval by head slope, computed from the code in Step 4. Diagram by AI Frontier Post.</figcaption></figure>
+<p>At 128 tokens back, the four shallowest heads retrieve the needle comfortably (63–95% of mass) while the three steepest get exactly nothing. At 1,024 tokens, only the shallowest head retains anything (17.8%), and the second-shallowest is down to 0.8%. At 4,096 tokens, a +8 needle is invisible to every head in the layer. Even a +12 advantage — e<sup>12</sup> ≈ 163,000× — only lifts the shallowest head to 92% at 1,024 tokens and 0.01% at 4,096.</p>
+<p>This is the honest price of ALiBi, and you should state it plainly when evaluating it for a retrieval-heavy workload: the recency prior that makes extrapolation work also caps how far back any single head can fetch, unless the model learns to produce enormous content logits in its shallow heads. In practice ALiBi models do learn large query–key norms in exactly those heads, which is why BLOOM can still use its 2,048-token window — but the gradient has to fight the bias to get there, and the fight gets harder linearly with distance. RoPE, by contrast, imposes no monotone distance penalty at all; its long-range failure mode is different (unseen rotation angles), which is why context-extension methods like YaRN exist for RoPE and are unnecessary — and inapplicable — for ALiBi.</p>
+
+<h2 id="step-5">Step 5: Why it extrapolates — saturation, measured</h2>
+<p>Now the payoff. Train a model with learned absolute position embeddings on 1,024 tokens and position 1,025 has no embedding; the model is undefined there. Sinusoidal encodings are defined everywhere but produce dot-product patterns at long range that training never calibrated. ALiBi has neither problem, for a reason you can measure in ten lines: as sequence length <i>L</i> grows, the distribution of attended distances stops changing.</p>
+<pre><code class="language-python">def mean_distance(m, L):
+    d = np.arange(L)
+    w = np.exp(-m * d); w /= w.sum()
+    return (d * w).sum()
+
+for L in (64, 1024, 16384, 65536):
+    print(f"L={L:6d}  no bias {mean_distance(0.0, L):8.1f}   "
+          f"m=1/8 {mean_distance(0.125, L):5.1f}   "
+          f"m=1/256 {mean_distance(1/256, L):6.1f}")</code></pre>
+<pre><code>L=    64  no bias     31.5   m=1/8   7.5   m=1/256   30.2
+L=  1024  no bias    511.5   m=1/8   7.5   m=1/256   236.4
+L= 16384  no bias   8191.5   m=1/8   7.5   m=1/256   255.5
+L= 65536  no bias  32767.5   m=1/8   7.5   m=1/256   255.5</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/alibi-attention-linear-biases-length-extrapolation-from-scratch-measured-tutorial/img2.webp" alt="Mean attended distance versus sequence length on log-log axes: without a bias it grows linearly with length, while ALiBi heads saturate at fixed horizons of about 1.5, 7.5 and 255 tokens"><figcaption>Mean attended distance saturates under ALiBi while unbiased attention keeps spreading. Diagram by AI Frontier Post.</figcaption></figure>
+<p>Without a bias, zero-content attention is uniform, so mean attended distance grows as L/2 and attention entropy grows as log L — at test time the softmax is operating in a regime (far more keys, far flatter distributions) that training never produced. Under ALiBi, every head's distance distribution converges to its geometric limit: the m = 1/8 head attends 7.5 tokens back on average whether the sequence is 64 or 65,536 tokens long, and even the shallowest head saturates at 255.5. Entropy saturates with it (6.55 nats for m = 1/256, reached by L = 4,096 and flat thereafter, versus 11.09 nats and still climbing for unbiased attention at L = 65,536). A model evaluated at 4× its training length sees, per head, almost the same attention statistics it trained with. That is the mechanism behind the paper's headline result: a 1.3B-parameter model trained on length-1,024 sequences extrapolated to 2,048 with the same perplexity as a sinusoidal model trained at 2,048 — while training 11% faster and using 11% less memory, because there are no position embeddings to store or add and shorter sequences suffice.</p>
+<p>Note the asymmetry the saturation table exposes: extrapolation is "free" precisely because the model <em>cannot tell</em> that the sequence got longer. Everything beyond each head's horizon is exponentially suppressed, so lengthening the input mostly appends keys the heads were already ignoring. ALiBi extrapolates by being recency-bound; Step 4's needle ceiling and Step 5's saturation are the same fact viewed from two sides.</p>
+
+<h2 id="step-6">Step 6: Implementation pitfalls that bite in practice</h2>
+<p><b>Don't materialise the bias.</b> The bias is a rank-structured object — an outer product of slopes and distances — but written out as an H×L×L tensor it is enormous:</p>
+<pre><code class="language-python">for H, L in ((16, 2048), (32, 8192), (32, 32768)):
+    print(f"materialised bias H={H} L={L}: {H * L * L * 2 / 2**30:.2f} GiB in fp16")</code></pre>
+<pre><code>materialised bias H=16 L=2048: 0.12 GiB in fp16
+materialised bias H=32 L=8192: 4.00 GiB in fp16
+materialised bias H=32 L=32768: 64.00 GiB in fp16</code></pre>
+<p>Four gibibytes of bias at L = 8,192, sixty-four at 32k — before activations. Production implementations either broadcast the bias into the score computation or fold it into fused attention kernels (FlashAttention supports ALiBi as a built-in option precisely because the bias can be generated on the fly inside the tile loop, never stored). If your framework forces you to pass an explicit additive mask, you have already lost the memory advantage.</p>
+<p><b>The BLOOM sign flip is not a bug.</b> Read Hugging Face's BLOOM code and you will find the bias built as <i>+m·j</i> — positive, increasing with key position — which looks like it rewards distance. It doesn't: −m(i − j) = −m·i + m·j, and −m·i is constant across each query row, so softmax cancels it. The two forms are exactly equivalent under a causal mask, which you can verify numerically:</p>
+<pre><code class="language-python">S = rng.normal(size=(50, 50)); m = 0.125
+i = np.arange(50)[:, None]; j = np.arange(50)[None, :]
+def softmax_rows(x):
+    x = np.where(j <= i, x, -1e30)
+    e = np.exp(x - x.max(axis=1, keepdims=True))
+    return e / e.sum(axis=1, keepdims=True)
+print("sign-flip max diff:",
+      np.abs(softmax_rows(S - m * (i - j)) - softmax_rows(S + m * j)).max())</code></pre>
+<pre><code>sign-flip max diff: 1.1102230246251565e-16</code></pre>
+<p>Machine-epsilon agreement. The +m·j form is cheaper (a per-key vector, broadcast over queries) and is what you should implement in a KV-cache decoder, where each new query row needs only the cached key positions. But be careful copying it into a bidirectional encoder: without the causal mask the row-constant argument still holds per query, yet the intended bias there is −m·|i − j|, symmetric in distance, which the +m·j trick does not reproduce. ALiBi was designed for causal language modelling; encoder use needs the absolute-distance form.</p>
+<p><b>Padding and position ids.</b> Because the bias is a function of index distance, left-padding a batch silently changes every distance unless you compute positions from the attention mask (BLOOM's implementation has a dedicated pre-processing step for exactly this). The same applies to packed sequences and document-boundary resets: if position ids restart, distances must be computed from those ids, not from raw indices, or the model sees phantom recency across document boundaries.</p>
+<p><b>Precision floor.</b> A relative weight of exp(−m·d) falls below 10<sup>−4</sup> at d = 18 for m = 0.5, d = 74 for m = 1/8, and d = 2,358 for m = 1/256. In fp16 arithmetic those contributions are rounding noise; in bf16 they vanish sooner. This is harmless for the steep heads (they are local by design) but it means the shallow head's theoretical 1,178-token 99% horizon is partly a fiction in low precision unless scores are accumulated in fp32, as fused kernels do.</p>
+
+<h2 id="which-approach">Which approach should you use?</h2>
+<table>
+<thead><tr><th>Method</th><th>Position signal</th><th>Parameters</th><th>Length extrapolation</th><th>Distant retrieval</th></tr></thead>
+<tbody>
+<tr><td><b>ALiBi</b></td><td>Fixed −m·distance bias on scores</td><td>None</td><td>Built-in; statistics saturate</td><td>Capped by slope toll (Step 4)</td></tr>
+<tr><td><b>RoPE</b></td><td>Rotation of Q/K by position</td><td>None</td><td>Needs scaling tricks (NTK/YaRN)</td><td>No monotone penalty; best of the four</td></tr>
+<tr><td><b>Learned absolute</b></td><td>Embedding table added to tokens</td><td>L<sub>max</sub> × d</td><td>Undefined past L<sub>max</sub></td><td>Good inside trained length</td></tr>
+<tr><td><b>Sinusoidal</b></td><td>Fixed sin/cos added to tokens</td><td>None</td><td>Defined everywhere, poorly calibrated</td><td>Moderate</td></tr>
+</tbody>
+</table>
+<p>Choose ALiBi when you train at one length and must serve longer inputs without a context-extension project, when memory is tight, or when you want position handling with literally nothing to tune — small and mid-size models, streaming/recency-heavy workloads, and as a strong baseline before committing to RoPE. Choose RoPE when distant exact retrieval matters (code, long documents, needle-style tasks) and you can afford the extension engineering. What you should not do is bolt ALiBi onto a RoPE- or embedding-trained checkpoint at inference time and expect extrapolation: the bias changes every head's operating regime, and the model has to be trained with it to calibrate content-logit magnitudes against the toll.</p>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>ALiBi replaces position vectors with a single subtraction: score − m·distance, with m fixed per head on a geometric ladder ending at 1/256. Inside the softmax that subtraction is an exponential decay kernel, giving each head a measurable horizon — 99% of neutral mass within 9 tokens for the steepest 8-head slope, 1,178 for the shallowest. Because those horizons saturate as sequences grow, attention statistics at 65,536 tokens match those at 1,024, which is why a model trained short tests long. The same arithmetic caps retrieval: a +8 needle is invisible past ~1,024 tokens in every head but the shallowest, and past 4,096 in all of them. Simplicity, extrapolation and the retrieval ceiling are one mechanism — measure the horizons for your head count before you choose it, and you will know exactly which of the three you are buying.</p>
+
+<h2 id="faq">Frequently asked questions</h2>
+<h3>Does ALiBi have any learnable parameters?</h3>
+<p>No. The slopes are fixed by the geometric schedule 2<sup>−8h/H</sup> before training and shared across layers. Press et al. tried trainable slopes; extrapolation was weaker and training about 3% slower, so the standard recipe freezes them.</p>
+<h3>Why does BLOOM's code add +m·j instead of subtracting m·(i − j)?</h3>
+<p>Because −m(i − j) = m·j − m·i, and the −m·i term is constant across each query row, so softmax cancels it. The two forms agree to machine precision (1.1e-16 in our check) under a causal mask, and +m·j is cheaper to broadcast.</p>
+<h3>How far back can an ALiBi head actually retrieve?</h3>
+<p>It depends on the slope and the content-logit advantage. With a strong +8 advantage, the shallowest head of an 8-head model (m = 1/256) captures 95% of attention mass at 128 tokens back, 18% at 1,024, and effectively zero at 4,096. Steeper heads lose the needle far sooner.</p>
+<h3>Can I add ALiBi to a pretrained RoPE model to extend its context?</h3>
+<p>Not usefully. The bias changes every head's attention regime; content logits must be calibrated against the distance toll during training. ALiBi is a training-time architecture choice, unlike RoPE scaling methods that can be applied at inference.</p>
+
+<h2 id="sources">Sources</h2>
+<ul>
+<li><a href="https://arxiv.org/abs/2108.12409" rel="nofollow">Press, Smith &amp; Lewis, "Train Short, Test Long: Attention with Linear Biases Enables Input Length Extrapolation" (arXiv:2108.12409, ICLR 2022)</a> — slope schedule, trainable-slope ablation, 1.3B extrapolation result.</li>
+<li><a href="https://huggingface.co/bigscience/bloom" rel="nofollow">BigScience BLOOM model card (Hugging Face)</a> — ALiBi as positional encoding in a production 176B model.</li>
+</ul>
+<p>All measurements are from the code printed in this article (NumPy 1.26.4), run by the author for this tutorial. The needle and horizon experiments use zero or synthetic content logits; they measure the bias mechanism exactly, not any particular trained model's behaviour.</p>
+
+<h2 id="related">Related articles</h2>
+<div class="rel-grid">
+<a class="rel-card" href="/articles/rope-rotary-position-embedding-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Position is a rotation: build RoPE from scratch and prove attention only sees distance</h3><div class="meta">Priya Nair · December 14, 2026 · 11 min read</div></a>
+<a class="rel-card" href="/articles/yarn-ntk-by-parts-context-extension-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Stretch the window, keep the neighbours: build YaRN context extension from scratch and measure what position interpolation destroys</h3><div class="meta">Priya Nair · December 19, 2026 · 12 min read</div></a>
+<a class="rel-card" href="/articles/sliding-window-attention-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Sliding-window attention from scratch, measured: linear cost, rolling cache, and what the window forgets</h3><div class="meta">Sofia Almeida · December 23, 2026 · 11 min read</div></a>
+<a class="rel-card" href="/articles/flash-attention-online-softmax-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>FlashAttention is not an approximation: build online-softmax tiling from scratch and prove it exact</h3><div class="meta">Sofia Almeida · December 14, 2026 · 14 min read</div></a>
+</div>
+
+</div>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
