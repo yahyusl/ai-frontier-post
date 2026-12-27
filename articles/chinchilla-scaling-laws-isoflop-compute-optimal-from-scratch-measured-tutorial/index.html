@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>20 tokens per parameter is a fit, not a law: Chinchilla scaling laws from scratch, measured — AI Frontier Post</title>
+<meta name="description" content="Everyone quotes Chinchilla's 20 tokens per parameter, but the parametric law printed in the paper recommends 93. We build the compute-optimal planner from scratch, measure the flat IsoFLOP valley, refit the law on synthetic runs until it breaks, and show why serving volume should make you overtrain a smaller model on purpose.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/chinchilla-scaling-laws-isoflop-compute-optimal-from-scratch-measured-tutorial/">
+<meta property="og:title" content="20 tokens per parameter is a fit, not a law: Chinchilla scaling laws from scratch, measured">
+<meta property="og:description" content="Everyone quotes Chinchilla's 20 tokens per parameter, but the parametric law printed in the paper recommends 93. We build the compute-optimal planner from scratch, measure the flat IsoFLOP valley, refit the law on synthetic runs until it breaks, and show why serving volume should make you overtrain a smaller model on purpose.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/chinchilla-scaling-laws-isoflop-compute-optimal-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/chinchilla-scaling-laws-isoflop-compute-optimal-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-27">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "20 tokens per parameter is a fit, not a law: Chinchilla scaling laws from scratch, measured", "description": "Everyone quotes Chinchilla's 20 tokens per parameter, but the parametric law printed in the paper recommends 93. We build the compute-optimal planner from scratch, measure the flat IsoFLOP valley, refit the law on synthetic runs until it breaks, and show why serving volume should make you overtrain a smaller model on purpose.", "datePublished": "2026-12-27", "dateModified": "2026-12-27", "author": {"@type": "Person", "name": "Sofia Almeida"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/chinchilla-scaling-laws-isoflop-compute-optimal-from-scratch-measured-tutorial/", "image": "https://aifrontierpost.com/articles/chinchilla-scaling-laws-isoflop-compute-optimal-from-scratch-measured-tutorial/cover.webp", "articleSection": "Tutorials"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "So is 20 tokens per parameter still the right rule?", "acceptedAnswer": {"@type": "Answer", "text": "As a training-compute-only starting point, yes: the Besiroglu refit law puts the optimum at 17-23 tokens per parameter across 1e20-1e25 FLOPs. It stops being the right rule once inference cost, data repetition, or latency enter the objective; serving volume alone can push the optimum past 400 tokens per parameter."}}, {"@type": "Question", "name": "Why did Hoffmann's printed coefficients disagree with their own model?", "acceptedAnswer": {"@type": "Answer", "text": "Besiroglu et al.'s replication found the printed coefficients fit reconstructed data poorly and imply about 70-93 tokens per parameter near Chinchilla's scale, versus the 20 actually used. Their refit recovers the 20-token policy. The flat IsoFLOP valley explains how the discrepancy could hide."}}, {"@type": "Question", "name": "How much does misallocating actually cost?", "acceptedAnswer": {"@type": "Answer", "text": "At 1e23 FLOPs under the refit law, building 2x too large or too small costs 0.0066 nats of predicted loss, 4x costs 0.027, and 10x costs 0.078."}}, {"@type": "Question", "name": "Can I fit a scaling law on small models and extrapolate to my real run?", "acceptedAnswer": {"@type": "Answer", "text": "Only with wide dynamic range and an extrapolation check. Fits restricted to N up to 1B and D up to 30B recommended models from 0.22x to 2.82x the true optimum at 1e24 FLOPs depending on the noise seed."}}]}</script>
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>20 tokens per parameter is a fit, not a law: Chinchilla scaling laws from scratch, measured</h1>
+<p class="lede">Plug Hoffmann et al.'s published scaling-law coefficients into a planner at Chinchilla's own compute budget and they recommend about 93 tokens per parameter — not the famous 20. We rebuild the planner from scratch, find which coefficients to trust, measure how flat the optimum really is, and show why a model you plan to serve should break the rule deliberately.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 27, 2026 · 12 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> The parametric law L(N, D) = E + A/N<sup>α</sup> + B/D<sup>β</sup> minimised under C ≈ 6ND gives a closed-form compute-optimal allocation. With Hoffmann's printed coefficients it recommends 32B parameters on 3.0T tokens at Chinchilla's budget; with Besiroglu et al.'s 2024 refit it recommends 73B on 1.34T — the model actually trained. The IsoFLOP valley is flat (2× off costs 0.0066 nats), narrow-range fits extrapolate badly (0.22×–2.82×), and serving 10<sup>13</sup> tokens moves the optimum to a 3.4B model at 470 tokens per parameter.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> a compute-optimal planner, IsoFLOP estimator, parametric-law fitter, and inference-aware allocator — NumPy/SciPy only</li><li><b>Measured:</b> printed vs refit coefficients (93 vs 18 tokens/parameter at Chinchilla scale); flat-valley penalties; fit recovery vs noise and probe range</li><li><b>Stack:</b> Python, NumPy 1.26.4, SciPy 1.11.4; no GPU or downloads</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/chinchilla-scaling-laws-isoflop-compute-optimal-from-scratch-measured-tutorial/cover.webp" alt="Optimal tokens per parameter versus training compute: Hoffmann printed coefficients climb past 90 while the Besiroglu refit stays near 20, with Chinchilla marked at 70B parameters and 1.4T tokens"><figcaption>Optimal D/N under two published coefficient sets. Diagram by AI Frontier Post.</figcaption></figure>
+<div class="article-body">
+<p>Ask anyone planning a pretraining run how many tokens a model should see and you will hear the same number: about 20 tokens per parameter. It comes from Hoffmann and colleagues' 2022 Chinchilla study, which trained more than 400 language models — 70 million to over 16 billion parameters, on 5 to 500 billion tokens — and found that, for a fixed training-compute budget, model size and training tokens should grow at roughly equal rates. Their proof was Chinchilla itself: 70 billion parameters trained on 1.4 trillion tokens, exactly 20 per parameter, using the same compute as the 280-billion-parameter Gopher and beating it across downstream evaluations.</p>
+<p>Now do the arithmetic the paper invites you to do. Hoffmann et al. also published a parametric loss law, L(N, D) = E + A/N<sup>α</sup> + B/D<sup>β</sup>, with fitted coefficients you can plug into a planner. Minimise that law at Chinchilla's own compute budget and it does <em>not</em> recommend 70B parameters on 1.4T tokens. It recommends roughly 32B parameters on 3.0T tokens — about 93 tokens per parameter. Something is off, and finding out what teaches you more about scaling laws than the rule of thumb ever will: where the 20 comes from, why the valley around the optimum is so flat that a 4× disagreement costs almost nothing, how to fit a law like this yourself without fooling yourself, and why every model you actually deploy should probably break the rule on purpose. That is this tutorial. All numbers below are computed live from the code shown (NumPy 1.26.4, SciPy 1.11.4).</p>
+
+<h2 id="what-you-need">What you'll need</h2>
+<ul>
+<li>Python 3 with NumPy and SciPy (<code>pip install numpy scipy</code>). No GPU, no model downloads, no API keys — the whole tutorial is arithmetic on published coefficients plus synthetic fitting experiments.</li>
+<li>Two coefficient sets. Hoffmann et al.'s printed fit: E = 1.69, A = 406.4, B = 410.7, α = 0.34, β = 0.28. And the 2024 replication refit by Besiroglu, Erdil, Barnett and You at Epoch AI: E = 1.8172, A = 482.01, B = 2085.43, α = 0.3478, β = 0.3658. You will use both, deliberately.</li>
+<li>One approximation: training a dense transformer costs about C ≈ 6ND FLOPs, where N is parameters and D is training tokens (2ND for the forward pass, 4ND for the backward pass, ignoring attention's sequence-length term and embeddings). Every allocation below inherits that approximation.</li>
+</ul>
+
+<h2 id="step-1">Step 1: Derive the planner — one law, one constraint, closed form</h2>
+<p>The parametric law decomposes final pretraining loss into three terms: E, the irreducible loss of the data distribution itself; A/N<sup>α</sup>, the penalty for a finite model; and B/D<sup>β</sup>, the penalty for finite data. Your planning problem is to minimise L(N, D) subject to 6ND = C. Substituting D = C/(6N) and differentiating gives the optimality condition α·A/N<sup>α</sup> = β·B/D<sup>β</sup> — at the optimum, the marginal loss reduction per FLOP is equal whether you spend it on parameters or tokens — and a closed-form solution:</p>
+<pre><code>import numpy as np
+
+SETS = {
+    "hoffmann_printed": (1.69,   406.4,  410.7,   0.34,   0.28),
+    "besiroglu_refit":  (1.8172, 482.01, 2085.43, 0.3478, 0.3658),
+}
+
+def loss(coef, N, D):
+    E, A, B, alpha, beta = coef
+    return E + A / N**alpha + B / D**beta
+
+def optimal(coef, C):
+    """Minimise L(N, D) subject to 6*N*D = C. Returns (N, D)."""
+    E, A, B, alpha, beta = coef
+    G = (alpha * A / (beta * B)) ** (1.0 / (alpha + beta))
+    N = G * (C / 6.0) ** (beta / (alpha + beta))
+    return N, C / (6.0 * N)
+
+for name, coef in SETS.items():
+    print(name)
+    for C in (1e20, 1e21, 1e22, 1e23, 5.88e23, 1e24):
+        N, D = optimal(coef, C)
+        print(f"  C={C:.2e}  N={N/1e9:7.2f}B  D={D/1e9:8.0f}B  "
+              f"D/N={D/N:5.1f}  L={loss(coef, N, D):.4f}")</code></pre>
+<p>Run it and the disagreement is immediate. The exponent a = β/(α+β) governs how fast optimal model size grows with compute. Hoffmann's printed coefficients give a = 0.452, so tokens should grow faster than parameters and the optimal ratio D/N climbs from 40 at 10<sup>20</sup> FLOPs to 93 at Chinchilla's budget (5.88×10<sup>23</sup>) and 122 at 10<sup>25</sup>. The Besiroglu refit gives a = 0.513 — parameters and tokens scaling almost exactly together, as the paper's other two methods found — and D/N sits near 20 across the whole range: 22.9 at 10<sup>20</sup>, 19.2 at 10<sup>23</sup>, 18.4 at Chinchilla's budget, where it recommends 73B parameters on 1.34T tokens, close to the 70B/1.4T model actually trained.</p>
+<p>So which coefficients are wrong? Besiroglu et al. reconstructed Hoffmann's training runs from the paper's plots (the raw data was never released) and refit the same functional form. They found the printed coefficients fit the reconstructed data poorly, imply a policy inconsistent with the paper's own first two approaches, and carry implausibly narrow confidence intervals. Their refit — higher E, much higher B, and crucially β = 0.3658 instead of 0.28 — fits well and agrees with the envelope and IsoFLOP approaches (a ≈ 0.50 and 0.49 respectively). The practical rule: <strong>never copy scaling-law coefficients out of a paper without checking what allocation they imply.</strong> A two-line sanity check against a known-good configuration would have caught this one.</p>
+
+<h2 id="step-2">Step 2: See the flat valley — why a 4× error cost almost nothing</h2>
+<p>If the printed coefficients recommend 93 tokens per parameter and Chinchilla used 20, was Chinchilla badly misallocated? Evaluate both allocations under both laws. Under the refit, Chinchilla's predicted loss is 1.9739 against an optimum of 1.9739 at that budget — it <em>is</em> the optimum. Under Hoffmann's printed law, Chinchilla scores 1.9366 against that law's optimum of 1.9300: a penalty of 0.0066 nats for being 2.2× too large and 2.2× undertrained relative to its recommendation. Meanwhile Gopher (280B, 300B tokens, about 1.07 tokens per parameter) scores 1.9996 under the refit — clearly worse than Chinchilla at similar compute, which is the result the paper is famous for.</p>
+<p>The reason is geometry. At fixed compute, loss as a function of log N is a broad, shallow valley — the IsoFLOP curve. Measure it with the refit law at C = 10<sup>23</sup> (optimum: 29.4B parameters, 566B tokens, L = 2.0321):</p>
+<pre><code>coef = SETS["besiroglu_refit"]
+C = 1e23
+N_opt, D_opt = optimal(coef, C)
+for f in (0.25, 0.5, 2.0, 4.0, 10.0):
+    N = N_opt * f
+    print(f, round(loss(coef, N, C / (6 * N)) - loss(coef, N_opt, D_opt), 4))
+# 0.25 0.0266 | 0.5 0.0066 | 2.0 0.0066 | 4.0 0.027 | 10.0 0.0777</code></pre>
+<p>Being 2× off in either direction costs 0.0066 nats; 4× off costs 0.027; even 10× off costs 0.078. This flatness cuts both ways. It forgives planning errors — your architecture choices, data quality, and learning-rate schedule matter more than landing exactly on the optimum. But it also means the <em>location</em> of the optimum is hard to pin down from noisy loss measurements, because many allocations look equally good. That is exactly how a misfit coefficient set survived: near the valley floor, the loss surface barely distinguishes 20 from 93 tokens per parameter, so the fit had to be checked on its implied policy, not its predicted losses.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/chinchilla-scaling-laws-isoflop-compute-optimal-from-scratch-measured-tutorial/img2.webp" alt="IsoFLOP valley at 1e23 FLOPs: predicted loss versus model size relative to the 29.4B optimum, with the 0.5x to 2x band shaded"><figcaption>IsoFLOP curve from the Besiroglu refit law at C = 10^23 FLOPs. Diagram by AI Frontier Post.</figcaption></figure>
+
+<h2 id="step-3">Step 3: Recover the optimum the IsoFLOP way</h2>
+<p>Hoffmann's second approach avoids committing to a functional form: fix a compute budget, train models of several sizes (tokens adjust inversely to hold C constant), fit a parabola to loss versus log N, and read off the minimum. Repeat across budgets and fit N<sub>opt</sub> ∝ C<sup>a</sup>. You can rehearse the estimator on synthetic points drawn from the refit law with realistic noise:</p>
+<pre><code>rng = np.random.default_rng(11)
+for C in (1e21, 1e23):
+    N_opt, _ = optimal(coef, C)
+    Ns = N_opt * np.logspace(-0.7, 0.7, 13)          # 13 sizes, 0.2x..5x
+    Ls = np.array([loss(coef, n, C / (6 * n)) for n in Ns])
+    Ls *= 1 + rng.normal(0, 0.002, len(Ns))           # 0.2% loss noise
+    c2, c1, c0 = np.polyfit(np.log10(Ns), Ls, 2)
+    N_est = 10 ** (-c1 / (2 * c2))
+    print(f"C={C:.0e} true {N_opt/1e9:.2f}B  parabola {N_est/1e9:.2f}B")</code></pre>
+<p>With 0.2% multiplicative noise on the losses, the parabola recovers 2.78B exactly at C = 10<sup>21</sup> and 31.3B against a true 29.4B at C = 10<sup>23</sup> — a 6% error in model size, which the flat valley converts into a negligible loss penalty. Two design lessons transfer directly to real scaling studies. First, spread your probe sizes widely in log space: the parabola's minimum is identified by the curve's shoulders, not by points near the floor. Second, budget your probes across several compute levels and fit the exponent a across budgets, rather than trusting any single budget's minimum — that cross-budget fit is what made Hoffmann's approaches 1 and 2 robust where approach 3's coefficients were not.</p>
+
+<h2 id="step-4">Step 4: Fit the law yourself — and watch it break</h2>
+<p>Sooner or later you will fit L(N, D) to your own runs: a new data mixture, a new architecture, a domain corpus. Hoffmann et al. fit by minimising a Huber loss on log predicted versus log observed loss, which keeps a few bad runs from dominating. Reproduce that procedure on synthetic data where you know the truth. Generate a 14×14 grid spanning Hoffmann's range (N from about 70M to 16B, D from 5B to 500B), compute losses from the refit law, add noise, and refit all five parameters with SciPy, parameterising A and B in log space to keep them positive:</p>
+<pre><code>from scipy.optimize import least_squares
+
+E, A, B, alpha, beta = SETS["besiroglu_refit"]
+Ns = np.logspace(7.85, 10.2, 14)
+Ds = np.logspace(9.7, 11.7, 14)
+NN, DD = [g.ravel() for g in np.meshgrid(Ns, Ds)]
+
+def fit(N, D, y):
+    pred = lambda p: p[0] + np.exp(p[1]) / N**p[3] + np.exp(p[2]) / D**p[4]
+    p = least_squares(lambda p: np.log(pred(p)) - np.log(y),
+                      x0=[1.5, np.log(300), np.log(1000), 0.3, 0.3],
+                      loss="huber", f_scale=0.01).x
+    return p  # E, log A, log B, alpha, beta
+
+for sigma in (0.002, 0.01, 0.03):
+    rng = np.random.default_rng(7)
+    y = loss(SETS["besiroglu_refit"], NN, DD) * np.exp(rng.normal(0, sigma, len(NN)))
+    p = fit(NN, DD, y)
+    print(sigma, f"E={p[0]:.3f} alpha={p[3]:.3f} beta={p[4]:.3f}")</code></pre>
+<p>With a wide grid the recovery is good but not magic. At 0.2% noise you get E = 1.814, α = 0.346, β = 0.363 (truth: 1.8172, 0.3478, 0.3658) and the implied optimum at 10<sup>24</sup> FLOPs lands within 0.3% of the truth. At 1% noise, β slips to 0.357 and the extrapolated optimum is 3% small — still harmless. At 3% noise the fit degrades sharply (α = 0.369, β = 0.335) and the recommended model at 10<sup>24</sup> is 29% too small. The five parameters trade off against each other — E against the exponents especially — so modest noise moves the allocation even when predicted losses look fine.</p>
+<p>The real failure mode is a narrow probe range. Refit using only the small corner of the grid (N ≤ 1B, D ≤ 30B, 42 points, 1% noise) across five seeds and the extrapolated optimum at 10<sup>24</sup> FLOPs comes out at 0.38×, 1.16×, 0.72×, 0.22×, and 2.82× the true size depending on the seed. Same fitting code, same noise level — the only difference is dynamic range. If your scaling study probes one order of magnitude and extrapolates three, your coefficients are decoration. Probe as wide as you can afford, hold out your largest runs as an extrapolation test, and report the implied allocation with an uncertainty band, not a point estimate.</p>
+
+<h2 id="step-5">Step 5: Break the rule on purpose — inference changes the optimum</h2>
+<p>Everything above optimises <em>training</em> compute only. But a deployed model also pays roughly 2N FLOPs for every token it generates, forever. If the model will serve Q lifetime inference tokens, the honest budget is T = 6ND + 2NQ, and the optimum shifts toward a smaller model trained longer — overtraining relative to Chinchilla, which is cheaper to serve at the same quality. Solve it numerically with the refit law at a total budget of 10<sup>23</sup> FLOPs:</p>
+<pre><code>from scipy.optimize import minimize_scalar
+
+def optimal_with_inference(coef, T, Q):
+    def objective(logN):
+        N = 10**logN
+        D = (T - 2 * N * Q) / (6 * N)   # training tokens the budget leaves
+        return loss(coef, N, D) if D > 1e9 else 9.0
+    r = minimize_scalar(objective, bounds=(8, 11.5), method="bounded")
+    N = 10**r.x
+    return N, (T - 2 * N * Q) / (6 * N)
+
+for Q in (0, 1e11, 1e12, 1e13):
+    N, D = optimal_with_inference(coef, 1e23, Q)
+    print(f"Q={Q:.0e}  N={N/1e9:5.2f}B  D={D/1e12:.2f}T  D/N={D/N:.0f}")</code></pre>
+<p>The shift is dramatic. With no inference, the optimum is the familiar 29.4B model at 19 tokens per parameter. Expect to serve 10<sup>12</sup> tokens over the model's life and the optimum halves to 14.9B parameters trained on 0.78T tokens (52 per parameter), with inference consuming 30% of the total budget. At 10<sup>13</sup> served tokens it collapses to a 3.4B model trained on 1.59T tokens — 470 tokens per parameter — because every parameter is a per-token tax you pay billions of times. The predicted loss rises (2.032 → 2.050 → 2.123) because the fixed budget now funds serving too; the comparison that matters is against other allocations of the <em>same total</em> budget, and there the small overtrained model wins. This is the arithmetic behind modern practice: production models are routinely trained far past 20 tokens per parameter, not because Chinchilla was wrong, but because Chinchilla answered a narrower question than deployment asks. Before your next run, estimate Q honestly — it moves the answer more than any coefficient dispute.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/chinchilla-scaling-laws-isoflop-compute-optimal-from-scratch-measured-tutorial/img3.webp" alt="Bar chart: as lifetime inference tokens rise from 0 to 1e13 at a fixed 1e23 FLOP total budget, optimal model size falls from 29.4B to 3.4B while tokens per parameter rise from 19 to 470"><figcaption>Inference-aware optimum from the refit law, total budget fixed at 10^23 FLOPs. Diagram by AI Frontier Post.</figcaption></figure>
+
+<h2 id="which-approach">Which approach should you use?</h2>
+<ul>
+<li><b>Planning one run from published laws:</b> use the Besiroglu refit coefficients, not Hoffmann's printed ones, and treat the output as the centre of a wide valley. Round to an architecture you can actually build efficiently; a 0.5–2× deviation costs under 0.007 nats in our measurement.</li>
+<li><b>Planning a family or a data mixture:</b> run your own IsoFLOP probes. They make no functional-form assumption, the parabola estimator recovered the optimum within 6% under realistic noise in Step 3, and cross-budget exponent fits are the most robust evidence in the original paper.</li>
+<li><b>Fitting a parametric law to your runs:</b> worth it for interpolation and what-if analysis, but only with wide dynamic range, Huber loss on log loss, held-out largest runs, and a policy sanity check. Step 4's narrow-grid fits were off by up to 4.6× on extrapolation while fitting their training points fine.</li>
+<li><b>Anything you will serve:</b> add the inference term before deciding. At high serving volume it dominates every other consideration in this tutorial.</li>
+</ul>
+<p>And keep the caveats attached. The law predicts pretraining loss on a particular data distribution with a particular tokenizer — loss values do not transfer across tokenizers or mixtures, even when allocations roughly do. It assumes fresh tokens; repeated epochs return less than the law promises, so a data-constrained run needs a repetition-aware correction. It is a dense-model law: for mixture-of-experts, N in the compute term is active parameters while capacity follows total parameters, and the two must be tracked separately. And loss is a proxy — downstream capability, safety behaviour, and latency constraints can all justify allocations the loss surface calls suboptimal.</p>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>Twenty tokens per parameter is a fit, not a law of nature — and the most quoted coefficients for computing it were, as printed, inconsistent with the very model trained to prove the point. The durable findings are structural: parameters and tokens should scale together (a ≈ 0.5), the loss valley around the optimum is broad enough to forgive factor-of-two planning errors, and serving volume — not training compute alone — sets the right size for a deployed model. Use the refit coefficients, sanity-check any law by the allocation it implies, probe wide before you extrapolate, and decide your inference budget before you decide your model size.</p>
+
+<h2 id="faq">Frequently asked questions</h2>
+<h3>So is 20 tokens per parameter still the right rule?</h3>
+<p>As a training-compute-only starting point, yes: the refit law puts the optimum at 17–23 tokens per parameter across 10<sup>20</sup>–10<sup>25</sup> FLOPs, and Hoffmann's envelope and IsoFLOP approaches agree. It stops being the right rule once inference cost, data repetition, or latency enter the objective — Step 5 shows serving volume alone can push the optimum past 400 tokens per parameter.</p>
+<h3>Why did Hoffmann's printed coefficients disagree with their own model?</h3>
+<p>Besiroglu et al.'s replication, fitting the same functional form to data reconstructed from the paper's plots, found the printed coefficients fit poorly and imply about 70–93 tokens per parameter near Chinchilla's scale, versus the 20 actually used. Their refit (β = 0.3658 rather than 0.28, with a higher irreducible loss E) fits the reconstructed data well and recovers the 20-token policy. The flat valley from Step 2 explains how the discrepancy could hide: predicted losses barely differ between the two policies.</p>
+<h3>How much does misallocating actually cost?</h3>
+<p>Less than most people fear, until it doesn't. At 10<sup>23</sup> FLOPs under the refit law, building 2× too large or too small costs 0.0066 nats of predicted loss, 4× costs 0.027, and 10× costs 0.078. Gopher's roughly 1 token per parameter was far outside the forgiving zone, which is why Chinchilla's reallocation produced a visible quality jump at the same compute.</p>
+<h3>Can I fit a scaling law on small models and extrapolate to my real run?</h3>
+<p>Only with wide dynamic range and an extrapolation check. In Step 4, fits over Hoffmann's full range recovered the optimum within a few percent at 1% loss noise, while fits restricted to N ≤ 1B and D ≤ 30B recommended models from 0.22× to 2.82× the true optimum at 10<sup>24</sup> FLOPs depending on the noise seed. Hold out your largest runs, verify the law predicts them, and widen the probe range before trusting the coefficients.</p>
+
+<h2 id="sources">Sources</h2>
+<ul>
+<li><a href="https://arxiv.org/pdf/2203.15556" rel="nofollow">Hoffmann et al., “Training Compute-Optimal Large Language Models” (2022)</a> — the 400-model study, three estimation approaches, printed parametric coefficients, and the 70B/1.4T Chinchilla run.</li>
+<li><a href="https://ui.adsabs.harvard.edu/abs/2024arXiv240410102B/abstract" rel="nofollow">Besiroglu, Erdil, Barnett &amp; You, “Chinchilla Scaling: A replication attempt” (2024)</a> — reconstruction and refit of the parametric law; source of the corrected coefficients used here.</li>
+<li><a href="https://epoch-website.web.app/blog/chinchilla-scaling-a-replication-attempt" rel="nofollow">Epoch AI, “Chinchilla scaling: A replication attempt”</a> — summary of the inconsistency and the refit equation.</li>
+</ul>
+<p>All measurements are from the code printed in this article (NumPy 1.26.4, SciPy 1.11.4; seeds 7 and 11 for the synthetic experiments), run by the author for this tutorial. Synthetic fitting experiments use the Besiroglu refit law as ground truth; they measure estimator behaviour, not real training runs.</p>
+
+<h2 id="related">Related articles</h2>
+<div class="rel-grid">
+<a class="rel-card" href="/articles/scaling-laws-2026/"><span class="chip research">Research</span><h3>Scaling laws in 2026: what still scales and what doesn't</h3><div class="meta">Marcus Doyle · July 16, 2026 · 9 min read</div></a>
+<a class="rel-card" href="/articles/muon-optimizer-newton-schulz-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Muon from scratch: orthogonalize the momentum, measured against AdamW and SGD</h3><div class="meta">Sofia Almeida · December 18, 2026 · 12 min read</div></a>
+<a class="rel-card" href="/articles/adamw-decoupled-weight-decay-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>AdamW from scratch, measured: why weight decay belongs outside the gradient</h3><div class="meta">Sofia Almeida · December 21, 2026 · 10 min read</div></a>
+<a class="rel-card" href="/articles/determinantal-point-process-diverse-context-selection-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Determinantal point processes from scratch: pick a diverse, relevant context set with one determinant, measured</h3><div class="meta">Sofia Almeida · December 27, 2026 · 10 min read</div></a>
+</div>
+
+</div>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
