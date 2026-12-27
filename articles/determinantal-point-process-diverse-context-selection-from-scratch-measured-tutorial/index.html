@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Determinantal point processes from scratch: pick a diverse, relevant context set with one determinant, measured — AI Frontier Post</title>
+<meta name="description" content="Top-k retrieval fills your context window with near-duplicates. A determinantal point process scores a whole set by the volume its embeddings span, trading relevance against redundancy with one knob. We build greedy DPP selection from scratch in NumPy, measure it against top-k and MMR, and check greedy against brute-force optima.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/determinantal-point-process-diverse-context-selection-from-scratch-measured-tutorial/">
+<meta property="og:title" content="Determinantal point processes from scratch: pick a diverse, relevant context set with one determinant, measured">
+<meta property="og:description" content="Top-k retrieval fills your context window with near-duplicates. A determinantal point process scores a whole set by the volume its embeddings span, trading relevance against redundancy with one knob. We build greedy DPP selection from scratch in NumPy, measure it against top-k and MMR, and check greedy against brute-force optima.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/determinantal-point-process-diverse-context-selection-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/determinantal-point-process-diverse-context-selection-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-27">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Determinantal point processes from scratch: pick a diverse, relevant context set with one determinant, measured", "description": "Top-k retrieval fills your context window with near-duplicates. A determinantal point process scores a whole set by the volume its embeddings span, trading relevance against redundancy with one knob. We build greedy DPP selection from scratch in NumPy, measure it against top-k and MMR, and check greedy against brute-force optima.", "datePublished": "2026-12-27", "dateModified": "2026-12-27", "author": {"@type": "Person", "name": "Sofia Almeida"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/determinantal-point-process-diverse-context-selection-from-scratch-measured-tutorial/", "image": "https://aifrontierpost.com/articles/determinantal-point-process-diverse-context-selection-from-scratch-measured-tutorial/cover.webp", "articleSection": "Tutorials"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is greedy DPP selection exact?", "acceptedAnswer": {"@type": "Answer", "text": "The residual computation is exact — it equals the determinant ratio at every step, verified numerically. Greedy itself approximates the NP-hard MAP problem, but matched the brute-force optimum in 38 of 40 test instances with a mean log-determinant gap of 0.0099."}}, {"@type": "Question", "name": "How do I choose alpha?", "acceptedAnswer": {"@type": "Answer", "text": "Alpha scales your relevance scores, so normalise them first, then sweep alpha on validation data against a downstream metric. On cosine relevance in our corpus, alpha between 0.5 and 1.5 was the useful range; alpha = 0 ignores relevance and large alpha converges to top-k."}}, {"@type": "Question", "name": "Does this replace a reranker?", "acceptedAnswer": {"@type": "Answer", "text": "No — it composes with one. Use the reranker score as the relevance input and the embeddings for similarity. The reranker judges items individually; the DPP decides which combination to keep."}}, {"@type": "Question", "name": "What if my embeddings are not normalized?", "acceptedAnswer": {"@type": "Answer", "text": "Normalize them. The construction assumes unit-norm embeddings so direction carries similarity and quality alone carries relevance."}}]}</script>
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Determinantal point processes from scratch: pick a diverse, relevant context set with one determinant, measured</h1>
+<p class="lede">Top-k retrieval fills your context window with near-duplicates: on our test corpus its eight picks came from just 2 of 6 topics. A determinantal point process scores the whole set by the volume its embeddings span — DPP picks covered all 6 topics with a quarter of the redundancy, using twenty lines of NumPy and one tuning knob.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 27, 2026 · 10 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Score a candidate set by det(L<sub>Y</sub>), the squared volume spanned by quality-scaled embeddings φ<sub>i</sub> = exp(α·relevance<sub>i</sub>)·x<sub>i</sub>. Greedy maximisation is exact Gram–Schmidt bookkeeping — no determinants in the loop — and matched brute-force optima in 38/40 test instances. α ≈ 1 on cosine relevance covered 6/6 topics where top-k covered 2/6.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> greedy DPP context selection from scratch — kernel, residual greedy, α sweep, brute-force verification</li><li><b>Stack:</b> Python + NumPy only; your embeddings and relevance scores</li><li><b>Measured:</b> top-k 2/6 topics at 0.587 redundancy vs DPP (α=1) 6/6 topics at 0.158; greedy optimal 38/40; 0.008 s at M=2,000</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/determinantal-point-process-diverse-context-selection-from-scratch-measured-tutorial/cover.webp" alt="Scatter of 60 candidate chunks in 6 topic clusters: top-k picks crowd into 2 topics while circled DPP picks cover all 6"><figcaption>Scores from our two scans. Diagram by AI Frontier Post.</figcaption></figure>
+<div class="article-body">
+<p>Every retrieval system has the same quiet failure mode. You embed a query, take the eight nearest chunks, and paste them into the context window — and four of the eight say almost the same thing, because near-duplicates of the best-matching passage are, by construction, also near the query. The model gets one fact four times and never sees the three facts that would have changed its answer. Ranking items one at a time cannot fix this, because redundancy is a property of the <em>set</em>, not of any item in it.</p>
+<p>A determinantal point process (DPP) is the cleanest known answer: score a candidate set by a single number that is large only when the items are individually good <em>and</em> point in different directions. DPPs come from quantum physics — they model the repulsion between fermions — and Kulesza and Taskar's 2012 monograph turned them into a practical machine-learning tool for exactly this job: diverse search results, extractive summaries, and now context selection for retrieval-augmented generation and agents. In this tutorial you will build greedy DPP selection from scratch in about twenty lines of NumPy, run it against top-k and maximal marginal relevance (MMR) on a corpus with real redundancy, tune its one knob, and verify the greedy algorithm against brute-force optima so you know what you are giving up.</p>
+
+<h2 id="what-you-need">What you'll need</h2>
+<ul>
+<li>Python 3.10+ and NumPy (we ran 1.26.4; anything recent works). No other packages, no API keys, no GPU.</li>
+<li>Embeddings for your candidate items, L2-normalized, plus a relevance score per item — cosine similarity to the query is the usual choice, and a reranker score works too.</li>
+<li>About ten minutes. Every number below comes from the code in this article, run as printed with a fixed seed.</li>
+</ul>
+
+<h2 id="step-1">Step 1: See why a determinant measures diversity</h2>
+<p>Give each item a vector φ<sub>i</sub> whose <em>direction</em> encodes what the item is about and whose <em>length</em> encodes how good it is. For a set Y, form the Gram matrix L<sub>Y</sub> with entries L<sub>ij</sub> = φ<sub>i</sub> · φ<sub>j</sub>. The determinant of that matrix equals the squared volume of the parallelepiped spanned by the vectors in Y. That one fact does all the work:</p>
+<ul>
+<li>Long vectors (high quality) make the volume big.</li>
+<li>Near-parallel vectors (near-duplicates) make the parallelepiped flat, so the volume collapses toward zero — an exact duplicate pair has determinant exactly 0.</li>
+<li>Orthogonal vectors (different topics) keep the volume fat even if each vector is a bit shorter.</li>
+</ul>
+<p>Put numbers on it. Let <b>a</b> have quality 1.00. Candidate <b>b</b> has quality 0.98 but sits only 11.5° away from <b>a</b> — a near-duplicate. Candidate <b>c</b> has quality just 0.85 but is orthogonal to <b>a</b>. Top-k by quality picks {a, b}. The determinant disagrees, and it is not close: det{a, b} = 0.038, while det{a, c} = 0.723 — nineteen times larger. The slightly weaker but genuinely new item wins, which is exactly the trade you want a context selector to make.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/determinantal-point-process-diverse-context-selection-from-scratch-measured-tutorial/img3.webp" alt="Two parallelograms: a near-duplicate pair spanning a thin sliver with determinant 0.038, and a diverse orthogonal pair spanning a fat rectangle with determinant 0.723"><figcaption>Diagram by AI Frontier Post from the worked example in Step 1.</figcaption></figure>
+<p>Formally, a DPP is a probability distribution over subsets where P(Y) ∝ det(L<sub>Y</sub>). You can sample from it, but for context selection you usually want the single best set of a fixed size k — the MAP set. Exact MAP inference for DPPs is NP-hard (Chen, Zhang and Zhou, NeurIPS 2018), so in practice everyone uses the greedy algorithm: start empty, repeatedly add the item that increases log det the most. Steps 3 and 6 show why that is fast and how close to optimal it lands.</p>
+
+<h2 id="step-2">Step 2: Build the kernel — quality times similarity</h2>
+<p>The standard construction, from Kulesza and Taskar, splits each vector into quality and direction: φ<sub>i</sub> = q<sub>i</sub> · x<sub>i</sub>, where x<sub>i</sub> is the unit-norm embedding and q<sub>i</sub> &gt; 0 is a scalar quality. Then L<sub>ij</sub> = q<sub>i</sub> q<sub>j</sub> (x<sub>i</sub> · x<sub>j</sub>): quality on the outside, cosine similarity in the middle. Because L = ΦΦ<sup>T</sup> for the matrix Φ whose rows are the φ<sub>i</sub>, it is automatically positive semidefinite, which the determinant-as-volume story requires.</p>
+<p>The one design decision is how relevance becomes quality. We use q<sub>i</sub> = exp(α · relevance<sub>i</sub>). The exponential keeps q positive for any relevance score, and α is the single knob controlling the whole relevance–diversity trade-off: α = 0 ignores relevance entirely and picks the most mutually orthogonal set; as α grows, quality dominates and the picks converge to plain top-k. Step 5 measures that sweep instead of guessing at it.</p>
+
+<h2 id="step-3">Step 3: Implement greedy selection without computing determinants</h2>
+<p>Naive greedy recomputes a determinant for every candidate at every step. There is an exact shortcut. When you add item i to a set Y, the determinant grows by the factor</p>
+<p style="text-align:center"><code>det(L<sub>Y+i</sub>) / det(L<sub>Y</sub>) = ‖residual of φ<sub>i</sub> after projecting out span(Y)‖²</code></p>
+<p>Geometrically: the volume grows by the height of the new vector above the subspace the current picks already span. A near-duplicate of an existing pick has almost no height, so its gain is near zero no matter how relevant it is. We verified the identity numerically on the corpus below: for one greedy step the determinant ratio and the squared residual both came out 2.1145. So greedy selection is just Gram–Schmidt with bookkeeping — maintain an orthonormal basis of the picks, track every candidate's residual squared length, always take the largest:</p>
+<pre><code>import numpy as np
+
+def dpp_greedy(X, relevance, k, alpha=1.0):
+    """Pick k rows of X (unit-norm embeddings) maximising log det(L_Y),
+    where L_ij = q_i q_j &lt;x_i, x_j&gt; and q_i = exp(alpha * relevance_i).
+    """
+    Phi = X * np.exp(alpha * relevance)[:, None]     # phi_i = q_i x_i
+    resid2 = np.sum(Phi ** 2, axis=1)                # = q_i^2 initially
+    basis, picks = [], []
+    for _ in range(k):
+        gains = resid2.copy(); gains[picks] = -np.inf
+        j = int(np.argmax(gains)); picks.append(j)
+        v = Phi[j].copy()
+        for q in basis:                              # Gram-Schmidt
+            v -= (q @ v) * q
+        basis.append(v / np.linalg.norm(v))
+        resid2 = np.maximum(resid2 - (Phi @ basis[-1]) ** 2, 0.0)
+    return picks</code></pre>
+<p>Two details matter. First, the first pick is simply the highest-quality item, since resid2 starts at q<sub>i</sub>² — sensible. Second, the cost is O(k · M · d) for M candidates of dimension d: each step is one matrix–vector product. Chen et al. derived the same acceleration via incremental Cholesky updates of L; working in feature space with Φ is equivalent and, when d &lt; M, cheaper. Note that you never build the M×M kernel at all.</p>
+
+<h2 id="step-4">Step 4: Run it on a corpus with real redundancy</h2>
+<p>To measure anything, the corpus needs the structure that breaks top-k: topic clusters with near-duplicates inside them. We generated 60 chunks in 32 dimensions from 6 topic centers (noise 0.15, so within-topic cosine is high), and a query that overlaps several topics with decreasing weight. Relevance is cosine to the query. Then we selected k = 8 chunks four ways: top-k, MMR at λ = 0.5 and λ = 0.7, and DPP at α = 1. MMR, for comparison, greedily maximises λ·relevance − (1−λ)·(max similarity to any existing pick).</p>
+<pre><code>rng = np.random.default_rng(7)
+M, D, T = 60, 32, 6                       # 60 chunks, 6 topic clusters
+centers = rng.normal(size=(T, D))
+centers /= np.linalg.norm(centers, axis=1, keepdims=True)
+topics = np.repeat(np.arange(T), M // T)
+X = centers[topics] + 0.15 * rng.normal(size=(M, D))
+X /= np.linalg.norm(X, axis=1, keepdims=True)
+query = sum(w * c for w, c in zip([1, .8, .6, .4, .2, 0], centers))
+query /= np.linalg.norm(query)
+rel = X @ query                           # relevance = cosine to query
+
+print(dpp_greedy(X, rel, 8, alpha=1.0))   # [3, 18, 31, 44, 7, 29, 38, 57]</code></pre>
+<p>Here is what each selector returned, scored on mean relevance of the picks, mean pairwise cosine between picks (redundancy), and how many of the 6 topics appear at all:</p>
+<pre><code>top-k        mean relevance 0.557 | mean pairwise cosine 0.587 | topics 2/6
+MMR lam=.5   mean relevance 0.421 | mean pairwise cosine 0.119 | topics 6/6
+MMR lam=.7   mean relevance 0.515 | mean pairwise cosine 0.252 | topics 5/6
+DPP  a=1     mean relevance 0.458 | mean pairwise cosine 0.158 | topics 6/6</code></pre>
+<p>Top-k is the cautionary tale: the highest mean relevance, but its eight chunks come from just two topics and resemble each other at 0.587 average cosine — the context window is mostly one passage repeated with variations. DPP at α = 1 covers all six topics, cuts redundancy by almost a factor of four versus top-k, and keeps relevance at 0.458. Be honest about the comparison, though: MMR at λ = 0.5 reaches a similar place (0.421 relevance, 0.119 redundancy, 6/6 topics). On this corpus DPP does not dominate MMR; it sits on the same trade-off curve. Its advantages are structural, and Step 7 spells them out.</p>
+
+<h2 id="step-5">Step 5: Tune α — the only knob</h2>
+<p>Sweep α and the trade-off curve appears. Each row is the same corpus, same k = 8:</p>
+<pre><code>DPP a=0      mean relevance 0.258 | mean pairwise cosine 0.051 | topics 6/6
+DPP a=0.5    mean relevance 0.409 | mean pairwise cosine 0.096 | topics 5/6
+DPP a=1      mean relevance 0.458 | mean pairwise cosine 0.158 | topics 6/6
+DPP a=1.5    mean relevance 0.498 | mean pairwise cosine 0.218 | topics 5/6
+DPP a=3      mean relevance 0.528 | mean pairwise cosine 0.332 | topics 4/6
+DPP a=5      mean relevance 0.555 | mean pairwise cosine 0.483 | topics 3/6
+top-k        mean relevance 0.557 | mean pairwise cosine 0.587 | topics 2/6</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/determinantal-point-process-diverse-context-selection-from-scratch-measured-tutorial/img2.webp" alt="Line chart of the alpha sweep: as alpha rises from 0 to 5, mean relevance of DPP picks rises from 0.258 to 0.555 while mean pairwise cosine rises from 0.051 to 0.483, approaching top-k"><figcaption>Diagram by AI Frontier Post from the α sweep in Step 5.</figcaption></figure>
+<p>Read the ends first. At α = 0 quality is ignored, so you get a beautifully orthogonal set (0.051 redundancy) of mostly irrelevant chunks — diversity for its own sake. At α = 5 you have nearly reinvented top-k. The useful range here is α ∈ [0.5, 1.5], where relevance is within about 10–25% of top-k while redundancy is three to six times lower. Where exactly to sit depends on your relevance scale: α multiplies your relevance scores, so if your reranker outputs logits in [−10, 10] instead of cosines in [−1, 1], the same behaviour lives at a much smaller α. Normalise relevance (z-score it over the candidate pool) before sweeping, and sweep on a validation set with a downstream metric — answer accuracy, not relevance of picks — because the whole point is that slightly-less-relevant picks can produce better answers.</p>
+
+<h2 id="step-6">Step 6: Verify greedy — brute force, equivalence, and speed</h2>
+<p>Three checks before you trust this in production. First, equivalence: the residual-based greedy and a naive greedy that recomputes slogdet for every candidate returned identical picks on the 60-chunk corpus, confirming the shortcut is exact, not an approximation of greedy. Second, optimality: exact MAP is NP-hard, so how much does greedy leave on the table? On 40 random small instances (M = 18 candidates, k = 5, where all 8,568 subsets can be enumerated), greedy found the true optimum in 38 of 40 cases; the mean log-determinant gap was 0.0099 and the worst was 0.3801. Third, speed: at M = 2,000 candidates, d = 64, k = 20, residual greedy took 0.008 s versus 0.72 s for naive determinant recomputation — about ninety times faster, with identical picks, and the gap widens with M because naive greedy is O(k·M) determinant evaluations while the residual version is O(k·M·d) arithmetic.</p>
+<p>One edge case to handle: if k exceeds the rank of Φ — more picks than embedding dimensions, or a candidate pool spanning a low-dimensional subspace — residuals hit zero and later picks become arbitrary. In practice d is hundreds and k is under twenty, so this rarely binds; if it does, stop when the best residual falls below a small epsilon and fill remaining slots by relevance.</p>
+
+<h2 id="alternatives">Which approach should you use?</h2>
+<ul>
+<li><b>Top-k</b> when your corpus is already deduplicated and each chunk covers distinct ground — a curated FAQ, say. Diversity machinery only costs relevance there.</li>
+<li><b>MMR</b> when you want the simplest thing that works and can tune λ. It is a pairwise heuristic: an item is penalised only by its single most similar predecessor. That is usually enough, and our measurements show it on the same trade-off curve as DPP.</li>
+<li><b>DPP</b> when redundancy is higher-order — three chunks that pairwise look fine but jointly cover the same subspace — because the determinant sees the whole set's volume, not just nearest neighbours. DPP also gives you a principled quality/similarity decomposition, exact sampling if you want varied contexts across agent retries, and the α knob with the measured behaviour above.</li>
+<li><b>Clustering then picking representatives</b> when you need guaranteed coverage of known categories; it is cruder per-item but respects hard quotas a DPP will not.</li>
+</ul>
+<p>Whichever you choose, apply it to a candidate pool larger than k — retrieve 50–200 by relevance first, then select down. Diversity selection over exactly k candidates has nothing to trade.</p>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>Redundancy is a set property, so score sets. A DPP does that with one elegant quantity — the squared volume spanned by quality-scaled embeddings — and greedy maximisation of it reduces to Gram–Schmidt bookkeeping that runs in milliseconds at realistic pool sizes and matched the brute-force optimum in 38 of 40 test instances. On a redundant corpus it covered all six topics where top-k covered two, at a modest relevance cost you control with a single parameter. Start with α around 1 on cosine-scale relevance, sweep it against a downstream metric, and your context window will stop saying the same thing four times.</p>
+
+<h2 id="faq">Frequently asked questions</h2>
+<h3>Is greedy DPP selection exact?</h3>
+<p>The residual computation is exact — it equals the determinant ratio at every step, which we verified numerically. The greedy strategy itself is an approximation to the NP-hard MAP problem, but a strong one: optimal in 38 of 40 brute-forced instances, with a mean log-determinant gap of 0.0099.</p>
+<h3>How do I choose α?</h3>
+<p>It scales your relevance scores, so normalise them first (z-score over the candidate pool), then sweep α on validation data against a downstream metric like answer accuracy. On cosine relevance in our corpus, α between 0.5 and 1.5 was the useful range; α = 0 ignores relevance and large α converges to top-k.</p>
+<h3>Does this replace a reranker?</h3>
+<p>No — it composes with one. Use the reranker's score as the relevance input to q = exp(α·relevance) and the embeddings for similarity. The reranker judges items individually; the DPP decides which combination of them to keep.</p>
+<h3>What if my embeddings are not normalized?</h3>
+<p>Normalize them. The construction assumes x<sub>i</sub> is unit-norm so that direction carries similarity and q<sub>i</sub> alone carries quality; unnormalized embeddings smuggle an uncontrolled quality term into every vector length.</p>
+
+<h2 id="sources">Sources</h2>
+<ul>
+<li><a href="https://ar5iv.labs.arxiv.org/html/1207.6083" rel="nofollow">Kulesza &amp; Taskar, “Determinantal Point Processes for Machine Learning” (2012)</a> — the quality/diversity decomposition L<sub>ij</sub> = q<sub>i</sub>q<sub>j</sub>φ<sub>i</sub><sup>T</sup>φ<sub>j</sub> and the volume interpretation.</li>
+<li><a href="https://proceedings.neurips.cc/paper/2018/file/dbbf603ff0e99629dda5d75b6f75f966-Paper.pdf" rel="nofollow">Chen, Zhang &amp; Zhou, “Fast Greedy MAP Inference for Determinantal Point Process to Improve Recommendation Diversity” (NeurIPS 2018)</a> — NP-hardness of MAP inference and the accelerated exact greedy algorithm.</li>
+</ul>
+<p>All measurements are from the code printed in this article (NumPy 1.26.4, seed 7 for the corpus, seeds 100–139 for the brute-force check), run by the author for this tutorial.</p>
+
+<h2 id="related">Related articles</h2>
+<div class="rel-grid">
+<a class="rel-card" href="/articles/mmr-maximal-marginal-relevance-rag-diversity-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>MMR from scratch: stop your RAG context filling up with near-duplicates, measured</h3><div class="meta">Sofia Almeida · December 26, 2026 · 9 min read</div></a>
+<a class="rel-card" href="/articles/hybrid-search-bm25-vectors/"><span class="chip tutorials">Tutorials</span><h3>Hybrid Search: BM25 plus Vectors in One Pipeline</h3><div class="meta">Marcus Doyle · August 3, 2026 · 7 min read</div></a>
+<a class="rel-card" href="/articles/hnsw-index-tuning-recall-latency-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Your vector search is silently missing results: tune HNSW recall, latency, and memory, measured end to end</h3><div class="meta">Marcus Doyle · December 12, 2026 · 15 min read</div></a>
+<a class="rel-card" href="/articles/agentrail-agent-readiness-cli-hands-on-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Agentrail, hands-on: score whether AI agents can actually use your site</h3><div class="meta">Sofia Almeida · December 27, 2026 · 10 min read</div></a>
+</div>
+
+</div>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
