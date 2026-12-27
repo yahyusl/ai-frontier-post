@@ -204,6 +204,9 @@ FC_ORGS = {
     "GPT-6.2 Astra": "OpenAI",
     "GPT-6.2 Sol": "OpenAI",
     "SWE-2.1": "Cognition",
+    "Claude Opus 5.6": "Anthropic",
+    "Claude Sonnet 5.6": "Anthropic",
+    "GPT-6.3 Astra": "OpenAI",
 }
 
 
@@ -240,31 +243,51 @@ AB_ORGS = {
     "GPT-6 Astra": "OpenAI",
     "GPT-6.2 Astra": "OpenAI",
     "Gemini 4 Hydrogen": "Google",
+    "Claude Opus 5.6": "Anthropic",
+    "Claude Sonnet 5.6": "Anthropic",
+    "GPT-6.3 Astra": "OpenAI",
+    "Gemini Helium": "Google",
+    "Kimi K3.1 Pro": "Moonshot AI",
+    "GPT-6.1 Terra": "OpenAI",
+    "GPT-6.1 Sol": "OpenAI",
+    "GPT-6 Sol": "OpenAI",
+    "GPT-6 Luna": "OpenAI",
+    "Gemini 3.8 Flash": "Google",
+    "DeepSeek V4.1 Flash": "DeepSeek",
+    "Claude Opus 5": "Anthropic",
+    "Claude Fable 5.1": "Anthropic",
+    "Claude Fable 5.0": "Anthropic",
+    "Claude Opus 4.7": "Anthropic",
+    "GPT-5.6 Sol": "OpenAI",
+    "GPT-5.6 Terra": "OpenAI",
+    "GPT-5.6 Luna": "OpenAI",
+    "GPT-5.5": "OpenAI",
+    "GPT-5.4": "OpenAI",
 }
 
 
 def fetch_automationbench():
+    # Zapier redesigned the board for AutomationBench 1.5 (100 tasks x 5
+    # trials; headline metric pass^5 = all five trials pass). The filter
+    # sidebar carries each model's best pass^5; the table rows agree.
+    # Scores are NOT comparable to the 1.0 board.
     html = http_get("https://zapier.com/benchmarks").decode("utf-8", "replace")
     best = {}
-    n_runs = 0
-    for block in re.findall(r'<div class="abp-row"[^>]*>(.*?)</div>\s*</div>', html, re.S):
-        txt = re.sub(r"<[^>]+>", " ", block)
-        txt = re.sub(r"\s+", " ", txt).strip()
-        # Run rows start with a rank number; category rows ("Sales ...") don't.
-        m = re.match(r"(\d+)\s+(.+?)\s+\((?:[^)]*,\s*)?(High|Medium|Max|XHigh|Low)\)\s+([0-9.]+)%", txt)
-        if not m:
-            continue
-        n_runs += 1
-        name, score = m.group(2).strip(), round(float(m.group(4)), 1)
+    for name, score in re.findall(
+        r'ab5-filter-name">([^<]+)</span><span class="ab5-filter-best">([0-9.]+)%<',
+        html,
+    ):
+        name = name.strip()
         org = AB_ORGS.get(name)
         if org is None:
             raise RuntimeError(f"AutomationBench: unknown org for model '{name}' — update AB_ORGS")
+        score = round(float(score), 1)
         if name not in best or score > best[name][1]:
             best[name] = (org, score)
     rows = sorted(best.items(), key=lambda kv: -kv[1][1])
-    if n_runs < 6 or len(rows) < 3:
-        raise RuntimeError(f"AutomationBench live board yielded only {n_runs} runs / {len(rows)} models")
-    return [(m, o, s) for m, (o, s) in rows[:10]]
+    if len(rows) < 10:
+        raise RuntimeError(f"AutomationBench live board yielded only {len(rows)} models")
+    return [(m, o, sc) for m, (o, sc) in rows[:10]]
 
 
 FETCHERS = {
