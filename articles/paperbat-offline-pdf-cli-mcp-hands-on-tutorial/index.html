@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Paperbat, hands-on: an offline PDF studio, CLI, and sandboxed MCP server in one small binary — AI Frontier Post</title>
+<meta name="description" content="Paperbat (733 stars, +582 in a day to December 26) is a pure-Rust, fully offline PDF suite: desktop studio, 36-command CLI, and a 23-tool MCP server with read/write jails for agents. We installed v1.1.5, ran a full document pipeline, probed the MCP sandbox, and timed every operation.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/paperbat-offline-pdf-cli-mcp-hands-on-tutorial/">
+<meta property="og:title" content="Paperbat, hands-on: an offline PDF studio, CLI, and sandboxed MCP server in one small binary">
+<meta property="og:description" content="Paperbat (733 stars, +582 in a day to December 26) is a pure-Rust, fully offline PDF suite: desktop studio, 36-command CLI, and a 23-tool MCP server with read/write jails for agents. We installed v1.1.5, ran a full document pipeline, probed the MCP sandbox, and timed every operation.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/paperbat-offline-pdf-cli-mcp-hands-on-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/paperbat-offline-pdf-cli-mcp-hands-on-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-26">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Paperbat, hands-on: an offline PDF studio, CLI, and sandboxed MCP server in one small binary", "description": "Paperbat (733 stars, +582 in a day to December 26) is a pure-Rust, fully offline PDF suite: desktop studio, 36-command CLI, and a 23-tool MCP server with read/write jails for agents. We installed v1.1.5, ran a full document pipeline, probed the MCP sandbox, and timed every operation.", "datePublished": "2026-12-26", "dateModified": "2026-12-26", "author": {"@type": "Person", "name": "Sofia Almeida"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/paperbat-offline-pdf-cli-mcp-hands-on-tutorial/", "image": "https://aifrontierpost.com/articles/paperbat-offline-pdf-cli-mcp-hands-on-tutorial/cover.webp"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is Paperbat free and open source?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. It is MIT-licensed, with no account and no telemetry in the CLI/MCP binary we tested; everything runs offline after download."}}, {"@type": "Question", "name": "How do I install Paperbat on Linux?", "acceptedAnswer": {"@type": "Answer", "text": "Download the paperbat-cli-x86_64-unknown-linux-gnu.tar.gz asset and SHA256SUMS.txt from the v1.1.5 GitHub release, verify with sha256sum -c, unpack, and run ./paperbat --version. The tarball is 6.6 MB; the binary is 14.7 MB."}}, {"@type": "Question", "name": "Can an AI agent use Paperbat safely?", "acceptedAnswer": {"@type": "Answer", "text": "That is the design center. paperbat mcp --read-root <dir> --write-root <dir> jails file access over stdio with no network port; in our probe, parent-directory read and write attempts were both denied, and --read-only reduces the 23 tools to 8 inspection tools."}}, {"@type": "Question", "name": "Does Paperbat work on macOS?", "acceptedAnswer": {"@type": "Answer", "text": "Not as a prebuilt download yet. The README tracks macOS packages in an open issue; Mac users build from source with Rust 1.92+."}}]}</script>
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Paperbat, hands-on: an offline PDF studio, CLI, and sandboxed MCP server in one small binary</h1>
+<p class="lede">Paperbat (733 stars, +582 in a day to December 26) is a pure-Rust, fully offline PDF suite: desktop studio, 36-command CLI, and a 23-tool MCP server with read/write jails for agents. We installed v1.1.5, ran a full document pipeline, probed the MCP sandbox, and timed every operation.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 26, 2026 · 11 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Paperbat v1.1.5 is a 14.7 MB offline Rust binary: 36 CLI subcommands plus a 23-tool MCP server jailed by --read-root/--write-root. Verified here: checksum-pinned install, inspect/search/preflight (95/100), Markdown/Word/HTML/image export, split/merge/Bates/watermark/sanitize, AES-256 round-trip, visual diff, both MCP escape attempts denied, most ops ~3 ms. Desktop studio and OCR not exercised.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> an offline PDF pipeline for scripts and a sandboxed MCP server your agent can use without shell access or cloud uploads.</li><li><b>Verified here:</b> v1.1.5 Linux binary (SHA-256 checked); full CLI pipeline on a 3-page invoice; 23 MCP tools, 8 in read-only mode; read and write jail escapes both denied.</li><li><b>Honest limits:</b> desktop studio and OCR not tested; no prebuilt macOS package; encrypted files report page_count 0 and empty text with exit 0; project created December 9, 2026.</li><li><b>Cost:</b> free and MIT-licensed; no account, API key, or GPU.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/paperbat-offline-pdf-cli-mcp-hands-on-tutorial/cover.webp" alt="Diagram of Paperbat: desktop studio, CLI, and MCP server sharing one pure-Rust pdf-core"><figcaption>Paperbat surfaces as verified in this tutorial. Diagram by AI Frontier Post.</figcaption></figure>
+<div class="article-body">
+<p>Paperbat appeared on December 9 and has been compounding since: 733 stars when we checked on the evening of December 26, with +582 of them arriving in the single day from December 25 to 26 on the daily star-growth ranking. That is a small repository by the standards of this desk, but the shape of the project explains the spike. <a href="https://github.com/TargetZero1/paperbat" rel="nofollow">TargetZero1/paperbat</a> is a free, MIT-licensed, fully offline PDF suite in pure Rust: a desktop studio, a command-line tool, and a Model Context Protocol (MCP) server for AI agents, all powered by one shared engine crate that forbids <code>unsafe</code> code at compile time. Version 1.1.5 shipped on December 26, the day we tested it.</p>
+<p>The agent angle is why it belongs here. Most PDF tooling an agent can reach today means uploading a document to a cloud service, or handing a coding agent unrestricted shell access to a Python PDF library. Paperbat's MCP server runs over stdio, opens no network port, and can jail every read and write to directories you name. This tutorial installs the Linux CLI binary, runs a complete document pipeline on a test invoice — inspect, search, preflight, export, split, Bates-number, watermark, sanitize, encrypt, compare — and then wires the same binary into an agent as a sandboxed MCP server and probes the jail. Every command below was run as written; timings are medians of 20 runs on our test VM.</p>
+
+<h2 id="need">What you'll need</h2>
+<ul>
+<li>A Linux x86_64 machine for the exact path below (Ubuntu 24.04+ per the README), or Windows for the Scoop/installer path. Prebuilt macOS packages do not exist yet; Mac users build from source with Rust 1.92+.</li>
+<li>About 21 MB of disk: the v1.1.5 Linux CLI tarball is 6.6 MB and extracts to a single 14.7 MB <code>paperbat</code> binary plus README and license.</li>
+<li>No account, no API key, no GPU, and no network after the download. Everything in this tutorial runs offline.</li>
+<li>For Step 7, an MCP-capable agent host such as Claude Code, Claude Desktop, Cursor, or Codex. The raw JSON-RPC probe we used needs only Python 3.</li>
+</ul>
+<p>One scope note before starting: we verified the CLI and MCP surfaces hands-on. The desktop studio (Tauri 2 with a pure-Rust Leptos WASM interface) and the OCR engine were not exercised in this run, and we flag both where they come up.</p>
+
+<h2 id="install">Step 1: Install the binary and verify it</h2>
+<p>Download the pinned v1.1.5 Linux CLI tarball and its checksum file from the GitHub release, verify, and unpack:</p>
+<pre><code class="language-bash">mkdir paperbat-demo &amp;&amp; cd paperbat-demo
+curl -LO https://github.com/TargetZero1/paperbat/releases/download/v1.1.5/paperbat-cli-x86_64-unknown-linux-gnu.tar.gz
+curl -LO https://github.com/TargetZero1/paperbat/releases/download/v1.1.5/SHA256SUMS.txt
+sha256sum -c SHA256SUMS.txt --ignore-missing
+tar xzf paperbat-cli-x86_64-unknown-linux-gnu.tar.gz
+./paperbat --version</code></pre>
+<p>Expected output: <code>paperbat-cli-x86_64-unknown-linux-gnu.tar.gz: OK</code> from the checksum step, then <code>paperbat 1.1.5</code>. Move the binary somewhere on your <code>PATH</code> if you like; the rest of this tutorial calls it as <code>paperbat</code>. Run <code>paperbat --help</code> and count the subcommands: 36 in v1.1.5, from <code>inspect</code> and <code>text</code> through <code>ocr</code>, <code>compare</code>, <code>preflight</code>, and <code>mcp</code>. (The README's quick reference still says 32; it lags the 1.1.5 binary, which added signature and OCR commands.) On Windows, the README's live path is Scoop: <code>scoop bucket add paperbat https://github.com/TargetZero1/paperbat</code> then <code>scoop install paperbat/paperbat</code>; we did not test the Windows builds.</p>
+
+<h2 id="inspect">Step 2: Inspect, extract, and search a document</h2>
+<p>Paperbat can generate its own test file, which is the fastest way to confirm the binary works:</p>
+<pre><code class="language-bash">paperbat sample -o demo.pdf --pages 10
+paperbat inspect demo.pdf --json
+paperbat text demo.pdf --pages "1-2"
+paperbat search demo.pdf "Pure-Rust"</code></pre>
+<p>The sample is a 4,306-byte, 10-page A4 document (595×842 pt pages, PDF 1.5, unencrypted). <code>inspect --json</code> returns file size, version, encryption status, title/author metadata, and per-page dimensions and rotation — exactly the shape you want feeding a script or an agent. <code>search</code> reports one match per page with surrounding context. Be aware the sample's content is one repeated line per page, so it proves plumbing, not document handling. For the rest of this tutorial we used a richer 3-page invoice PDF we generated ourselves (title "Quarterly Invoice Q4 2026", 2,149 bytes, 87 words); substitute any real PDF you have. On that file, <code>paperbat text invoice.pdf</code> extracted all three pages in reading order, and <code>paperbat search invoice.pdf "4830"</code> found the total-due line on page 1 with context.</p>
+
+<h2 id="preflight">Step 3: Preflight and summarize before you trust a file</h2>
+<pre><code class="language-bash">paperbat preflight invoice.pdf --json
+paperbat summary invoice.pdf --max-points 3
+paperbat bookmarks invoice.pdf --json
+paperbat forms invoice.pdf --json</code></pre>
+<p>Preflight is a print-and-archival audit scored 0–100. Our invoice scored <strong>95</strong>, with one issue: <code>1 unembedded font(s): Helvetica</code>. The JSON also reports font and image counts, low-resolution images, metadata presence, and encryption — a ready-made gate for a document-ingestion pipeline: reject or flag anything under a threshold before an agent reads it. <code>summary</code> is an offline extractive summarizer (term-frequency scoring, no model): on the invoice it reported 3 pages, 87 words, a 1-minute read, and picked the total-due line and the two priced service lines as key points. It is a triage aid, not a replacement for reading. <code>bookmarks</code> and <code>forms</code> both returned empty JSON arrays on our file, which is the correct answer for a document with no outline and no AcroForm fields; on a form PDF, <code>fill-forms form.pdf --field Name=Alice -o out.pdf</code> fills fields by name.</p>
+
+<figure class="inline-art"><img class="story-image" src="/articles/paperbat-offline-pdf-cli-mcp-hands-on-tutorial/img2.webp" alt="Bar chart of measured Paperbat timings: inspect, preflight, export and summary around 3 milliseconds, AES-256 protect 17.6 milliseconds, compare and page rendering around 90 milliseconds"><figcaption>Measured on our VM, median of 20 full process launches per command, 3-page PDF. Diagram by AI Frontier Post.</figcaption></figure>
+
+<h2 id="export">Step 4: Export to Markdown, Word, HTML, and images</h2>
+<pre><code class="language-bash">paperbat export-md invoice.pdf -o invoice.md
+paperbat export-docx invoice.pdf -o invoice.docx
+paperbat export-html invoice.pdf -o invoice.html
+paperbat to-images invoice.pdf -o pages --dpi 100</code></pre>
+<p>The Markdown export (651 bytes) is page-headed — a <code>#</code> title from the document metadata, then <code>## Page 1</code>, <code>## Page 2</code>, and so on with the text as paragraphs. That structure drops cleanly into a RAG chunker or an agent's context without a separate parsing library. The DOCX is a real Office Open XML package (we opened it as a zip: <code>[Content_Types].xml</code>, <code>word/document.xml</code>, and the relationship parts), generated in pure Rust with no LibreOffice involved. <code>to-images</code> rendered the three pages at 100 dpi to 826×1169 PNGs named <code>invoice_page_001.png</code> and so on, using the pure-Rust hayro rasterizer — useful when a vision model needs to see the page rather than its text layer. The reverse direction exists too: <code>paperbat from-images -o album.pdf a.png b.jpg</code>.</p>
+
+<h2 id="organize">Step 5: Organize, mark, and secure</h2>
+<p>This is the batch of operations that usually sends people to a subscription or an upload site. Each one is a single command, and we ran all of them:</p>
+<pre><code class="language-bash">paperbat split invoice.pdf --pages "1,3" -o subset.pdf
+paperbat merge -o combined.pdf invoice.pdf subset.pdf
+paperbat burst invoice.pdf --pages-per-chunk 2 -o chunks
+paperbat rotate invoice.pdf --degrees 90 -o rotated.pdf
+paperbat compress invoice.pdf -o small.pdf --preset balanced
+paperbat bates invoice.pdf --prefix "EXH-" --page-numbers -o bates.pdf
+paperbat watermark invoice.pdf -t "CONFIDENTIAL" -o wm.pdf
+paperbat sanitize invoice.pdf -o clean.pdf</code></pre>
+<p>Verified results: <code>split</code> extracted pages 1 and 3 into a 2-page, 1,281-byte file; <code>merge</code> recombined the invoice and subset into 5 pages; <code>burst</code> wrote <code>invoice_part_001_p1-2.pdf</code> and <code>invoice_part_002_p3.pdf</code>; <code>rotate</code> set page rotation to 90 (confirmed via <code>inspect</code>); <code>compress --preset balanced</code> shrank our already-tiny file from 2.1 KB to 1.3 KB (36% smaller, 0 images re-encoded — expect the real gains on image-heavy files, with <code>light</code> and <code>extreme</code> presets on either side). <code>bates</code> stamped <code>Page 1 of 3 | EXH-000001</code> into the page text, the legal-exhibit numbering workflow. <code>sanitize</code> stripped the metadata object: afterwards <code>inspect</code> reported <code>title: null</code> and <code>author: null</code>, which is what you want before a document leaves your machine.</p>
+<p>Encryption round-trips cleanly, with two rough edges worth knowing:</p>
+<pre><code class="language-bash">paperbat protect invoice.pdf -p secret123 -o locked.pdf
+paperbat unlock locked.pdf -p secret123 -o unlocked.pdf
+paperbat unlock locked.pdf -p wrongpass -o bad.pdf   # exits 1: invalid password</code></pre>
+<p><code>protect</code> applies PDF 2.0 AES-256 encryption; a wrong password fails with exit code 1 and a clear error. But <code>inspect</code> on the locked file reports <code>encrypted: true</code> alongside <code>page_count: 0</code>, and <code>text</code> on a locked file prints nothing and exits 0. If you script against Paperbat, treat <code>encrypted: true</code> as the signal and do not trust a zero page count or empty text to mean an empty document. Finally, <code>compare</code> diffs two revisions both visually and textually:</p>
+<pre><code class="language-bash">paperbat compare invoice.pdf wm.pdf --page 1 --diff-output diff.png</code></pre>
+<p>Against our watermarked copy it reported <code>Page 1 diff: 1.51% pixels changed</code>, listed <code>+ CONFIDENTIAL</code> as the added line, and wrote a 595×842 magenta-overlay diff PNG — a review artifact a vision-capable agent can inspect directly.</p>
+
+<h2 id="mcp">Step 6: Give it to an agent as a sandboxed MCP server</h2>
+<p>The same binary is an MCP server over stdio. The security-relevant flags are the point: <code>--read-root</code> and <code>--write-root</code> (both repeatable) jail file access to named directories, <code>--read-only</code> hides every mutating tool, and <code>--max-file-mb</code> rejects oversized inputs (default 100). For Claude Code:</p>
+<pre><code class="language-bash">claude mcp add --scope user paperbat -- /path/to/paperbat mcp \
+  --read-root /path/to/pdfs --write-root /path/to/pdfs/out</code></pre>
+<p>For Claude Desktop, Cursor, or Codex, the equivalent JSON config:</p>
+<pre><code class="language-json">{
+  "mcpServers": {
+    "paperbat": {
+      "command": "/path/to/paperbat",
+      "args": ["mcp", "--read-root", "/path/to/pdfs",
+               "--write-root", "/path/to/pdfs/out"]
+    }
+  }
+}</code></pre>
+<p>We probed the server directly over JSON-RPC. It identifies as <code>paperbat</code> version 1.1.5 and lists <strong>23 tools</strong> (the README says 22; 1.1.5 added <code>pdf_ocr</code>): inspection (<code>pdf_inspect</code>, <code>pdf_extract_text</code>, <code>pdf_render_page</code>, <code>pdf_preflight</code>, <code>pdf_bookmarks</code>, <code>pdf_list_forms</code>, <code>pdf_compare</code>, <code>pdf_summary</code>), organization and editing (<code>pdf_merge</code>, <code>pdf_split</code>, <code>pdf_burst</code>, <code>pdf_compress</code>, <code>pdf_crop</code>, <code>pdf_bates</code>, <code>pdf_insert_blank</code>, <code>pdf_insert_image</code>, <code>pdf_fill_forms</code>, <code>pdf_sanitize</code>), and creation/export (<code>pdf_from_images</code>, <code>pdf_export_docx</code>, <code>pdf_export_md</code>, <code>pdf_export_html</code>, <code>pdf_ocr</code>). With <code>--read-only</code>, the list drops to the 8 inspection tools — the right default for an agent that should read documents but never modify them.</p>
+<p>Then we tried to break the jail. Reading <code>../rel.json</code> from inside the read root returned an error: <code>Access denied: '../rel.json' is outside allowed --read-root directories</code>. Writing an export to <code>../escape.md</code> was likewise refused: <code>Access denied: parent traversal ('..') is forbidden in output path</code>. Legitimate calls worked as expected: <code>pdf_inspect</code> and <code>pdf_preflight</code> returned the same JSON as the CLI, <code>pdf_extract_text</code> with <code>pages: "2"</code> returned just the service-detail page, and <code>pdf_export_md</code> wrote the Markdown file inside the write root. One API inconsistency to note when you wire this up: read tools take a <code>path</code> argument, but export tools take <code>input</code> and <code>output</code> — our first export call failed with <code>Missing required string argument 'input'</code> before we read the schema. The schemas are exposed via <code>tools/list</code>, so a well-behaved host will get this right; hand-rolled clients should check.</p>
+
+<figure class="inline-art"><img class="story-image" src="/articles/paperbat-offline-pdf-cli-mcp-hands-on-tutorial/img3.webp" alt="Diagram of the Paperbat MCP sandbox probe: legitimate tool calls succeed, parent-directory read and write attempts are denied, 23 tools total and 8 in read-only mode"><figcaption>The MCP jail as probed in this tutorial: two escape attempts, both denied. Diagram by AI Frontier Post.</figcaption></figure>
+
+<h2 id="production">Step 7: What to check before you rely on it</h2>
+<ul>
+<li><strong>Speed is not the constraint.</strong> Median of 20 full process launches on a 3-page file: <code>inspect</code> 2.92 ms, <code>preflight</code> 2.84 ms, <code>export-md</code> 3.04 ms, <code>summary</code> 3.48 ms, AES-256 <code>protect</code> 17.55 ms, and the rendering-bound <code>compare</code> and <code>to-images</code> around 90 ms. You can call this per document in a pipeline without thinking about it.</li>
+<li><strong>It is young.</strong> Created December 9, 2026, with 48 commits and seven releases at check time. The README already lags the binary on command and tool counts. Pin the version (v1.1.5 here), verify the checksum, and re-check behavior when you upgrade.</li>
+<li><strong>Encrypted-file reporting has sharp edges</strong> (<code>page_count: 0</code>, empty text with exit 0), covered in Step 5. Script defensively.</li>
+<li><strong>OCR and the desktop studio are unverified here.</strong> The <code>ocr</code> command offers a pure-Rust ocrs backend (needs ONNX model files via <code>--models</code>), Tesseract, or native Windows OCR; we did not run it. The desktop app's in-place text editing is the headline feature we could not test headless.</li>
+<li><strong>macOS has no prebuilt package yet</strong> — the README tracks it in an open issue; building from source needs Rust 1.92+.</li>
+</ul>
+
+<h2 id="alternatives">When to use this vs the alternatives</h2>
+<p>Against a cloud PDF service, Paperbat's argument is custody: contracts, tax filings, and medical forms never leave the machine, and there is no account or per-document fee. Against a Python library wired into your own code, the argument is surface area: one static binary gives you the CLI for scripts, the MCP server for agents, and the desktop app for humans, with the sandbox flags doing containment work you would otherwise write yourself. Against a full desktop suite like Acrobat, Paperbat is free and offline but far younger, with no prebuilt Mac build and a smaller feature set in areas like certificate signing workflows (it does ship <code>create-id</code> and <code>sign-cert</code> commands in 1.1.5, which we did not exercise). If your need is specifically agent access to PDFs — read, check, convert, mark, encrypt — with a hard boundary around which folders the agent can touch, this is currently the most complete single-binary option we have tested. If you need battle-tested handling of pathological real-world PDFs at scale, keep your existing pipeline and trial Paperbat alongside it.</p>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>Paperbat v1.1.5 does what it claims on the surfaces we could test: a 14.7 MB offline binary whose CLI handled inspect, search, preflight (95/100 on our invoice, unembedded-font flag correct), Markdown/Word/HTML/image export, split/merge/burst/rotate/compress, Bates numbering, watermarking, metadata sanitizing, AES-256 protect/unlock, and visual diff — most operations in about 3 ms — and whose MCP server exposes 23 tools behind a read/write jail that denied both of our escape attempts and collapses to 8 read-only tools on request. Install it pinned, verify the checksum, start your agent in <code>--read-only</code> mode against a single folder, and widen from there.</p>
+
+<h2 id="faq">Frequently asked questions</h2>
+<h3>Is Paperbat free and open source?</h3>
+<p>Yes. It is MIT-licensed, with no account and no telemetry in the CLI/MCP binary we tested; everything runs offline after download.</p>
+<h3>How do I install Paperbat on Linux?</h3>
+<p>Download the <code>paperbat-cli-x86_64-unknown-linux-gnu.tar.gz</code> asset and <code>SHA256SUMS.txt</code> from the v1.1.5 GitHub release, verify with <code>sha256sum -c</code>, unpack, and run <code>./paperbat --version</code>. The tarball is 6.6 MB; the binary is 14.7 MB.</p>
+<h3>Can an AI agent use Paperbat safely?</h3>
+<p>That is the design center. <code>paperbat mcp --read-root &lt;dir&gt; --write-root &lt;dir&gt;</code> jails file access over stdio with no network port; in our probe, parent-directory read and write attempts were both denied, and <code>--read-only</code> reduces the 23 tools to 8 inspection tools.</p>
+<h3>Does Paperbat work on macOS?</h3>
+<p>Not as a prebuilt download yet. The README tracks macOS packages in an open issue; Mac users build from source with Rust 1.92+ (<code>cargo build --release -p paperbat-cli</code> for the CLI).</p>
+
+<h2 id="sources">Sources</h2>
+<ul>
+<li><a href="https://github.com/TargetZero1/paperbat" rel="nofollow">TargetZero1/paperbat on GitHub — source, README, MIT license (733 stars, created December 9, 2026, checked December 26)</a></li>
+<li><a href="https://github.com/TargetZero1/paperbat/releases" rel="nofollow">Paperbat releases — v1.1.5 published December 26, 2026, with SHA256SUMS.txt</a></li>
+<li><a href="https://repostargrowth.com/en/trending/daily/2026-12-26/" rel="nofollow">RepoStarGrowth daily ranking, December 26, 2026 — Paperbat +582 stars December 25–26</a></li>
+</ul>
+
+<h2 id="related">Related articles</h2>
+<div class="rel-grid">
+<a class="rel-card" href="/articles/dbx-database-client-mcp-cli-hands-on-tutorial/"><span class="chip tutorials">Tutorials</span><h3>DBX, hands-on: one 25 MB client for 100+ databases, with a CLI and MCP server for your agent</h3><div class="meta">Sofia Almeida · December 24, 2026 · 10 min read</div></a>
+<a class="rel-card" href="/articles/agno-agent-framework-tools-memory-hands-on-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Agno, hands-on: build a Python agent with tools and persistent sessions</h3><div class="meta">Sofia Almeida · December 26, 2026 · 10 min read</div></a>
+<a class="rel-card" href="/articles/alma-agent-harness-headless-server-hands-on-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Alma, hands-on: run the agent harness headless on Linux and drive it from the terminal</h3><div class="meta">Sofia Almeida · December 26, 2026 · 11 min read</div></a>
+<a class="rel-card" href="/articles/svgdiagram-local-svg-diagram-templates-agents-hands-on-tutorial/"><span class="chip tutorials">Tutorials</span><h3>svgdiagram, hands-on: 1,073 local SVG diagram templates your agent renders from JSON</h3><div class="meta">Sofia Almeida · December 26, 2026 · 10 min read</div></a>
+</div>
+
+</div>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
