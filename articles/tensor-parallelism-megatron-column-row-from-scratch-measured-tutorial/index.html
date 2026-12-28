@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Split every matrix, talk twice per layer: tensor parallelism from scratch, measured — AI Frontier Post</title>
+<meta name="description" content="Tensor parallelism gives each GPU a slice of every matrix and makes them talk exactly twice per layer. We build the Megatron column-then-row split for MLP and attention in NumPy, prove it exact to 1e-15, and price the all-reduces for a 70B-class model: 140 MiB per rank for a 32-token decode step at TP=8, 17.5 GiB for a 4K prefill — the arithmetic that keeps TP inside the node.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/tensor-parallelism-megatron-column-row-from-scratch-measured-tutorial/">
+<meta property="og:title" content="Split every matrix, talk twice per layer: tensor parallelism from scratch, measured">
+<meta property="og:description" content="Tensor parallelism gives each GPU a slice of every matrix and makes them talk exactly twice per layer. We build the Megatron column-then-row split for MLP and attention in NumPy, prove it exact to 1e-15, and price the all-reduces for a 70B-class model: 140 MiB per rank for a 32-token decode step at TP=8, 17.5 GiB for a 4K prefill — the arithmetic that keeps TP inside the node.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/tensor-parallelism-megatron-column-row-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/tensor-parallelism-megatron-column-row-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-28">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Split every matrix, talk twice per layer: tensor parallelism from scratch, measured", "description": "Tensor parallelism gives each GPU a slice of every matrix and makes them talk exactly twice per layer. We build the Megatron column-then-row split for MLP and attention in NumPy, prove it exact to 1e-15, and price the all-reduces for a 70B-class model: 140 MiB per rank for a 32-token decode step at TP=8, 17.5 GiB for a 4K prefill \u2014 the arithmetic that keeps TP inside the node.", "datePublished": "2026-12-28", "dateModified": "2026-12-28", "author": {"@type": "Person", "name": "Sofia Almeida"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/tensor-parallelism-megatron-column-row-from-scratch-measured-tutorial/", "image": "https://aifrontierpost.com/articles/tensor-parallelism-megatron-column-row-from-scratch-measured-tutorial/cover.webp"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does tensor parallelism change the model's outputs?", "acceptedAnswer": {"@type": "Answer", "text": "Only through floating-point reassociation. The NumPy check shows max differences around 1e-15 in float64; it is not an approximation method like quantization."}}, {"@type": "Question", "name": "Why two all-reduces per layer and not one?", "acceptedAnswer": {"@type": "Answer", "text": "The residual stream must be whole between blocks: one all-reduce per block, two blocks per layer."}}, {"@type": "Question", "name": "What breaks when TP exceeds the KV-head count?", "acceptedAnswer": {"@type": "Answer", "text": "Nothing breaks, but KV heads get replicated across ranks, duplicating that slice of the KV cache."}}, {"@type": "Question", "name": "Is the 300 GB/s figure a benchmark?", "acceptedAnswer": {"@type": "Answer", "text": "No, it is a labeled assumption. The durable part is the formula: payload = 2 x tokens x hidden x bytes x layers, ring traffic per rank = payload x 2(t-1)/t."}}]}</script>
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Split every matrix, talk twice per layer: tensor parallelism from scratch, measured</h1>
+<p class="lede">Tensor parallelism gives each GPU a slice of every matrix in every layer and makes them talk exactly twice per layer. We build Megatron's column-then-row split for the MLP and attention in NumPy, prove both exact to ~1e-15, and price the all-reduces on a 70B-class model — the arithmetic that decides your <code>--tensor-parallel-size</code>.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 28, 2026 · 11 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Split the first matrix of each block by columns (nonlinearity and attention heads stay local), split the second by rows (each GPU makes a partial sum), pay one all-reduce per block. Verified exact in NumPy (max error 4.4e-15). On a 70B-class model at TP=8, ring traffic is 140 MiB per rank for a 32-token decode step and 17.5 GiB for a 4,096-token prefill — which is why TP stays inside the NVLink node and pipeline parallelism crosses nodes.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> Megatron column/row-parallel MLP and GQA attention in NumPy, plus an all-reduce traffic calculator</li><li><b>Stack:</b> Python 3.10+ and NumPy only, CPU, no GPU or downloads</li><li><b>Measured:</b> exactness vs single-GPU (1.4e-15 MLP, 4.4e-15 attention); traffic and weight-memory tables for TP=1/2/4/8</li><li><b>Cost:</b> free; the script runs in under a second</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/tensor-parallelism-megatron-column-row-from-scratch-measured-tutorial/cover.webp" alt="Tensor parallelism diagram: four GPUs each compute gate/up columns, local SwiGLU and down rows, then one all-reduce sums the partials"><figcaption>The Megatron pattern: column-parallel, local nonlinearity, row-parallel, one all-reduce. Diagram by AI Frontier Post.</figcaption></figure>
+<div class="article-body">
+<p>Every serious LLM server has a flag that looks deceptively simple: <code>--tensor-parallel-size 8</code>. Behind it sits the oldest trick in large-model serving, from NVIDIA's Megatron-LM paper in 2019: do not give each GPU whole layers, and do not give each GPU whole requests. Give each GPU a <i>slice of every matrix in every layer</i>, let all of them work on the same tokens at the same time, and make them talk as rarely as the algebra allows.</p>
+<p>That last clause is the whole design. A transformer layer is two blocks — attention and MLP — and Megatron's insight is that each block can be split so the GPUs need exactly <b>one all-reduce</b> (a collective sum where every GPU contributes a tensor and every GPU ends up with the total) at the end of the block. Two all-reduces per layer in the forward pass, two more in the backward pass if you are training. Everything else is local arithmetic. This tutorial builds both splits in NumPy, proves they reproduce the single-GPU answer to floating-point noise, and then prices the communication for a real 70B-class configuration — because the price is what decides whether tensor parallelism belongs on NVLink inside one node or can survive a network cable. (Short answer: it cannot, and Step 5 shows the arithmetic.)</p>
+
+<h2 id="what-you-need">What you'll need</h2>
+<ul>
+<li>Python 3.10+ and NumPy (<code>pip install numpy</code>). No GPU: we simulate the ranks as slices in one process, which is exactly how you verify the algebra before trusting a distributed runtime.</li>
+<li>Familiarity with matrix shapes: a linear layer here is <code>Y = X @ W</code> with <code>X</code> shaped <code>(tokens, in)</code> and <code>W</code> shaped <code>(in, out)</code>. Note the convention — some frameworks store the transpose; the split logic is identical either way.</li>
+<li>About 20 minutes. The code is three short files' worth of ideas in one script.</li>
+</ul>
+
+<h2 id="step-1">Step 1: The two ways to cut a matrix</h2>
+<p>Take <code>Y = X @ W</code> and split <code>W</code> across <code>t</code> GPUs. There are two natural cuts, and they have opposite communication profiles:</p>
+<ul>
+<li><b>Column-parallel:</b> split <code>W</code> by columns. GPU <i>i</i> computes <code>Y_i = X @ W_i</code>, a slice of the output columns. Every GPU needs the full input <code>X</code>, nobody needs to talk, and the output stays split.</li>
+<li><b>Row-parallel:</b> split <code>W</code> by rows. GPU <i>i</i> needs only the matching slice of the input columns, <code>X_i</code>, and computes <code>X_i @ W_i</code> — a <i>partial sum</i> of the full-width output. The true output is the sum of the partials, which costs one all-reduce.</li>
+</ul>
+<p>Neither cut is useful alone. Column-parallel leaves the output fragmented; row-parallel needs a fragmented input. But chained in the right order — column first, row second — the fragmentation of the first is exactly the input format the second wants, and the only synchronization in the whole chain is the final sum. That chain is the Megatron pattern, and both transformer blocks already have its shape.</p>
+
+<h2 id="step-2">Step 2: The MLP — column, nonlinearity, row, sum</h2>
+<p>A modern MLP is SwiGLU: two projections up to an intermediate width <code>f</code>, an elementwise gate, and one projection back down. Split the gate and up projections by columns, so each GPU owns a slice of the intermediate neurons. The nonlinearity is elementwise, so each GPU applies it to its own slice with zero communication. Then split the down projection by rows to match, and each GPU produces a partial sum of the output. One all-reduce finishes the block.</p>
+<pre><code class="language-python">import numpy as np
+rng = np.random.default_rng(7)
+def silu(x): return x / (1 + np.exp(-x))
+
+T, d, f, tp = 64, 512, 1408, 4          # tokens, hidden, intermediate, GPUs
+X  = rng.standard_normal((T, d)) * 0.5
+Wg = rng.standard_normal((d, f)) / np.sqrt(d)    # gate
+Wu = rng.standard_normal((d, f)) / np.sqrt(d)    # up
+Wd = rng.standard_normal((f, d)) / np.sqrt(f)    # down
+
+ref = (silu(X @ Wg) * (X @ Wu)) @ Wd             # single-GPU answer
+
+partials = []
+for r in range(tp):                              # one iteration per GPU
+    s = slice(r * f // tp, (r + 1) * f // tp)
+    h = silu(X @ Wg[:, s]) * (X @ Wu[:, s])      # column-parallel: no comm
+    partials.append(h @ Wd[s, :])                # row-parallel: partial sum
+out = sum(partials)                              # &lt;-- the one all-reduce
+
+print("mlp max abs err", np.abs(ref - out).max())
+# mlp max abs err 1.4155343563970746e-15</code></pre>
+<p>The error is floating-point reassociation noise — the split computation is the <i>same function</i>, not an approximation. That exactness is why tensor parallelism is the default way to serve a model too big for one GPU: unlike quantization or pruning, it changes nothing about the outputs (beyond the order of additions).</p>
+<p>Why not split the other way — row-parallel first? Then each GPU holds a partial sum of the pre-activations, and because SiLU is nonlinear you cannot apply it to partial sums: you would have to all-reduce <i>before</i> the nonlinearity, over a tensor of width <code>2f</code> (gate plus up) instead of width <code>d</code>. In our toy shapes that is 2,816 elements per token instead of 512 — 5.5× the traffic, in the middle of the block, for nothing. The column-then-row order is not a convention; it is the only order that keeps the wide tensor off the wire. Megatron's original paper makes the same argument with GELU.</p>
+
+<h2 id="step-3">Step 3: Attention — split by head, sum at the output</h2>
+<p>Attention is, if anything, more cooperative. The Q, K and V projections are column-parallel in a way that aligns with whole heads: with 64 query heads and TP=8, each GPU owns 8 heads end to end — projections, scores, softmax, weighted sum — without talking to anyone. The output projection is row-parallel, followed by the block's one all-reduce. Grouped-query attention adds one wrinkle: a 70B-class model has 64 query heads but only 8 KV heads, so at TP=8 each GPU gets 8 query heads sharing 1 KV head. Push TP past the KV-head count and KV heads must be replicated across ranks — one reason TP degrees stop where they do.</p>
+<pre><code class="language-python">T, d, Hq, Hkv, dh, tp = 32, 512, 32, 8, 64, 8   # 4 q-heads, 1 kv-head per GPU
+X  = rng.standard_normal((T, d)) * 0.5
+Wq = rng.standard_normal((d, Hq * dh)) / np.sqrt(d)
+Wk = rng.standard_normal((d, Hkv * dh)) / np.sqrt(d)
+Wv = rng.standard_normal((d, Hkv * dh)) / np.sqrt(d)
+Wo = rng.standard_normal((Hq * dh, d)) / np.sqrt(Hq * dh)
+
+def attn(X, Wq, Wk, Wv, Wo, Hq, Hkv):
+    Q = (X @ Wq).reshape(T, Hq, dh)
+    K = (X @ Wk).reshape(T, Hkv, dh)
+    V = (X @ Wv).reshape(T, Hkv, dh)
+    rep = Hq // Hkv
+    K, V = np.repeat(K, rep, axis=1), np.repeat(V, rep, axis=1)
+    S = np.einsum('thd,shd-&gt;hts', Q, K) / np.sqrt(dh)
+    S = S + np.triu(np.full((T, T), -1e30), 1)   # causal mask
+    P = np.exp(S - S.max(-1, keepdims=True)); P /= P.sum(-1, keepdims=True)
+    return np.einsum('hts,shd-&gt;thd', P, V).reshape(T, Hq * dh) @ Wo
+
+ref = attn(X, Wq, Wk, Wv, Wo, Hq, Hkv)
+partials = []
+for r in range(tp):
+    qs = slice(r * (Hq // tp) * dh, (r + 1) * (Hq // tp) * dh)
+    ks = slice(r * (Hkv // tp) * dh, (r + 1) * (Hkv // tp) * dh)
+    partials.append(attn(X, Wq[:, qs], Wk[:, ks], Wv[:, ks],
+                         Wo[qs, :], Hq // tp, Hkv // tp))
+print("attn max abs err", np.abs(ref - sum(partials)).max())
+# attn max abs err 4.440892098500626e-15</code></pre>
+<p>Again exact. Note what did <i>not</i> get split: the residual stream. Every GPU holds the full hidden state <code>X</code> for every token, computes its slice of each block, and the all-reduce re-synchronizes everyone to the same full hidden state before the next block. (Sequence parallelism, a later Megatron refinement, shards the LayerNorm and dropout regions along the sequence to claw back that duplicated activation memory, turning the all-reduce into a reduce-scatter/all-gather pair with the same total traffic.) The embedding and LM head are typically vocabulary-parallel: split by vocabulary rows, with a small gather or all-reduce over logits at the very end.</p>
+
+<h2 id="step-4">Step 4: Price the all-reduces</h2>
+<p>Now the accounting that runs the whole serving industry. Each all-reduce carries the hidden states: <code>tokens × hidden</code> elements. Two per layer. For a Llama-3.3-70B-class configuration — hidden 8,192, 80 layers, 64 query heads, 8 KV heads, intermediate 28,672, bf16 weights — that is:</p>
+<pre><code class="language-python">hidden, layers = 8192, 80
+for tokens in [1, 32, 256, 4096]:
+    payload = 2 * tokens * hidden * 2 * layers   # 2 all-reduces, bf16
+    ring8 = payload * 2 * (8 - 1) / 8           # ring traffic per rank
+    print(tokens, f"payload {payload/2**20:.1f} MiB",
+          f"ring@TP8 {ring8/2**20:.0f} MiB")
+# 1 payload 2.5 MiB ring@TP8 4 MiB
+# 32 payload 80.0 MiB ring@TP8 140 MiB
+# 256 payload 640.0 MiB ring@TP8 1120 MiB
+# 4096 payload 10240.0 MiB ring@TP8 17920 MiB</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/tensor-parallelism-megatron-column-row-from-scratch-measured-tutorial/img2.webp" alt="Bar chart of all-reduce payload and ring traffic per rank for 1, 32, 256 and 4096 tokens in a 70B-class model"><figcaption>All-reduce traffic per forward pass, computed from the 70B-class dimensions in Step 4. Diagram by AI Frontier Post.</figcaption></figure>
+<p>Two details matter. First, the <i>payload</i> is not what each GPU sends: a ring all-reduce moves <code>2(t−1)/t</code> times the payload per rank — 1.75× at TP=8 — because every rank's partial sum has to reach every other rank. Second, the traffic scales with <i>tokens in flight</i>, not with model size directly. A single decode step for one request moves 4 MiB per rank; a 32-request decode batch moves 140 MiB; a 4,096-token prefill moves 17.5 GiB. Prefill is where tensor parallelism earns or loses its keep.</p>
+
+<h2 id="step-5">Step 5: Why TP lives inside the node</h2>
+<p>Divide that traffic by a bandwidth and the deployment rule falls out. Take two illustrative effective bandwidths — 300 GB/s per rank, the order of magnitude a healthy NVLink fabric delivers to a collective, and 25 GB/s, a 200 Gb/s network link — and count only the all-reduce traffic time, ignoring latency and overlap with compute:</p>
+<table>
+<thead><tr><th>Forward pass</th><th>Ring traffic / rank (TP=8)</th><th>at 300 GB/s</th><th>at 25 GB/s</th></tr></thead>
+<tbody>
+<tr><td>Decode, batch 32</td><td>140 MiB</td><td>0.49 ms</td><td>5.9 ms</td></tr>
+<tr><td>Prefill, 4,096 tokens</td><td>17,920 MiB</td><td>63 ms</td><td>752 ms</td></tr>
+</tbody>
+</table>
+<p>Decode is latency-bound and the messages are small, so even a network link looks survivable on bandwidth alone — but there are 160 all-reduces per forward pass (2 × 80 layers), each a synchronization point, and per-collective latency multiplies accordingly. Prefill settles it: three quarters of a second of pure communication for one 4K prompt over a 200 Gb/s link, before any compute. This is why vLLM's own guidance is to set the tensor-parallel size to the number of GPUs <i>in one node</i> and reach for pipeline parallelism — whole layers per node, activations passed stage to stage — when a model spans nodes. TP across nodes is not forbidden; it is just usually a way to pay network prices for NVLink-shaped traffic.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/tensor-parallelism-megatron-column-row-from-scratch-measured-tutorial/img3.webp" alt="Layer weights per GPU falling from 127.5 GiB at TP=1 to 15.9 GiB at TP=8 while the ring all-reduce traffic factor rises toward 1.75"><figcaption>Weight memory per GPU versus ring all-reduce traffic factor, 70B-class layer weights in bf16 (embeddings excluded). Diagram by AI Frontier Post.</figcaption></figure>
+<p>The other side of the trade is memory. The 80 layers of that configuration hold about 68.5B parameters — 127.5 GiB in bf16 before embeddings — so TP=2 puts 63.8 GiB of layer weights on each GPU, TP=4 puts 31.9 GiB, and TP=8 puts 15.9 GiB, leaving the rest of each card for the KV cache. But look at the orange line: going from TP=4 to TP=8 halves the weights while all-reduce traffic per rank <i>rises</i> from 1.50× to 1.75× the payload. More GPUs buy memory and compute; they never buy less communication. That asymmetry is why the right TP degree is usually the smallest one that fits the model and leaves room for cache — not automatically every GPU you own. (Splitting further also shards the KV cache and can raise throughput when you are compute-bound in prefill; the point is to decide from the numbers, not the flag's maximum.)</p>
+
+<h2 id="step-6">Step 6: Run it for real</h2>
+<p>In vLLM, the whole tutorial collapses into one flag. On a 4-GPU node:</p>
+<pre><code class="language-bash">vllm serve meta-llama/Llama-3.3-70B-Instruct --tensor-parallel-size 4</code></pre>
+<p>Constraints to check before you blame the engine: the number of attention heads must be divisible by the tensor-parallel size (vLLM states this explicitly — 32 heads cannot use TP=3), and with grouped-query attention you want TP no larger than the KV-head count unless you accept KV replication. If the model still does not fit in the node, add pipeline parallelism across nodes rather than stretching TP over the network: <code>--tensor-parallel-size 8 --pipeline-parallel-size 2</code> on two 8-GPU nodes is the canonical shape. Then measure with your real prompt-length distribution, because Step 4's table says the answer depends on how many tokens are in flight, not on the model card.</p>
+
+<h2 id="which-approach">Which approach should you use?</h2>
+<ul>
+<li><b>Model fits on one GPU:</b> no parallelism. Every all-reduce you avoid is latency you keep. Spend the other GPUs on replicas (data parallelism) for throughput.</li>
+<li><b>Model fits in one node, not one GPU:</b> tensor parallelism across the node's GPUs — the case this tutorial prices. Start with the smallest TP that fits weights plus a useful KV cache.</li>
+<li><b>Model spans nodes:</b> TP inside each node, pipeline parallelism across nodes. Accept pipeline bubbles in exchange for keeping the 160 synchronization points per pass on NVLink.</li>
+<li><b>Training:</b> the same splits, plus the backward pass. Megatron implements communication as two conjugate operators — identity forward / all-reduce backward at the block input, all-reduce forward / identity backward at the output — for two all-reduces per layer in each direction, then combines TP with data and pipeline parallelism.</li>
+<li><b>MoE models:</b> expert parallelism is a separate axis again; vLLM supports combining data-parallel attention with tensor- or expert-parallel MoE layers. Do not assume the dense-model recipe transfers unchanged.</li>
+</ul>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>Tensor parallelism is one idea applied twice per layer: split the first matrix by columns so the nonlinearity (or the attention heads) stay local, split the second by rows so each GPU produces a partial sum, and pay exactly one all-reduce to combine them. We verified both blocks reproduce the single-GPU result to ~1e-15 in NumPy, then priced the pattern on a 70B-class model: 140 MiB of ring traffic per rank for a 32-token decode step at TP=8, 17.5 GiB for a 4,096-token prefill, and a traffic factor that grows toward 2× no matter how many GPUs you add. Those three numbers explain the industry's deployment shape — TP inside the NVLink domain, pipeline across nodes, smallest degree that fits — better than any benchmark chart.</p>
+
+<h2 id="faq">Frequently asked questions</h2>
+<h3>Does tensor parallelism change the model's outputs?</h3>
+<p>Only through floating-point reassociation: partial sums are added in a different order than a single-GPU matmul would. Our NumPy check shows max differences around 1e-15 in float64; in bf16 serving the differences are at the rounding level of the format, the same class of variation you get from changing batch size. It is not an approximation method like quantization.</p>
+<h3>Why two all-reduces per layer and not one?</h3>
+<p>Because the residual stream must be whole between blocks: attention's output feeds the MLP input (through a norm), and every GPU needs the full hidden state to compute its column-parallel slice of the next block. One all-reduce per block, two blocks per layer. Sequence parallelism changes the collective type, not the count.</p>
+<h3>What breaks when TP exceeds the KV-head count?</h3>
+<p>Nothing breaks, but KV heads get replicated: with 8 KV heads and TP=16, pairs of ranks hold identical K and V projections and duplicate that slice of the KV cache. You pay memory and lose some of the sharding benefit, which is why GQA models often cap useful TP at the KV-head count.</p>
+<h3>Is the 300 GB/s figure a benchmark?</h3>
+<p>No — it is a labeled assumption for the arithmetic, as is the 25 GB/s network figure. Real collective bandwidth depends on GPU generation, topology, message size and overlap with compute. The formulas are the durable part: payload = 2 × tokens × hidden × bytes × layers, ring traffic per rank = payload × 2(t−1)/t. Plug in your measured collective bandwidth.</p>
+
+<h2 id="sources">Sources</h2>
+<ul>
+<li><a href="https://arxiv.org/abs/1909.08053" rel="nofollow">Shoeybi et al. (2019), Megatron-LM: Training Multi-Billion Parameter Language Models Using Model Parallelism</a></li>
+<li><a href="https://docs.vllm.ai/en/stable/serving/parallelism_scaling/" rel="nofollow">vLLM documentation: Parallelism and Scaling</a></li>
+<li><a href="https://huggingface.co/RedHatAI/Llama-3.3-70B-Instruct-NVFP4/blob/main/config.json" rel="nofollow">Llama-3.3-70B config.json (hidden 8,192, 80 layers, 64/8 heads, intermediate 28,672)</a></li>
+</ul>
+
+<h2 id="related">Related articles</h2>
+<div class="rel-grid">
+<a class="rel-card" href="/articles/pagedattention-kv-cache-block-table-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>PagedAttention from scratch: build the block-table KV cache behind vLLM, measured</h3><div class="meta">Sofia Almeida · December 18, 2026 · 11 min read</div></a>
+<a class="rel-card" href="/articles/continuous-batching-iteration-scheduling-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Your GPU finishes early and waits: build continuous batching from scratch — static vs iteration-level scheduling, measured</h3><div class="meta">Sofia Almeida · December 16, 2026 · 11 min read</div></a>
+<a class="rel-card" href="/articles/grouped-query-attention-gqa-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Share the KV heads, keep the quality: grouped-query attention (GQA) from scratch, measured end to end</h3><div class="meta">Sofia Almeida · December 15, 2026 · 9 min read</div></a>
+<a class="rel-card" href="/articles/flash-attention-online-softmax-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>FlashAttention is not an approximation: build online-softmax tiling from scratch and prove it exact</h3><div class="meta">Sofia Almeida · December 14, 2026 · 14 min read</div></a>
+</div>
+
+</div>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
