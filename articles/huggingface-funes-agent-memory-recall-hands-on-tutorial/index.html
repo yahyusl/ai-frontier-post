@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>funes, hands-on: durable searchable memory for your coding agents — AI Frontier Post</title>
+<meta name="description" content="huggingface/funes gained 336 stars on December 27 and 287 more on December 28. We installed the 216 MB binary with no account, recalled from Hugging Face&#x27;s public 217-session memory, built a local memory from a turns file, measured the reranker&#x27;s 20-second bill against 2.9-second fused recall, and found the append-only edit that silently never lands.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/huggingface-funes-agent-memory-recall-hands-on-tutorial/">
+<meta property="og:title" content="funes, hands-on: durable searchable memory for your coding agents">
+<meta property="og:description" content="huggingface/funes gained 336 stars on December 27 and 287 more on December 28. We installed the 216 MB binary with no account, recalled from Hugging Face&#x27;s public 217-session memory, built a local memory from a turns file, measured the reranker&#x27;s 20-second bill against 2.9-second fused recall, and found the append-only edit that silently never lands.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/huggingface-funes-agent-memory-recall-hands-on-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/huggingface-funes-agent-memory-recall-hands-on-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-28">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "funes, hands-on: durable searchable memory for your coding agents", "description": "huggingface/funes gained 336 stars on December 27 and 287 more on December 28. We installed the 216 MB binary with no account, recalled from Hugging Face's public 217-session memory, built a local memory from a turns file, measured the reranker's 20-second bill against 2.9-second fused recall, and found the append-only edit that silently never lands.", "datePublished": "2026-12-28", "dateModified": "2026-12-28", "author": {"@type": "Person", "name": "Sofia Almeida"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/huggingface-funes-agent-memory-recall-hands-on-tutorial/", "image": "https://aifrontierpost.com/articles/huggingface-funes-agent-memory-recall-hands-on-tutorial/cover.webp"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does funes need an API key or a Hugging Face account?", "acceptedAnswer": {"@type": "Answer", "text": "No for local use and for reading public memories. Publishing your memory to the Hub with funes push needs a Hugging Face account; dataset repos it creates are private by default."}}, {"@type": "Question", "name": "Which agents does funes support?", "acceptedAnswer": {"@type": "Answer", "text": "Claude Code, Codex, pi, and Hermes have native integrations via funes add. Any MCP client can read a memory through funes mcp, and any producer that writes .funes.jsonl turns files can feed the index."}}, {"@type": "Question", "name": "Why is the first recall so slow?", "acceptedAnswer": {"@type": "Answer", "text": "First use downloads the embedding model (BAAI/bge-small-en-v1.5), the reranker (Alibaba-NLP/gte-reranker-modernbert-base), and a cache of the remote memory. Our first public recall took 3 minutes 39 seconds; warm reranked recall was 18-22 seconds on a 4-core VM, and 2.9 seconds with the reranker bypassed."}}, {"@type": "Question", "name": "Can I edit or delete something funes has indexed?", "acceptedAnswer": {"@type": "Answer", "text": "Not in place. The store is append-only: re-emitting an edited turn under the same turn_uuid is deduped away. Give the edit a new turn_uuid and the next seq; the old version remains. There is no per-session delete; funes scrub redacts secrets from the local memory."}}, {"@type": "Question", "name": "Is my history sent anywhere?", "acceptedAnswer": {"@type": "Answer", "text": "Indexing and recall run locally with local models. Publishing is opt-in via funes push, gated by secret redaction. funes sends an anonymous install id and OS in its Hub User-Agent unless DO_NOT_TRACK=1 or FUNES_NO_TELEMETRY=1 is set."}}]}</script>
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>funes, hands-on: durable searchable memory for your coding agents</h1>
+<p class="lede">huggingface/funes gained 336 stars on December 27 and 287 more on December 28. We installed the 216 MB binary with no account, recalled from Hugging Face&#x27;s public 217-session memory, built a local memory from a turns file, measured the reranker&#x27;s 20-second bill against 2.9-second fused recall, and found the append-only edit that silently never lands.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 28, 2026 · 11 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Install one binary, run <code>funes recall "…" --memory huggingface/funes-memory</code> to query a real published memory before indexing anything, then <code>funes add claude</code> (or codex/pi/hermes) to index your own sessions into a local Lance dataset any agent can recall from. Reranked recall cost us 18–22 s on CPU versus 2.9 s fused-only, and edits under the same turn id are silently deduped away — an edit is a new turn.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> recall over a public 217-session memory, then your own local memory from a turns file, plus MCP read access</li><li><b>Stack:</b> funes 1.15.0 prebuilt binary (216 MB), bge-small-en-v1.5 embedder, gte-reranker-modernbert-base reranker, no GPU</li><li><b>Cost:</b> free, Apache-2.0, no account or API key for local use</li><li><b>Verified:</b> every command below was run as written; add/push/ask are flagged as documented but untested</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/huggingface-funes-agent-memory-recall-hands-on-tutorial/cover.webp" alt="funes pipeline: agent sessions indexed into a local Lance memory, recalled with provenance by any agent"><figcaption>How funes moves sessions into recallable memory. Diagram by AI Frontier Post.</figcaption></figure>
+<div class="article-body">
+<p><a href="https://github.com/huggingface/funes" rel="nofollow">huggingface/funes</a> spent the last week of December climbing GitHub's trending lists: 336 stars on December 27 on the Rust list, another 287 on December 28, roughly 866 in seven days, to 1,738 stars and 121 forks when we checked. It is a Hugging Face project, Apache-2.0, written in Rust, and it attacks a specific annoyance of coding-agent work: every session starts from zero. The decision you made with Claude Code on Tuesday — why Redis was rejected, which migration broke, what the reviewer actually said — is sitting in a transcript file that no other agent, and often not even the same agent next week, will ever read.</p>
+<p>funes indexes those transcripts into one local memory and gives any agent a <code>recall</code> tool over them. Two design choices separate it from the crowded agent-memory field. First, nothing is summarised on the way in: there is no LLM extracting facts at ingest, just a deterministic pipeline that parses turns, chunks them, embeds them with a pinned local model, and stores the raw text in a Lance dataset. What recall returns is what was actually written, with the session and turn it came from. Second, the memory is a dataset: publish it to the Hugging Face Hub (private by default) and another machine, a teammate, or — if you make it public — anyone can recall from it with one flag. Hugging Face publishes its own development memory that way, which gives us something rare in this category: a real, populated memory we can query before installing anything into an agent. That is where this tutorial starts.</p>
+<p>We tested funes 1.15.0 (the current release, December 9) on a 4-core Linux VM with no GPU and no Hugging Face account: the prebuilt binary, recall against the public <code>huggingface/funes-memory</code> dataset, a local memory built from our own turns file, the MCP server, and the failure modes — including one, editing a stored turn, where the tool silently does nothing and you need to know why. Every command below was run as written; timings and outputs are quoted from those runs. What we did not exercise: <code>funes add</code> wiring into a live agent, <code>funes push</code> publishing, and <code>funes ask</code> borrowing an agent — those need an agent install or a Hub account, and we flag them as documented-but-untested where they appear.</p>
+
+<h2 id="what-you-need">What you'll need</h2>
+<ul>
+<li>Linux x86_64 or aarch64, macOS on Apple Silicon, or Windows — those are the four prebuilt binaries. The Linux build needs glibc 2.35 or newer (Ubuntu 22.04+). No Python, Node, or Rust toolchain for the binary path.</li>
+<li>Disk: the Linux x86_64 binary alone is 216 MB. First use downloads two local models — the <code>BAAI/bge-small-en-v1.5</code> embedder and the <code>Alibaba-NLP/gte-reranker-modernbert-base</code> cross-encoder — and, for remote recall, a cache of the memory you query. Our home directory after the public-memory tests held 935 MB of cache. Budget a gigabyte.</li>
+<li>No account or API key for anything in Steps 1–6. Publishing a memory (Step 7) needs a Hugging Face account and token; reading a public memory does not.</li>
+<li>For the full setup, one of the supported agents: Claude Code, Codex, pi, or Hermes natively, others through community integrations or the generic MCP server. The CLI alone, which is what we test, needs none of them.</li>
+</ul>
+
+<h2 id="step-1">Step 1: Install the binary</h2>
+<p>The documented install is a one-liner that detects your platform, downloads the matching prebuilt binary from Hugging Face's release bucket, verifies it against the release's SHA256SUMS manifest, checks the reported version, and puts it in <code>~/.local/bin</code>:</p>
+<pre><code class="language-bash">curl -fsSL https://huggingface.co/buckets/huggingface/funes/resolve/install.sh | sh
+funes --version   # funes 1.15.0</code></pre>
+<p>On Windows the equivalent is <code>irm "https://huggingface.co/buckets/huggingface/funes/resolve/install.ps1" | iex</code> in PowerShell. If piping a script into a shell is not your habit — a reasonable position — the same bucket serves the pieces directly, and we installed this way to keep the test isolated: fetch <code>VERSION</code> (it read <code>1.15.0</code>), fetch <code>v1.15.0/SHA256SUMS</code> and <code>v1.15.0/funes-x86_64-linux</code>, and compare hashes. Ours matched: <code>91aacf9a…eb80e</code> for the Linux x86_64 binary. The README is honest about what that check buys you: the checksum detects corrupt or mismatched downloads, but because binary and checksum share a bucket, it does not authenticate the bucket itself.</p>
+<p>One disclosure to know before first run: funes identifies itself to the Hub. Its requests carry a User-Agent with the version, OS, and an anonymous install id — a random UUID created at <code>~/.funes/install-id</code>, not derived from your hostname, user, or hardware — so the project can count installs, including local-only ones. Set <code>DO_NOT_TRACK=1</code> or <code>FUNES_NO_TELEMETRY=1</code> to leave the id and OS out. With the binary in place, check where you stand:</p>
+<pre><code class="language-bash">funes status</code></pre>
+<pre><code class="language-text">memory: ~/.funes/memory
+no index yet — run `funes add &lt;agent&gt;` to build one (or `funes index`), then recall your own history.</code></pre>
+<p>That is the correct empty state. You do not need to fix it yet: the fastest way to understand funes is to recall from a memory that already exists.</p>
+
+<h2 id="step-2">Step 2: Recall from a public memory, before indexing anything</h2>
+<p>Hugging Face publishes the funes project's own development sessions as the dataset <code>huggingface/funes-memory</code>. The <code>--memory</code> flag points any read command at it for one call, without touching your local setup:</p>
+<pre><code class="language-bash">funes recall "why is funes append-only" --memory huggingface/funes-memory -k 3</code></pre>
+<p>Set expectations for the first run: ours took 3 minutes 39 seconds, almost all of it downloading the embedder, the reranker, and the remote memory into the local cache — the two model downloads announce themselves on stderr. Warm, the same class of query takes seconds to tens of seconds (Step 3 measures exactly where the time goes). The output is ranked passages, each with provenance and a ready-made drill-down command:</p>
+<pre><code class="language-text">[2026-10-26T12:42:53.744Z] codex -Users-dcorvoysier-dev-funes/01a1783b tool_result  score=0.967
+  → get 01a1783b-9c61-7f92-a3e9-194d64523ef1 --from 13 --to 19 --memory huggingface/funes-memory
+…passage text…</code></pre>
+<p>Read the hit header left to right: when the turn happened, which harness produced it (<code>codex</code>), the working directory and session it came from, the block type (<code>tool_result</code>), and the score. The <code>→ get</code> line is the point of the design: every passage is addressable, and one command reassembles the surrounding turns in full (Step 4). Two honest observations from our first queries. The top hits for the README's own demo question were passages quoting the README itself — the memory contains the sessions where that README was written, so the demo question retrieves its own documentation. And some hits carry terminal escape sequences from recorded tool output. funes stores turns verbatim, noise included; that is the trade for never summarising, and the filters in Step 3 are how you cut through it.</p>
+<p>When you want the lay of the land rather than an answer, list the sessions. The public memory held 217 when we checked, and <code>sessions</code> shows each with its harness, repo, turn count, and opening line:</p>
+<pre><code class="language-bash">funes sessions --memory huggingface/funes-memory --limit 5</code></pre>
+<pre><code class="language-text">[2026-11-13T13:04:19.023Z → 2026-11-13T14:19:12.228Z] codex huggingface/funes 50 turns 01a1d502-26e5-77c3-ab4e-32e547915213
+  review changes in this branch. Do not run any tests
+---
+5 of 217 sessions — 212 older: continue with --offset 5, or narrow with --repo/--since/--until</code></pre>
+
+<h2 id="step-3">Step 3: Tune recall — filters, pool size, and the reranker bill</h2>
+<p>Recall is a two-stage pipeline. Vector search and BM25 full-text search are fused into a candidate pool (30 by default, <code>--candidates</code>), then a cross-encoder reranks the pool and the top <code>-k</code> (default 8) are shown. On a 4-core CPU the reranker is nearly the entire latency:</p>
+<pre><code class="language-bash"># Reranked (default pool): 22.2 s warm on our VM
+funes recall "append-only memory design" --memory huggingface/funes-memory -k 5 --oneline
+
+# Fused order only, pool = k: 2.9 s, different ranking, different score scale
+funes recall "append-only memory design" --memory huggingface/funes-memory -k 5 --candidates 5 --oneline</code></pre>
+<p><code>--oneline</code> prints one row per hit — provenance, the <code>get</code> target, and the opening words — which is the right mode for choosing what to read. The measured contrast matters for how you use the tool: 22.2 seconds reranked versus 2.9 seconds fused-only, and the scores are not comparable across the two modes (top hit 0.950 reranked, 0.033 fused — different quantities wearing the same label). The reranked order also was not obviously better for our query: its top hits were terminal-output fragments, while the fused order put the actual design rationale — "funes is append-only because the update model is append + recency" — first. One query proves little, but it tells you the reranker is a knob, not a guarantee: when latency matters or results look like noise, try <code>--candidates</code> equal to <code>-k</code>.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/huggingface-funes-agent-memory-recall-hands-on-tutorial/img2.webp" alt="Measured recall latency: 22.2 seconds reranked, 18.1 seconds filtered and reranked, 2.9 seconds fused-only, 2.4 seconds for sessions, get, scan and sketch"><figcaption>Warm-cache timings on a 4-core VM against the public memory. Diagram by AI Frontier Post.</figcaption></figure>
+<p>The filters are the other half of usable recall. <code>--type</code> restricts to a block type (<code>text</code>, <code>thinking</code>, <code>tool_use</code>, <code>tool_result</code>), <code>--role</code> and <code>--harness</code> to who produced the turn, <code>--repo owner/name</code> to turns whose checkout resolved to that repository, and <code>--since</code>/<code>--until</code> take <code>YYYY-MM-DD</code> dates. Filtering to prose cut the terminal noise immediately:</p>
+<pre><code class="language-bash">funes recall "why append-only" --memory huggingface/funes-memory -k 3 --type text --oneline</code></pre>
+<p>That returned three <code>text</code> hits scoring 0.907, 0.902, and 0.893 in 18.1 seconds — still reranked, still slow, but every hit was a sentence a human or agent wrote. In an agent loop this latency profile is a real consideration: a 20-second recall is fine once at the start of a task and painful as a reflex. The defaults favour precision; know that you can trade it away.</p>
+
+<h2 id="step-4">Step 4: Drill down with get, scan, and sketch</h2>
+<p>Recall finds passages; three verbs read sessions. <code>get</code> reassembles a range of turns by their sequence numbers — paste the <code>→ get</code> line from any hit:</p>
+<pre><code class="language-bash">funes get 0e535b7b-ce81-4f8b-894e-62a1ed07a09e --from 73 --to 75 --memory huggingface/funes-memory</code></pre>
+<p>Ours returned the three turns verbatim — a <code>tool_use</code> writing a demo MCP config, its <code>tool_result</code>, the next call — ending with <code>turns 73-75 of 547</code> so you know where you are in the session. Without <code>--to</code> it reads 20 turns from <code>--from</code>. <code>scan</code> is the exhaustive counterpart to recall's ranking: every literal occurrence of a string in one session, unranked, with context. Scanning that same session for <code>append-only</code> found 25 hits in 2.6 seconds, each with its own <code>get</code> line — including, usefully, the turn that states the design constraint plainly: "the store is append-only with no per-session delete". When the question is "did we ever mention X in this session", scan answers it completely; recall only ranks.</p>
+<p><code>sketch</code> digests one session without a query, selecting its most distinctive passages. We ran it on a 50-turn Codex review session with <code>--units 3 --max-chars 2000</code>; it returned the opening instruction, the user's request, and the closing findings, and it ends with a warning worth internalising: "a sketch samples: it shows what it selected, not that anything is absent — scan a literal for that". All three verbs took about 2.4 seconds warm; none of them touches the reranker.</p>
+
+<h2 id="step-5">Step 5: Build your own memory from a turns file</h2>
+<p>The agent integrations are the intended on-ramp, but the format underneath is open: a <code>.funes.jsonl</code> file is one JSON object per turn, and anything that can write JSON lines — a script, a chat export, an issue tracker — can feed the same pipeline. That makes the local path fully testable without an agent, so we built a two-session memory of engineering decisions. Each turn needs <code>session_id</code>, <code>turn_uuid</code>, a dense <code>seq</code> from 0, an RFC 3339 UTC timestamp, <code>role</code>, <code>harness</code>, and <code>blocks</code>:</p>
+<pre><code class="language-json">{"format":1,"session_id":"demo-cache","turn_uuid":"t-0001","seq":0,"ts":"2026-12-20T10:00:00Z","role":"user","harness":"demo","blocks":[{"block_type":"text","text":"Should the API cache live in Redis or in process memory?"}]}
+{"format":1,"session_id":"demo-cache","turn_uuid":"t-0002","seq":1,"ts":"2026-12-20T10:01:00Z","role":"assistant","harness":"demo","blocks":[{"block_type":"text","text":"Decision: use an in-process LRU cache capped at 512 MB. Redis was rejected because the deployment has a single instance and the extra network hop cost more than it saved. Revisit if we scale past one replica."}]}</code></pre>
+<p>Validate before you index — <code>--check</code> parses, counts, and writes nothing:</p>
+<pre><code class="language-bash">funes index --check decisions.funes.jsonl
+# decisions.funes.jsonl — 4 turns, 4 chunks
+# checked 1 unit(s): 4 turns, 4 chunks, 0 rejected, 0 duplicate id(s)
+
+funes index --yes decisions.funes.jsonl
+# indexed sessions=2 skipped=0 chunks=4 embedded=4</code></pre>
+<p>Indexing four turns took 0.9 seconds and left an 80 KB memory; <code>funes status</code> then reported 4 chunks, 2 sessions, languages <code>eng 100%</code>. Validation is strict in a way we approve of: add one unknown field to a turn and the whole file is rejected with the field named — <code>unknown field 'bogus', expected one of …</code> — and a non-zero exit. A file is accepted or refused whole; nothing partial is written. Now recall against your own memory — no <code>--memory</code> flag means local:</p>
+<pre><code class="language-bash">funes recall "why did we reject Redis for the cache" -k 2</code></pre>
+<pre><code class="language-text">[2026-12-20T10:01:00Z] demo /demo-cac text  score=0.985
+  → get demo-cache --from 0 --to 4
+Decision: use an in-process LRU cache capped at 512 MB. Redis was rejected because
+the deployment has a single instance and the extra network hop cost more than it saved.
+Revisit if we scale past one replica.</code></pre>
+<p>The decision turn ranked first at 0.985, the question second at 0.870. Note the <code>get</code> range overshoots the two-turn session (<code>--from 0 --to 4</code>) — harmless, it reads what exists. This is the whole loop in miniature: decisions recorded once, in whatever tool, become answerable later by meaning rather than by filename.</p>
+
+<h2 id="step-6">Step 6: Learn the append-only contract before it bites</h2>
+<p>funes is append-only, and the consequences are mechanical, not philosophical. A chunk's id is derived from <code>session_id</code>, <code>turn_uuid</code>, and block position — the text is not an input. So re-indexing the same file is free and safe:</p>
+<pre><code class="language-bash">funes index --yes decisions.funes.jsonl
+# indexed sessions=2 skipped=0 chunks=0 embedded=0</code></pre>
+<p>But edit a stored turn under the same <code>turn_uuid</code> — we changed the cache cap from 512 MB to 1024 MB and re-indexed — and the edit is deduped away exactly like a duplicate: <code>chunks=0</code>, and <code>funes scan "1024" demo-cache</code> reports no matches. The correction never lands, and nothing warns you. The documented rule: an edit is a new turn. Give it a new <code>turn_uuid</code> (the docs suggest <code>&lt;id&gt;@&lt;updated_at&gt;</code> with colons dropped), the next <code>seq</code>, and the edit's timestamp; the earlier version stays in the store, and recency weighting is what makes the newer one win. Deletions are never reflected at all — there is a <code>scrub</code> command for redacting secrets from the local memory, but no per-session delete. If your transcripts contain things you may need to retract, understand this before you publish anything.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/huggingface-funes-agent-memory-recall-hands-on-tutorial/img3.webp" alt="Append-only behaviour measured: first index 4 chunks, re-index 0 chunks, edit under the same id 0 chunks and the new text absent"><figcaption>What a second index run did to our local memory. Diagram by AI Frontier Post.</figcaption></figure>
+<p>Two more properties follow from the design. Each memory pins one embedding model and stamps it into the dataset; funes embeds queries with the memory's model and refuses to push another model's vectors into it, so changing embedders means rebuilding from the transcripts — which is why the raw text is retained in every row. And secrets: the local memory keeps turns as written, redaction happens at publish time behind a fail-closed gate that holds back what it cannot redact. Local recall over your own history is only as private as your disk; the gate protects what leaves the machine.</p>
+
+<h2 id="step-7">Step 7: Wire it into an agent, and publish when ready</h2>
+<p>Everything above used the CLI directly. The intended daily setup is one command per agent (documented; we did not run it against a live agent in this test):</p>
+<pre><code class="language-bash">funes add claude    # or codex, pi, hermes</code></pre>
+<p>Per the README, that gives the agent <code>recall</code> and <code>get</code> as tools, builds the first index from its past sessions — subagent transcripts included — and installs a hook that keeps the index current at every turn. Add a second agent and it indexes into the same memory, so a decision made in Claude Code is recallable from Codex, with each hit labelled by harness. For agents without a native integration, funes is also a read-only MCP server over stdio. We probed it directly with a JSON-RPC <code>initialize</code> and <code>tools/list</code>: it identifies as <code>funes 1.15.0</code> and exposes six tools — <code>recall</code>, <code>get</code>, <code>scan</code>, <code>sessions</code>, <code>sketch</code>, <code>status</code>. Point any MCP client at <code>funes mcp</code> (optionally with a memory name, as in <code>funes mcp huggingface/funes-memory</code>) and it can read the memory; writing stays with the indexing hooks.</p>
+<p>Publishing is the step that needs an account. <code>funes push &lt;user|org&gt;/funes-memory</code> uploads your local memory's new chunks to a dataset repo you own — created private by default, made public only by a deliberate change on the Hub — after the secrets gate redacts credentials and holds back anything it cannot clean. From then on, <code>funes recall "…" --memory &lt;user|org&gt;/funes-memory</code> works from any machine, which is exactly how Step 2 read Hugging Face's memory. Two adjacent commands round out the surface: <code>funes ask claude "…"</code> borrows an installed agent to answer one question grounded in a memory, installing nothing; and <code>funes export &lt;dir&gt;</code> writes sessions as ATIF v1.7 trajectory files — we ran it on our local memory and got one JSON per session with <code>schema_version: "ATIF-v1.7"</code> and the turns as steps, which is the bridge to trajectory viewers and post-training pipelines.</p>
+
+<h2 id="alternatives">When to use this vs alternatives</h2>
+<p>Agent memory is a crowded shelf, and the honest dividing line is what gets stored. Tools in the mem0 or Letta line extract and maintain facts about a user or project — a curated, mutable store an application reads and writes through an SDK. funes stores the opposite: the unedited record of what your coding agents did, append-only, searchable by meaning and by literal, with provenance down to the turn. If your problem is "the agent should remember my preferences", funes is the wrong shape. If your problem is "we decided this three sessions ago, in a different tool, and nobody can find why", it is exactly the shape — and the dataset-as-memory trick means the record can be shared, versioned, and read by people who were not in the session.</p>
+<p>Against the other cross-agent memory layers we have covered — Hindsight's local-first memory, Beacon and GBrain's shared stores, claude-mem's Claude Code persistence — funes's differentiators are the verbatim, no-LLM ingest, the pinned-embedder Lance dataset you can publish as-is, and Hugging Face maintaining it in the open with a public memory you can interrogate before committing. Its costs are equally concrete: a 216 MB binary plus roughly a gigabyte of model and cache downloads, reranked recall measured in tens of seconds on CPU, no deletion story beyond secret-scrubbing, and an edit model you must respect or silently lose corrections. A team that treats transcripts as sensitive should also weigh the install-id telemetry (opt-out provided) and the fact that local memories keep credentials as written until publish-time redaction.</p>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>funes earns its trending week on a clear idea, executed deterministically: your agents' past sessions are a dataset, and datasets can be indexed, searched, published, and shared. In our hands the public memory answered real questions with turn-level provenance, a four-turn local memory indexed in under a second and recalled its decision at 0.985, re-indexing was a safe no-op, and the MCP server exposed the six read tools cleanly. The friction is real too — a slow first run, a reranker that costs 20 seconds a query on CPU and does not always beat the fused order, verbatim noise in the hits, and an append-only contract where edits under the same id vanish without a warning. Start where we did: install the binary, recall from <code>huggingface/funes-memory</code> to see the shape of the thing, build a small memory from a turns file, and only then run <code>funes add</code> on the agent you live in. If cross-session decisions are your recurring tax, this is the first memory tool that treats the transcript itself as the asset.</p>
+
+<h2 id="faq">Frequently asked questions</h2>
+<h3>Does funes need an API key or a Hugging Face account?</h3>
+<p>No for local use and for reading public memories — we did both with no account. Publishing your memory to the Hub with <code>funes push</code> needs a Hugging Face account; dataset repos it creates are private by default.</p>
+<h3>Which agents does funes support?</h3>
+<p>Claude Code, Codex, pi, and Hermes have native integrations via <code>funes add</code>. Any MCP client can read a memory through <code>funes mcp</code>, and any producer that writes <code>.funes.jsonl</code> turns files can feed the index — we built our test memory that way.</p>
+<h3>Why is the first recall so slow?</h3>
+<p>First use downloads the embedding model (BAAI/bge-small-en-v1.5), the reranker (Alibaba-NLP/gte-reranker-modernbert-base), and a cache of the remote memory. Our first public recall took 3 minutes 39 seconds and left about 935 MB of cache; warm reranked recall was 18–22 seconds on a 4-core VM, and 2.9 seconds with the reranker bypassed via <code>--candidates</code> equal to <code>-k</code>.</p>
+<h3>Can I edit or delete something funes has indexed?</h3>
+<p>Not in place. The store is append-only: re-emitting an edited turn under the same <code>turn_uuid</code> is deduped away — we verified the edit never appears. Give the edit a new <code>turn_uuid</code> and the next <code>seq</code>; the old version remains. There is no per-session delete; <code>funes scrub</code> redacts secrets from the local memory.</p>
+<h3>Is my history sent anywhere?</h3>
+<p>Indexing and recall run locally with local models; no generative model reads your sessions. Publishing is opt-in via <code>funes push</code>, gated by secret redaction. Separately, funes sends an anonymous install id and OS in its Hub User-Agent unless you set <code>DO_NOT_TRACK=1</code> or <code>FUNES_NO_TELEMETRY=1</code>.</p>
+
+<h2 id="sources">Sources</h2>
+<ul>
+<li><a href="https://github.com/huggingface/funes" rel="nofollow">huggingface/funes on GitHub — README, commands, installers, 1,738 stars when checked</a></li>
+<li><a href="https://github.com/huggingface/funes/blob/main/docs/funes-jsonl.md" rel="nofollow">The funes JSONL format — turn schema, identity rules, validation</a></li>
+<li><a href="https://huggingface.co/blog/ariG23498/funes-lance" rel="nofollow">funes: Local Memory for Coding Agents, Built on Lance — Hugging Face blog</a></li>
+<li><a href="https://startupcorners.com/digest/devtools-digest-2026-12-28" rel="nofollow">GitHub Trending December 28, 2026 — huggingface/funes +287 stars today</a></li>
+</ul>
+
+<h2 id="related">Related articles</h2>
+<div class="rel-grid">
+<a class="rel-card" href="/articles/hindsight-local-agent-memory-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Give your AI agent a real memory: hands-on with Hindsight, the local-first memory layer</h3><div class="meta">Sofia Almeida · September 29, 2026 · 13 min read</div></a>
+<a class="rel-card" href="/articles/agent-beacon-cross-harness-agent-memory-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Beacon, hands-on: one memory layer for every coding agent you run</h3><div class="meta">Priya Nair · December 9, 2026 · 15 min read</div></a>
+<a class="rel-card" href="/articles/ai-memory-cross-agent-handoff-tutorial/"><span class="chip tutorials">Tutorials</span><h3>ai-memory: one memory for every coding agent — hands-on with cross-agent handoffs</h3><div class="meta">Sofia Almeida · November 15, 2026 · 16 min read</div></a>
+<a class="rel-card" href="/articles/codebase-memory-mcp-local-code-graph-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Codebase Memory MCP, hands-on: index your repo into a local code graph your agent can query</h3><div class="meta">Sofia Almeida · December 19, 2026 · 10 min read</div></a>
+</div>
+
+</div>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
