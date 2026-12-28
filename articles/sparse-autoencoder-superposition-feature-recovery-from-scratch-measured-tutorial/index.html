@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Sparse autoencoders from scratch: unmix superposition and recover the hidden features, measured — AI Frontier Post</title>
+<meta name="description" content="Neurons are mixtures because models pack more features than they have dimensions. We build a ground-truth superposition lab — 64 true features in 32 dims — train L1 and TopK sparse autoencoders in pure NumPy, and measure what real SAE papers can only estimate: TopK recovers all 64 features at cosine above 0.99, while L1 shrinks every magnitude it keeps.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/sparse-autoencoder-superposition-feature-recovery-from-scratch-measured-tutorial/">
+<meta property="og:title" content="Sparse autoencoders from scratch: unmix superposition and recover the hidden features, measured">
+<meta property="og:description" content="Neurons are mixtures because models pack more features than they have dimensions. We build a ground-truth superposition lab — 64 true features in 32 dims — train L1 and TopK sparse autoencoders in pure NumPy, and measure what real SAE papers can only estimate: TopK recovers all 64 features at cosine above 0.99, while L1 shrinks every magnitude it keeps.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/sparse-autoencoder-superposition-feature-recovery-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/sparse-autoencoder-superposition-feature-recovery-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-28">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Sparse autoencoders from scratch: unmix superposition and recover the hidden features, measured", "description": "Neurons are mixtures because models pack more features than they have dimensions. We build a ground-truth superposition lab \u2014 64 true features in 32 dims \u2014 train L1 and TopK sparse autoencoders in pure NumPy, and measure what real SAE papers can only estimate: TopK recovers all 64 features at cosine above 0.99, while L1 shrinks every magnitude it keeps.", "datePublished": "2026-12-28", "dateModified": "2026-12-28", "author": {"@type": "Person", "name": "Sofia Almeida"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/sparse-autoencoder-superposition-feature-recovery-from-scratch-measured-tutorial/", "image": "https://aifrontierpost.com/articles/sparse-autoencoder-superposition-feature-recovery-from-scratch-measured-tutorial/cover.webp"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Do I need a GPU or PyTorch to run this?", "acceptedAnswer": {"@type": "Answer", "text": "No. The lab is pure NumPy on CPU: 8,000 Adam steps over batches of 1,024 synthetic 32-dimensional activations. One configuration took roughly one to two minutes on a 4-core VM. Real-activation SAEs need GPUs and a framework such as SAE Lens."}}, {"@type": "Question", "name": "Why exactly 3 active features?", "acceptedAnswer": {"@type": "Answer", "text": "For measurability: a fixed true sparsity makes k = 3 the provably right budget. Step 7 relaxes it to 6 active features and adds noise. Real per-token sparsity varies, which BatchTopK and JumpReLU address."}}, {"@type": "Question", "name": "What does FVU mean, and what is a good value?", "acceptedAnswer": {"@type": "Answer", "text": "Fraction of variance unexplained: reconstruction MSE divided by total activation variance. Our TopK lab run scores 0.0415 at L0 = 3, with an oracle-code floor of 0.0007. FVU comparisons are only meaningful at matched L0 on the same activations."}}, {"@type": "Question", "name": "Why are so many latents dead?", "acceptedAnswer": {"@type": "Answer", "text": "Winner-take-all training on an overcomplete dictionary: 45% dead at 128 latents for 64 true features here; roughly 65% dead in Anthropic's 34M-feature SAE. Production training fights it with dead-neuron resampling or an AuxK auxiliary loss."}}, {"@type": "Question", "name": "Can I point this code at a real model's activations?", "acceptedAnswer": {"@type": "Answer", "text": "The trainer itself, yes, but you lose ground-truth metrics and gain activation collection, normalisation, dead-latent handling, and interpretability evaluation. For that, use SAE Lens."}}]}</script>
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Sparse autoencoders from scratch: unmix superposition and recover the hidden features, measured</h1>
+<p class="lede">Neurons are mixtures because models pack more features than they have dimensions. We build a ground-truth superposition lab — 64 true features in 32 dims — train L1 and TopK sparse autoencoders in pure NumPy, and measure what real SAE papers can only estimate: TopK recovers all 64 features at cosine above 0.99, while L1 shrinks every magnitude it keeps.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 28, 2026 · 12 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Build a superposition lab with known ground truth (64 features, 32 dims, 3 active), train TopK and L1 sparse autoencoders in pure NumPy, and measure recovery directly: TopK at k=3 recovers all 64 features at cosine &gt; 0.99 with FVU 0.042, while L1 needs L0 = 20.8 for the same FVU and shrinks magnitudes to ~0.75×. The dictionary is not the bottleneck — encoder selection under interference is (oracle-code FVU 0.0007).</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> a ground-truth superposition lab plus L1 and TopK sparse autoencoders, hand-written gradients, five evaluation metrics</li><li><b>Stack:</b> Python 3.10+ and NumPy only, CPU, no downloads or API keys</li><li><b>Measured:</b> 19 training runs — λ sweep, k sweep, dictionary-size sweep, seeds, density and noise stress tests</li><li><b>Cost:</b> free; roughly one to two minutes per configuration on a 4-core VM</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/sparse-autoencoder-superposition-feature-recovery-from-scratch-measured-tutorial/cover.webp" alt="Sparse autoencoder diagram: a mixed 32-dimensional activation encoded into 128 latents with 3 active, then reconstructed"><figcaption>Unmixing superposition with a sparse dictionary. Diagram by AI Frontier Post.</figcaption></figure>
+<div class="article-body">
+<p>Open a trained language model and ask what one neuron means, and you will usually get nonsense. In Anthropic's one-layer transformer study, a single MLP neuron responded to academic citations, English dialogue, HTTP requests, and Korean text. That is not a broken neuron. It is the expected consequence of <b>superposition</b>: a model with <i>d</i> activation dimensions wants to represent far more than <i>d</i> concepts, so it stores concepts as <i>directions</i> in activation space — almost-orthogonal vectors that overlap a little — rather than giving each concept its own neuron. Neurons are then mixtures, and mixtures do not have names.</p>
+<p>The tool the interpretability field built to unmix them is the <b>sparse autoencoder</b> (SAE). Anthropic decomposed a 512-neuron MLP layer into dictionaries of up to 131,072 features and found units for DNA sequences, Hebrew script, and base64 that no neuron contained; a year later they scaled the same recipe to 34 million features on Claude 3 Sonnet's residual stream, with fewer than 300 features active per token and at least 65% of activation variance reconstructed. OpenAI's group then showed that a <b>TopK</b> activation — keep exactly <i>k</i> latents, zero the rest — beats the original L1 penalty on the reconstruction–sparsity frontier and scales to a 16-million-latent SAE on GPT-4.</p>
+<p>Those papers share one limitation you cannot fix on a real model: nobody knows the true features, so "recovery" is judged by eye. This tutorial removes that limitation. You will build a controlled superposition lab — 64 true features packed into 32 dimensions, exactly 3 active at a time — where the ground truth is known to the last decimal. Then you will train L1 and TopK sparse autoencoders from scratch in pure NumPy (no PyTorch, no GPU, no API key), and measure the things real SAE papers can only estimate: how many true features come back, at what cosine similarity, how much the L1 penalty shrinks the activations it keeps, how many latents die, and where the reconstruction error actually lives. The headline result, up front: the TopK SAE recovers <b>all 64 true features at cosine similarity above 0.99</b>, while the L1 SAE needs seven times as many active latents to match TopK's reconstruction and systematically reports feature magnitudes at about <b>three quarters</b> of their true size. Every number below comes from runs of the code printed here.</p>
+
+<h2 id="what-you-need">What you'll need</h2>
+<ul>
+<li>Python 3.10+ and NumPy (<code>pip install numpy</code>). That is the entire stack — the optimizer, gradients, and metrics are written out by hand so nothing is hidden inside a framework.</li>
+<li>Any CPU. One training run is 8,000 Adam steps on batches of 1,024 synthetic activations; on our 4-core VM that took roughly one to two minutes per configuration. The full sweep tables below are 19 such runs.</li>
+<li>No model download, account, or API key. The "activations" are synthetic by design — that is what makes ground-truth recovery measurable. Step 8 maps every piece onto real model activations.</li>
+<li>Basic linear algebra: matrix shapes, cosine similarity, and what a gradient is. Everything else is derived as it appears.</li>
+</ul>
+
+<h2 id="step-1">Step 1: Build a superposition lab with known ground truth</h2>
+<p>A feature, in the linear-representation view, is a direction. Our lab therefore starts with 64 unit-norm directions in a 32-dimensional space — twice as many features as dimensions, so no orthogonal basis can hold them all, exactly the pressure that creates superposition in Elhage and colleagues' toy models. Each synthetic activation picks exactly 3 of the 64 features, gives each a magnitude uniform in [0.5, 1.5], and sums the scaled directions:</p>
+<pre><code class="language-python">import numpy as np
+
+D_DIM, N_TRUE = 32, 64          # activation dims, true hidden features
+rng = np.random.default_rng(0)
+D_TRUE = rng.standard_normal((D_DIM, N_TRUE))
+D_TRUE /= np.linalg.norm(D_TRUE, axis=0)          # unit-norm feature directions
+
+def gen(n, s=3, rng=rng):
+    """n activations, each a sum of exactly s true features."""
+    f = np.zeros((n, N_TRUE))
+    idx = np.argsort(rng.random((n, N_TRUE)), axis=1)[:, :s]
+    np.put_along_axis(f, idx, rng.uniform(0.5, 1.5, (n, s)), axis=1)
+    return f, f @ D_TRUE.T
+
+F_TR, X_TR = gen(200_000)
+F_TE, X_TE = gen(20_000)</code></pre>
+<p>Three choices here deserve a sentence each, because each mirrors a real SAE assumption. First, feature magnitudes are <b>non-negative</b> — a feature is present to a degree or absent, which is why SAE latents use ReLU-family activations rather than signed codes. Second, the code is <b>sparse</b>: 3 of 64 features per activation, the property that lets overlapping directions be told apart at all (compressed sensing rests on the same fact). Third, the directions are <b>random</b>, so pairwise cosines concentrate near zero with a spread of about 1/√32 ≈ 0.18 — that residual overlap is the interference every encoder in this tutorial has to fight, and Step 6 shows it, not the dictionary, is the binding constraint.</p>
+<p>Sanity-check the lab before training anything: <code>(F_TR &gt; 0).sum(1).mean()</code> is exactly 3.0, the mean activation norm is about 1.75, and the total variance across the 32 dimensions — the denominator of every FVU number below — is about 3.10. If your numbers differ, your seed or generator differs; everything downstream is seeded, so they should not.</p>
+
+<h2 id="step-2">Step 2: The SAE, and the five numbers that judge it</h2>
+<p>A sparse autoencoder is a one-hidden-layer network trained to reconstruct its input through a wider, sparse code. With <i>x</i> the activation, <i>N</i> the dictionary size (128 here, a 4× expansion over the 32 input dims), and <i>f</i> the sparse code:</p>
+<pre><code class="language-text">pre   = W_enc (x - b_dec) + b_enc        # encoder pre-activations, shape (N,)
+f     = activation(pre)                  # sparse code: ReLU (L1) or TopK
+x_hat = W_dec f + b_dec                  # reconstruction, shape (32,)
+loss  = mean ||x - x_hat||^2  (+ lam * mean ||f||_1   for the L1 variant)</code></pre>
+<p>Four details carry most of the practical weight. The decoder columns of <code>W_dec</code> are constrained to <b>unit norm</b> — otherwise the L1 variant can cheat by shrinking <i>f</i> and inflating the decoder, paying less penalty for the same reconstruction. The bias <code>b_dec</code> is <b>subtracted before encoding and added back after decoding</b>, and it is trainable: it absorbs the mean activation so latents only have to explain variation. (Fix it at the data mean instead and you put a floor under reconstruction error, because every latent then has to spend magnitude cancelling the offset — we measured exactly that failure while building this lab.) Encoder and decoder are <b>untied</b>: the encoder is free to tilt away from the decoder directions to cancel interference from neighbouring features, which a tied encoder cannot do. And the two variants differ only in how sparsity is enforced — a soft L1 tax on every unit of activation, or TopK's hard budget of exactly <i>k</i> survivors.</p>
+<p>Judge every run with the same five numbers, all computed on the held-out 20,000 activations:</p>
+<ul>
+<li><b>FVU</b> (fraction of variance unexplained): mean squared reconstruction error divided by total activation variance. 0 is perfect; 1.0 means you reconstructed the mean and nothing else. Real SAEs on residual streams typically land between 0.1 and 0.35.</li>
+<li><b>L0</b>: mean number of active latents per activation. This is the sparsity you actually bought, as opposed to the λ or <i>k</i> you asked for.</li>
+<li><b>Recovery</b>: for each of the 64 true directions, the best cosine similarity over all learned decoder columns. We report the mean and the fraction above 0.99. This is the metric real-model SAE work cannot compute.</li>
+<li><b>Dead fraction</b>: latents that never activate on the 20,000 test activations. Dead latents are wasted dictionary — Anthropic's 34M-feature SAE was roughly 65% dead.</li>
+<li><b>Slope</b>: regress each matched latent's activation against the true feature magnitude where that feature is on. A slope of 1.0 means magnitudes are honest; below 1.0 is shrinkage, the L1 penalty's signature defect.</li>
+</ul>
+
+<h2 id="step-3">Step 3: Train it — hand-written gradients, unit-norm decoder</h2>
+<p>Here is the whole trainer. It is deliberately framework-free: the backward pass is four lines of matrix calculus, and seeing them is the point. The reconstruction gradient flows to the decoder (<code>g_Wdec</code>) and back into the code (<code>g_f</code>); the L1 variant adds its constant tax <code>lam</code> to every active latent's gradient; the activation mask <code>f &gt; 0</code> gates everything upstream; and the decoder gradient has its radial component removed so columns stay on the unit sphere, with an explicit renormalisation after each step as belt and braces.</p>
+<pre><code class="language-python">class Adam:
+    def __init__(self, params, lr):
+        self.m = [np.zeros_like(p) for p in params]
+        self.v = [np.zeros_like(p) for p in params]
+        self.t, self.lr = 0, lr
+    def step(self, params, grads):
+        self.t += 1
+        for i, (p, g) in enumerate(zip(params, grads)):
+            self.m[i] = 0.9 * self.m[i] + 0.1 * g
+            self.v[i] = 0.999 * self.v[i] + 0.001 * g * g
+            mh = self.m[i] / (1 - 0.9 ** self.t)
+            vh = self.v[i] / (1 - 0.999 ** self.t)
+            p -= self.lr * mh / (np.sqrt(vh) + 1e-8)
+
+def train(N=128, mode="topk", k=3, lam=0.4, steps=8000, bs=1024,
+          lr=2e-3, seed=1):
+    r = np.random.default_rng(seed)
+    W_dec = r.standard_normal((D_DIM, N))
+    W_dec /= np.linalg.norm(W_dec, axis=0)        # dictionary directions
+    W_enc = W_dec.T.copy() * 0.5
+    b_enc, b_dec = np.zeros(N), X_TR.mean(0).copy()
+    params = [W_enc, b_enc, W_dec, b_dec]
+    opt = Adam(params, lr)
+    for step in range(steps):
+        opt.lr = lr * (0.1 + 0.9 * 0.5 * (1 + np.cos(np.pi * step / steps)))
+        x = X_TR[r.integers(0, len(X_TR), bs)]
+        xc = x - b_dec
+        pre = xc @ W_enc.T + b_enc
+        if mode == "topk":                        # keep k largest, ReLU
+            thr = np.partition(pre, -k, axis=1)[:, -k][:, None]
+            f = np.where((pre >= thr) &amp; (pre &gt; 0), pre, 0.0)
+        else:                                     # L1 SAE: plain ReLU
+            f = np.maximum(pre, 0)
+        err = (f @ W_dec.T + b_dec) - x
+        g_xhat = 2 * err / bs                     # d mean||x-xhat||^2
+        g_Wdec = g_xhat.T @ f
+        g_f = g_xhat @ W_dec
+        if mode == "l1":
+            g_f = g_f + lam / bs                  # d lam * mean||f||_1
+        g_pre = g_f * (f &gt; 0)
+        g_Wdec -= W_dec * np.sum(g_Wdec * W_dec, axis=0)   # stay unit-norm
+        opt.step(params, [g_pre.T @ xc, g_pre.sum(0), g_Wdec,
+                          g_xhat.sum(0) - (g_pre @ W_enc).sum(0)])
+        W_dec /= np.linalg.norm(W_dec, axis=0)
+    return W_enc, b_enc, W_dec, b_dec</code></pre>
+<p>Two implementation notes. TopK here keeps the <i>k</i> largest pre-activations and applies ReLU to the survivors, so L0 is at most <i>k</i> and in practice exactly <i>k</i>; Gao and colleagues' formulation keeps the <i>k</i> largest without a separate ReLU, which coincides whenever the <i>k</i>-th largest is positive, as it essentially always is after warmup. And the learning rate cosine-decays to 10% of its start value — with a constant rate the dictionary directions keep jittering around their targets and recovery cosine stalls visibly lower.</p>
+<p>The evaluator is the five metrics from Step 2, verbatim:</p>
+<pre><code class="language-python">def encode(W, mode, k, x):
+    W_enc, b_enc, W_dec, b_dec = W
+    pre = (x - b_dec) @ W_enc.T + b_enc
+    if mode == "topk":
+        thr = np.partition(pre, -k, axis=1)[:, -k][:, None]
+        return np.where((pre &gt;= thr) &amp; (pre &gt; 0), pre, 0.0)
+    return np.maximum(pre, 0)
+
+def evaluate(W, mode, k=3):
+    W_enc, b_enc, W_dec, b_dec = W
+    f = encode(W, mode, k, X_TE)
+    xhat = f @ W_dec.T + b_dec
+    fvu = np.mean(np.sum((X_TE - xhat) ** 2, axis=1)) / np.sum(X_TE.var(0))
+    cos = np.abs(W_dec.T @ D_TRUE)                # learned vs true directions
+    best, match = cos.max(0), cos.argmax(0)
+    slopes = [np.polyfit(F_TE[F_TE[:, j] &gt; 0, j],
+                         f[F_TE[:, j] &gt; 0, match[j]], 1)[0]
+              for j in range(N_TRUE) if best[j] &gt; 0.9]
+    return dict(FVU=fvu, L0=(f &gt; 1e-6).sum(1).mean(), rec=best.mean(),
+                rec99=(best &gt; 0.99).mean(),
+                dead=((f &gt; 1e-6).sum(0) == 0).mean(),
+                slope=np.mean(slopes))
+
+if __name__ == "__main__":
+    for mode, kw in [("topk", dict(k=3)), ("l1", dict(lam=0.4))]:
+        ev = evaluate(train(mode=mode, **kw), mode, kw.get("k", 3))
+        print(mode, kw, {k_: round(float(v), 4) for k_, v in ev.items()})</code></pre>
+
+<h2 id="step-4">Step 4: TopK at the true sparsity — every feature comes back</h2>
+<p>Run the file. The TopK line, with <i>k</i> set to the true number of active features, is the result the whole lab exists to produce:</p>
+<pre><code class="language-text">topk {'k': 3} {'FVU': 0.0415, 'L0': 3.0, 'rec': 0.9987, 'rec99': 1.0, 'dead': 0.4531, 'slope': 0.897}</code></pre>
+<p>Read it slowly. Mean recovery cosine is <b>0.9987</b> and <b>every one of the 64 true features</b> has a learned decoder column within cosine 0.99 of it — the dictionary the SAE found from unlabelled sums is, direction for direction, the dictionary that generated the data. That is dictionary learning working exactly as advertised, verified against ground truth instead of by inspecting top-activating examples. Two seeds with different initialisations land in the same place (FVU 0.0412 and 0.0411, mean recovery 0.9986 in both, 100% of features above 0.99), so this is a property of the setup, not a lucky run.</p>
+<p>And yet FVU is 0.0415, not ~0. If the dictionary is essentially perfect, why is 4% of the variance unexplained? Because reconstruction needs two things — the right directions <i>and</i> the right code — and only the first is perfect. Feed the <i>true</i> code through the learned dictionary (an oracle no real SAE gets) and FVU collapses to <b>0.0007</b>. The encoder, choosing 3 latents per activation from interfering pre-activations, picks a matched latent for <b>95.6%</b> of truly-active features; the other 4.4% of selections land on a neighbour, and each miss costs roughly a feature's worth of energy. The slope of 0.897 tells the companion story: even when selection is right, the linear encoder's magnitude estimate is shrunk about 10%, because interference from the other two active features acts like noise and the mean-squared-error-optimal estimate under noise is a shrunk one. <b>The dictionary is not the bottleneck; the encoder's selection under interference is.</b> Keep that sentence — it explains half the design decisions in modern SAE variants.</p>
+<p>The dead fraction, 45%, is the third lesson. The dictionary has 128 slots for 64 true features, and TopK's winner-take-all gradient means a latent that starts losing early may never win again: about 70 latents do all the work. On a real model you cannot know whether a dead latent is surplus or a rare feature that never got its chance, which is why production SAE training adds machinery aimed squarely at this number — Anthropic resampled dead neurons during training, and Gao and colleagues' AuxK loss lets dead latents train on the reconstruction residual. In the lab we can say plainly: at 2× the true feature count, nearly half the dictionary is waste.</p>
+
+<h2 id="step-5">Step 5: The L1 penalty — same directions, dishonest magnitudes</h2>
+<p>Now the second line of output, and the λ sweep behind it. The L1 SAE is the original Anthropic recipe: ReLU code, MSE plus λ·‖f‖₁. Sweeping λ over two orders of magnitude traces the trade-off the penalty forces:</p>
+<div class="table-wrap"><table><thead><tr><th>λ</th><th>L0</th><th>FVU</th><th>recovery</th><th>&gt;0.99</th><th>slope</th></tr></thead><tbody><tr><td>0.1</td><td>20.81</td><td>0.0405</td><td>0.9657</td><td>9%</td><td>0.705</td></tr><tr><td>0.2</td><td>10.87</td><td>0.0643</td><td>0.9858</td><td>38%</td><td>0.766</td></tr><tr><td>0.4</td><td>7.26</td><td>0.0998</td><td>0.9905</td><td>63%</td><td>0.750</td></tr><tr><td>0.8</td><td>5.23</td><td>0.2049</td><td>0.9912</td><td>66%</td><td>0.685</td></tr></tbody></table></div>
+<p>Three patterns matter. First, <b>L0 is an output, not a setting</b>: you choose λ and discover what sparsity you bought, and the mapping depends on activation scale, dictionary size, and data — which is why comparing L1 SAEs across papers by λ is meaningless and comparing by measured L0 is not. Second, recovery improves as λ grows and the code sparsifies — a dense code (L0 ≈ 20.8 at λ = 0.1) reconstructs beautifully (FVU 0.0405) by spreading each activation across dozens of small latents, none of which needs to align with a true feature, and recovery suffers accordingly. Sparsity is not a cosmetic preference; it is the pressure that forces latents onto true directions. Third, and most damning, the <b>slope never approaches 1</b>: at the λ whose L0 is closest to the truth, matched latents report magnitudes at roughly 0.75× their true size.</p>
+<p>That shrinkage is not an optimisation failure; it is arithmetic. Take one active feature with unit direction <i>d</i>, residual <i>r</i> along it, and code value <i>f</i> ≥ 0. The loss along that direction is (r − f)² + λf, minimised at f* = max(0, r − λ/2). Every surviving activation is taxed a fixed λ/2, and any feature weaker than λ/2 is zeroed outright. The L1 penalty cannot distinguish "this latent should be off" from "this latent should be smaller", so it does both. Gao and colleagues identify exactly this bias as a core motivation for TopK, and the lab lets you watch it: TopK's slope is 0.897 (interference shrinkage only), the L1 slope at comparable sparsity is 0.69–0.77 across the sweep (interference plus tax). Gated and JumpReLU SAEs exist largely to keep a learnable threshold while removing this tax — the gate decides <i>whether</i>, a separate path decides <i>how much</i>.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/sparse-autoencoder-superposition-feature-recovery-from-scratch-measured-tutorial/img2.webp" alt="Reconstruction-sparsity frontier: TopK reaches FVU 0.042 at L0 3, L1 needs L0 20.8 for the same FVU"><figcaption>FVU against measured L0 for TopK and L1 SAEs, 128 latents. Diagram by AI Frontier Post.</figcaption></figure>
+<p>Plotting both families as FVU against measured L0 — the reconstruction–sparsity frontier — makes the comparison honest: at every sparsity level the lab can reach, the TopK point sits at or below the L1 curve, and it reaches L0 = 3, which the L1 sweep never does without destroying reconstruction. That frontier, not any single run, is the right way to compare SAE architectures, on synthetic or real activations alike.</p>
+
+<h2 id="step-6">Step 6: Choosing k and dictionary size — where the knobs actually bite</h2>
+<p>TopK replaces the λ mystery with two explicit knobs, and the lab shows what each one costs. First <i>k</i>, the sparsity budget, against a truth of 3:</p>
+<div class="table-wrap"><table><thead><tr><th>k</th><th>FVU</th><th>recovery</th><th>&gt;0.99</th><th>dead</th><th>slope</th></tr></thead><tbody><tr><td>1</td><td>0.4545</td><td>0.8767</td><td>0%</td><td>9%</td><td>0.904</td></tr><tr><td>2</td><td>0.2032</td><td>0.9993</td><td>100%</td><td>27%</td><td>1.332</td></tr><tr><td><b>3 (true)</b></td><td><b>0.0415</b></td><td><b>0.9987</b></td><td><b>100%</b></td><td><b>45%</b></td><td><b>0.897</b></td></tr><tr><td>4</td><td>0.0535</td><td>0.9953</td><td>100%</td><td>23%</td><td>1.026</td></tr><tr><td>6</td><td>0.0503</td><td>0.9848</td><td>88%</td><td>2%</td><td>1.000</td></tr></tbody></table></div>
+<p>Undershooting <i>k</i> is brutal and legible: at <i>k</i> = 1 the SAE must drop two of every three true features, FVU balloons, yet recovery stays high — the dictionary still learns the directions, it just cannot use them all at once. Overshooting is subtler and, in this lab, simply worse: <i>k</i> = 4 and 6 do not even improve FVU (0.054 and 0.050 against 0.042 at <i>k</i> = 3), because the spare slots let the dictionary split true features across near-duplicate latents and soak up interference instead of committing to one clean direction — recovery falls to 0.985 at <i>k</i> = 6 while dead fraction collapses, the signature of latents being spent on duplicates. Note also the slope at <i>k</i> = 2: 1.33. Starved of a slot, the encoder <i>inflates</i> the two magnitudes it keeps to compensate for the dropped third feature — magnitude honesty fails in both directions when the budget is wrong. On real activations the true L0 is unknown and varies by token, which is precisely the weakness BatchTopK addresses — a fixed budget per batch rather than per token, so easy tokens spend less and hard tokens spend more, at the same average sparsity. SAE Lens, the standard open-source SAE toolkit, now recommends BatchTopK or JumpReLU over plain TopK for exactly this reason.</p>
+<p>Then dictionary size <i>N</i>, at fixed <i>k</i> = 3 — the expansion-factor question every SAE run must answer:</p>
+<div class="table-wrap"><table><thead><tr><th>N latents</th><th>expansion</th><th>FVU</th><th>recovery</th><th>&gt;0.99</th><th>dead</th></tr></thead><tbody><tr><td>32</td><td>1×</td><td>0.3098</td><td>0.7723</td><td>0%</td><td>0%</td></tr><tr><td>64</td><td>2×</td><td>0.0788</td><td>0.9769</td><td>84%</td><td>8%</td></tr><tr><td>96</td><td>3×</td><td>0.0439</td><td>0.9961</td><td>97%</td><td>30%</td></tr><tr><td><b>128</b></td><td><b>4×</b></td><td><b>0.0415</b></td><td><b>0.9987</b></td><td><b>100%</b></td><td><b>45%</b></td></tr><tr><td>192</td><td>6×</td><td>0.0408</td><td>0.9987</td><td>100%</td><td>54%</td></tr><tr><td>256</td><td>8×</td><td>0.0401</td><td>0.9987</td><td>100%</td><td>63%</td></tr></tbody></table></div>
+<figure class="inline-art"><img class="story-image" src="/articles/sparse-autoencoder-superposition-feature-recovery-from-scratch-measured-tutorial/img3.webp" alt="Dictionary size sweep: recovery cosine saturates near 1.0 by 96 latents while dead fraction climbs to 63 percent at 256"><figcaption>Recovery and dead fraction against dictionary size at k = 3. Diagram by AI Frontier Post.</figcaption></figure>
+<p>Below the true feature count (<i>N</i> = 32, 64) recovery is capped by arithmetic: 32 slots cannot hold 64 directions, so latents compromise between features and cosine stalls. At and above 2× the true count, recovery saturates — and the dead fraction takes over as the cost, climbing with every doubling. Anthropic observed the real-model version of this curve: dead features went from roughly 2% at 1M features to 35% at 4M and 65% at 34M, while larger dictionaries split coarse features into finer, still-interpretable children (one base64 feature becoming three). The lab's version is cleaner but the shape is the same: <b>expansion buys resolution until it buys mostly corpses</b>, and the only way to know where you are on that curve is to measure dead fraction and recovery proxies, not to copy another paper's expansion factor.</p>
+
+<h2 id="step-7">Step 7: Stress the lab — denser codes and noise</h2>
+<p>A lab that only works at its design point teaches little. Two stress tests, each a one-line change to the generator. First, density: regenerate with <code>s=6</code> — six true features per activation, double the interference — and train at <i>k</i> = 3 and <i>k</i> = 6. Second, noise: add Gaussian noise of σ = 0.1 per dimension to train and test activations (per-dimension signal standard deviation is about 0.31, so this is a substantial corruption) and train at <i>k</i> = 3.</p>
+<div class="table-wrap"><table><thead><tr><th>setting</th><th>k</th><th>FVU</th><th>recovery</th><th>&gt;0.99</th><th>dead</th><th>slope</th></tr></thead><tbody><tr><td>baseline (3 active)</td><td>3</td><td>0.0415</td><td>0.9987</td><td>100%</td><td>45%</td><td>0.897</td></tr><tr><td>6 active features</td><td>3</td><td>0.3025</td><td>0.9889</td><td>72%</td><td>0%</td><td>1.055</td></tr><tr><td>6 active features</td><td>6</td><td>0.1098</td><td>0.9908</td><td>91%</td><td>23%</td><td>0.922</td></tr><tr><td>noise σ=0.1/dim</td><td>3</td><td>0.1384</td><td>0.9978</td><td>100%</td><td>28%</td><td>0.997</td></tr></tbody></table></div>
+<p>Density is the harsher stress. Doubling the true code to 6 active features while keeping <i>k</i> = 3 sends FVU to 0.303 — the budget simply cannot hold the code — and even at the correct <i>k</i> = 6, FVU is 0.110 against the baseline 0.042, with encoder selection recall falling from 95.6% to 82.3%: more simultaneous features means more interference per selection, exactly the regime real residual streams live in. Recovery of directions stays high throughout (0.989–0.991), reinforcing Step 4's lesson that dictionary and encoder fail independently. Noise tells the opposite story. With σ = 0.1 Gaussian noise per dimension, FVU rises to 0.138 — but the oracle code through the learned dictionary scores 0.095, which is the noise floor itself (noise variance 32 × 0.01 = 0.32 against total variance ≈ 3.42), and recovery is untouched at 0.9978 with every feature above 0.99. The SAE correctly refuses to spend latents modelling noise. An FVU of 0.138 here signals a <i>healthy</i> SAE on noisy data, not a worse dictionary — a distinction you can only make because the lab knows the floor.</p>
+<p>The practical translation: an SAE's measured FVU on real activations mixes three unrelated quantities — dictionary quality, encoder selection under interference, and the intrinsic noise/density of the activation distribution. Two SAEs with identical FVU can differ completely in feature quality, and an FVU improvement from raising <i>k</i> may be buying interference absorption rather than better features. Report L0, dead fraction, and a recovery or interpretability proxy alongside FVU, or you are reporting the least informative number available.</p>
+
+<h2 id="which-approach">Which approach should you use?</h2>
+<ul>
+<li><b>Learning or teaching:</b> TopK, as here. Sparsity is a setting you can reason about, magnitudes are honest up to interference, and the failure modes (dead latents, selection misses) are visible in five numbers.</li>
+<li><b>Real model activations, today:</b> BatchTopK or JumpReLU via SAE Lens. Both keep TopK's freedom from shrinkage while letting per-token sparsity vary; JumpReLU additionally learns a per-latent threshold, at the cost of trickier training. Plain L1 remains useful as a baseline and for reproducing older results — budget for dead-neuron resampling and never compare λ across setups.</li>
+<li><b>When magnitudes matter</b> (steering, ablation, circuit analysis): avoid plain L1. A slope near 0.75 means your intervention strengths and feature attributions are systematically understated before you begin.</li>
+<li><b>Dictionary size:</b> start at 8–16× expansion for residual-stream work (the lab saturates far earlier because its true feature count is only 2× the dimension), then let dead fraction and feature-splitting inspection — not habit — decide whether to scale.</li>
+</ul>
+
+<h2 id="step-8">Step 8: From the lab to real activations</h2>
+<p>Everything above transfers, with the ground-truth metrics swapped for proxies. Collect activations at one hook point (residual stream mid-layer is the current default; MLP activations were the original site) over as many tokens as you can afford — Anthropic used 8 billion samples for a 512-neuron layer, and feature sharpness kept improving with data. Normalise activation scale before training so λ or <i>k</i> mean something stable across layers. Train with the same unit-norm decoder constraint and trainable <code>b_dec</code>; add AuxK or dead-latent resampling once dead fraction climbs. Then evaluate the way the lab taught you, minus recovery: FVU and L0 for the frontier, dead fraction for waste, <b>loss recovered</b> — substitute the SAE reconstruction into the model and measure how much of the layer's contribution to next-token loss survives (79% for Anthropic's 4,096-feature A/1, 94.5% at 131,072 features) — and human or automated interpretability scoring of top-activating examples for the features themselves.</p>
+<p>Hold the caveats as firmly as the method. Features split as dictionaries grow, so "the" feature for a concept is partly a function of <i>N</i>. Related failure modes — feature absorption, where a specific latent swallows a general one, and incomplete coverage, where rare concepts never earn a latent (Anthropic found a concept needs training frequency around 1/(alive features) for a better-than-even chance of its own feature) — mean an SAE is a lens with known distortions, not an X-ray. The lab's contribution is that you have now seen each distortion in a setting where you could measure it exactly: shrinkage as a slope, waste as a dead fraction, selection error as the gap between oracle and encoder FVU. On a real model those quantities hide inside proxies. Knowing their shapes is what keeps the proxies honest.</p>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>Superposition makes neurons uninterpretable mixtures; a sparse autoencoder unmixes them by forcing activations through a wide, sparse dictionary. In a lab where the truth is known, a TopK SAE recovers all 64 hidden features at cosine above 0.99 from 32-dimensional mixtures — and still leaves 4% of variance unexplained, because the encoder's selection under interference, not the dictionary, is the bottleneck. The L1 penalty that started the field recovers directions too, but taxes every magnitude it keeps, reporting features at roughly three quarters of their true size. Choose sparsity structurally (TopK, BatchTopK, JumpReLU), size the dictionary by measured dead fraction rather than folklore, and never judge an SAE by FVU alone.</p>
+
+<h2 id="faq">Frequently asked questions</h2>
+<h3>Do I need a GPU or PyTorch to run this?</h3>
+<p>No. The lab is pure NumPy on CPU: 8,000 Adam steps over batches of 1,024 synthetic 32-dimensional activations. One configuration took roughly one to two minutes on a 4-core VM; a modern laptop is comparable or faster. Real-activation SAEs are a different scale entirely — billions of activation samples and dictionaries up to tens of millions of features — and do need GPUs and a framework such as SAE Lens.</p>
+<h3>Why exactly 3 active features? Real activations are not like that.</h3>
+<p>Deliberately, for measurability: a fixed true sparsity makes <i>k</i> = 3 the provably right budget, so undershooting and overshooting have clean signatures. Step 7 relaxes it to 6 active features and adds noise. Real per-token sparsity varies, which is the specific weakness BatchTopK and JumpReLU were designed to fix.</p>
+<h3>What does FVU mean, and what is a good value?</h3>
+<p>Fraction of variance unexplained: reconstruction MSE divided by total activation variance. Our TopK lab run scores 0.0415 at L0 = 3, with an oracle-code floor of 0.0007. Published residual-stream SAEs typically report FVU around 0.1–0.35 at L0 in the tens to hundreds — but FVU comparisons are only meaningful at matched L0, on the same activations, which is why the frontier plot matters more than any single number.</p>
+<h3>Why are so many latents dead, and is that a bug?</h3>
+<p>It is the expected cost of an overcomplete dictionary with winner-take-all training: 45% dead at 128 latents for 64 true features here; roughly 65% dead in Anthropic's 34M-feature SAE. Production training fights it with dead-neuron resampling (Anthropic) or an AuxK auxiliary loss that trains dead latents on the residual (Gao et al.). Some dead fraction is the price of resolution; measure it and decide.</p>
+<h3>Can I point this code at a real model's activations?</h3>
+<p>The trainer itself, yes — replace the synthetic generator with collected activations and scale <i>N</i>, steps, and batch size. But you will lose recovery, slope, and oracle metrics, and gain the engineering problems the lab abstracts away: activation collection and normalisation, dead-latent handling, and interpretability evaluation. For that, use SAE Lens rather than growing this script.</p>
+
+<h2 id="sources">Sources</h2>
+<ul>
+<li><a href="https://transformer-circuits.pub/2023/monosemantic-features/index.html" rel="nofollow">Bricken et al. (2023), Towards Monosemanticity: Decomposing Language Models With Dictionary Learning — Anthropic, Transformer Circuits Thread</a></li>
+<li><a href="https://arxiv.org/pdf/2406.04093" rel="nofollow">Gao et al. (2024), Scaling and evaluating sparse autoencoders — OpenAI (arXiv:2406.04093)</a></li>
+<li><a href="https://decoderesearch.github.io/SAELens/latest/training_saes/" rel="nofollow">SAE Lens documentation: Training SAEs — architectures, BatchTopK/JumpReLU recommendation</a></li>
+</ul>
+
+<h2 id="related">Related articles</h2>
+<div class="rel-grid">
+<a class="rel-card" href="/articles/conformal-prediction-coverage-guarantee-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Your model says 92% confident. Conformal prediction makes it prove it — measured end to end</h3><div class="meta">Marcus Doyle · December 13, 2026 · 15 min read</div></a>
+<a class="rel-card" href="/articles/temperature-scaling-calibration-ece-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Your model is lying about its confidence: fix calibration with temperature scaling from scratch</h3><div class="meta">Sofia Almeida · December 25, 2026 · 11 min read</div></a>
+<a class="rel-card" href="/articles/matryoshka-embeddings-truncation-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Shrink your embeddings 6x: Matryoshka truncation with nomic-embed-text-v1.5, measured end to end</h3><div class="meta">Sofia Almeida · December 12, 2026 · 11 min read</div></a>
+<a class="rel-card" href="/articles/muon-optimizer-newton-schulz-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Muon from scratch: orthogonalize the momentum, measured against AdamW and SGD</h3><div class="meta">Sofia Almeida · December 18, 2026 · 12 min read</div></a>
+</div>
+
+</div>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
