@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>NVIDIA Warp, hands-on: Python simulation kernels that run on CPU today and GPU tomorrow — AI Frontier Post</title>
+<meta name="description" content="NVIDIA Warp returned to GitHub&#x27;s AI trending list on December 28 with 230 stars in a day. We installed warp-lang 1.20.1 on a machine with no GPU, built a 100,000-particle bounce simulation, measured it honestly against NumPy, and differentiated through a kernel with Warp&#x27;s tape — all with code that moves to CUDA by changing one device string.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/nvidia-warp-python-gpu-simulation-kernels-cpu-hands-on-tutorial/">
+<meta property="og:title" content="NVIDIA Warp, hands-on: Python simulation kernels that run on CPU today and GPU tomorrow">
+<meta property="og:description" content="NVIDIA Warp returned to GitHub&#x27;s AI trending list on December 28 with 230 stars in a day. We installed warp-lang 1.20.1 on a machine with no GPU, built a 100,000-particle bounce simulation, measured it honestly against NumPy, and differentiated through a kernel with Warp&#x27;s tape — all with code that moves to CUDA by changing one device string.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/nvidia-warp-python-gpu-simulation-kernels-cpu-hands-on-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/nvidia-warp-python-gpu-simulation-kernels-cpu-hands-on-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-28">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "NVIDIA Warp, hands-on: Python simulation kernels that run on CPU today and GPU tomorrow", "description": "NVIDIA Warp returned to GitHub's AI trending list on December 28 with 230 stars in a day. We installed warp-lang 1.20.1 on a machine with no GPU, built a 100,000-particle bounce simulation, measured it honestly against NumPy, and differentiated through a kernel with Warp's tape \u2014 all with code that moves to CUDA by changing one device string.", "datePublished": "2026-12-28", "dateModified": "2026-12-28", "author": {"@type": "Person", "name": "Sofia Almeida"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/nvidia-warp-python-gpu-simulation-kernels-cpu-hands-on-tutorial/", "image": "https://aifrontierpost.com/articles/nvidia-warp-python-gpu-simulation-kernels-cpu-hands-on-tutorial/cover.webp"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does NVIDIA Warp require a GPU?", "acceptedAnswer": {"@type": "Answer", "text": "No. Warp runs on x86-64 and ARM CPUs on Linux, Windows, and macOS. We ran every example in this tutorial on a 4-core VM with no GPU. GPU execution requires a CUDA-capable NVIDIA GPU and a recent driver."}}, {"@type": "Question", "name": "Is Warp free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Warp is open source under the Apache-2.0 licence, installed from PyPI as warp-lang, with no account or API key."}}, {"@type": "Question", "name": "Is Warp faster than NumPy?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, modestly, in our test: the 100,000-particle simulation took 0.044 seconds in Warp versus 0.102 seconds in vectorised NumPy on a 4-core CPU, after warm-up. Warp's larger advantages are branching per-element logic, differentiability, spatial data structures, and running the same code on a GPU."}}, {"@type": "Question", "name": "Can I differentiate through a Warp simulation?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Arrays marked requires_grad=True and launches recorded on wp.Tape produce gradients via tape.backward(); we verified loss 14 and gradient [2, 4, 6] on a sum-of-squares kernel."}}]}</script>
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>NVIDIA Warp, hands-on: Python simulation kernels that run on CPU today and GPU tomorrow</h1>
+<p class="lede">NVIDIA Warp returned to GitHub&#x27;s AI trending list on December 28 with 230 stars in a day. We installed warp-lang 1.20.1 on a machine with no GPU, built a 100,000-particle bounce simulation, measured it honestly against NumPy, and differentiated through a kernel with Warp&#x27;s tape — all with code that moves to CUDA by changing one device string.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 28, 2026 · 9 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> <code>pip install warp-lang==1.20.1</code>, decorate a Python function with <code>@wp.kernel</code>, and it JIT-compiles for CPU or CUDA. Our 100,000-particle bounce sim ran in 0.044 s on a GPU-less VM — about 2.3x faster than NumPy's 0.102 s — branching drag hit ten million updates in 41 ms, gradients through a kernel were exact, and moving to GPU is one device string.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> a 100,000-particle gravity/bounce simulation, a branching drag kernel, and a differentiable loss kernel</li><li><b>Stack:</b> Python 3.12.3, warp-lang 1.20.1, NumPy 2.5.5, CPU only</li><li><b>Cost:</b> free, Apache-2.0, no GPU or account required</li><li><b>Verified:</b> every command and code block below was run as written; timings and outputs are quoted from those runs</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/nvidia-warp-python-gpu-simulation-kernels-cpu-hands-on-tutorial/cover.webp" alt="100,000 simulated particles after 120 Warp steps, coloured by height, settling above a floor"><figcaption>Particle simulation from our run (6,000 of 100,000 shown). Diagram by AI Frontier Post.</figcaption></figure>
+<div class="article-body">
+<p><a href="https://github.com/NVIDIA/warp" rel="nofollow">NVIDIA/warp</a> returned to GitHub's AI trending list on December 28, 2026, gaining 230 stars in a day to reach 8,066. Warp is not new, and it is not a model. It is a Python framework for simulation and graphics code: you write a function, decorate it with <code>@wp.kernel</code>, and Warp JIT-compiles it to native CPU code or CUDA. The same source runs in both places. That property — develop and test anywhere, deploy on a GPU unchanged — is the entire pitch, and it is aimed at robotics, physics, geometry processing, and perception code that today tends to be written twice, once in NumPy for prototyping and once in CUDA for production.</p>
+<p>We tested that pitch on the hardest available hardware for it: a 4-core x86-64 virtual machine with no NVIDIA GPU and no CUDA driver. We installed <code>warp-lang</code> 1.20.1 from PyPI, ran the documented first program, built a 100,000-particle gravity-and-bounce simulation, timed it against a vectorised NumPy equivalent, and differentiated through a kernel using Warp's autodiff tape. The headline is in the timings below: even on CPU, Warp's compiled kernel beat vectorised NumPy on the same simulation, and the gap widens when per-element logic branches, when you need gradients through simulation, or when the code later runs on a GPU. This tutorial shows all three, with every command and code block run as written.</p>
+
+<h2 id="what-you-need">What you'll need</h2>
+<ul>
+<li>Python 3.12 (tested on 3.12.3) and about 500 MB of disk: our fresh virtual environment with <code>warp-lang</code> 1.20.1 and NumPy 2.5.5 came to 479 MB, most of it Warp's bundled compiler toolchain and CUDA runtime libraries.</li>
+<li>No GPU required. Warp runs on x86-64 and ARM CPUs on Linux, Windows, and macOS. GPU execution needs a CUDA-capable NVIDIA GPU; the PyPI wheels are built against the CUDA 12 runtime and need a recent driver. Everything here runs on <code>device="cpu"</code>; on a GPU machine you change that one string to <code>"cuda:0"</code>.</li>
+<li>No account, API key, or network access after installation. Warp is open source (Apache-2.0) from NVIDIA.</li>
+</ul>
+
+<h2 id="step-1">Step 1: Install and initialise</h2>
+<pre><code class="language-bash">python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install warp-lang==1.20.1 numpy
+python -c "import warp as wp; wp.init()"</code></pre>
+<p>Pin the version: Warp's API evolves between minor releases (its former built-in physics engine module, for example, was deprecated and removed in favour of external libraries), and kernel code is exactly the kind of thing that breaks quietly. On our GPU-less machine, initialisation printed:</p>
+<pre><code class="language-text">Warp 1.20.1 initialized:
+   CUDA Toolkit 13.4, CUDA driver not available (NVRTC compilation available)
+   Devices:
+     "cpu"      : "x86_64"
+   Kernel cache:
+     ~/.cache/warp/1.20.1</code></pre>
+<p>It also emitted a warning that the NVIDIA CUDA driver could not be loaded and GPU execution would not be available. That warning is expected here, not an error: Warp falls back to the CPU device and everything in this tutorial proceeds. Note the kernel cache path. Warp compiles each kernel on first launch and caches the result; the first run of a new kernel in our tests took 0.4–2.8 seconds of compilation, and subsequent runs of the same code reused the cache. Budget for that first-launch cost in any timing you do, and never benchmark a cold kernel.</p>
+
+<h2 id="step-2">Step 2: Your first kernel</h2>
+<p>A Warp program has three pieces: typed arrays holding the data, a kernel function describing what happens to one element, and a launch that runs the kernel across all elements in parallel. Here is the complete first program — the length of three 3D vectors:</p>
+<pre><code class="language-python">import numpy as np
+import warp as wp
+
+wp.init()
+
+@wp.kernel
+def lengths(points: wp.array(dtype=wp.vec3), out: wp.array(dtype=float)):
+    tid = wp.tid()                 # this thread's index
+    out[tid] = wp.length(points[tid])
+
+points = wp.array(
+    np.array([[3.0, 4.0, 0.0], [1.0, 2.0, 2.0], [0.0, 0.0, 0.0]], dtype=np.float32),
+    dtype=wp.vec3, device="cpu",
+)
+out = wp.zeros(3, dtype=float, device="cpu")
+wp.launch(lengths, dim=3, inputs=[points, out], device="cpu")
+print(out.numpy())   # [5. 3. 0.]</code></pre>
+<p>Three rules are visible here and they govern everything else. First, kernel arguments are typed: <code>wp.array(dtype=wp.vec3)</code> declares an array of 3-component float vectors, and Warp compiles against those types — there is no dynamic typing inside a kernel. Second, the kernel body describes one element's work; <code>wp.tid()</code> is the index of the element this thread owns, and <code>dim=3</code> in the launch says how many threads to run. Third, data lives in Warp arrays on a named device, and <code>.numpy()</code> brings it back. On CPU that conversion is a view; from a GPU it copies and synchronises.</p>
+<p>Helper functions that run inside kernels use a second decorator, <code>@wp.func</code>. This one caps a velocity's speed, and the kernel applies it per particle:</p>
+<pre><code class="language-python">import numpy as np
+import warp as wp
+
+wp.init()
+
+@wp.func
+def clamp_speed(v: wp.vec3, max_s: float):
+    s = wp.length(v)
+    if s &gt; max_s:
+        return v * (max_s / s)
+    return v
+
+@wp.kernel
+def cap(vel: wp.array(dtype=wp.vec3), out: wp.array(dtype=wp.vec3)):
+    i = wp.tid()
+    out[i] = clamp_speed(vel[i], 5.0)
+
+v = wp.array(np.array([[3.0, 4.0, 0.0], [10.0, 0.0, 0.0]], dtype=np.float32),
+             dtype=wp.vec3, device="cpu")
+o = wp.zeros(2, dtype=wp.vec3, device="cpu")
+wp.launch(cap, dim=2, inputs=[v, o], device="cpu")
+print(o.numpy())
+# [[3. 4. 0.]
+#  [5. 0. 0.]]</code></pre>
+<p>The first vector already has length 5 and passes through unchanged; the second is scaled down to length 5. Ordinary <code>if</code> statements, early returns, and vector arithmetic all work inside kernels because Warp compiles a restricted subset of Python — no lists of arbitrary objects, no Python library calls, but the control flow you actually need for simulation.</p>
+
+<figure class="inline-art"><img class="story-image" src="/articles/nvidia-warp-python-gpu-simulation-kernels-cpu-hands-on-tutorial/img2.webp" alt="Measured timings: Warp CPU 0.044 seconds versus NumPy 0.102 seconds for the particle simulation, and 0.041 seconds for a branching drag kernel"><figcaption>Timings from our runs on a 4-core VM with no GPU. Diagram by AI Frontier Post.</figcaption></figure>
+
+<h2 id="step-3">Step 3: A real simulation — 100,000 bouncing particles</h2>
+<p>Now the end-to-end case: 100,000 particles under gravity, bouncing off a floor with restitution 0.8, stepped at 60 Hz for two simulated seconds. The kernel is the whole physics engine:</p>
+<pre><code class="language-python">import time
+import numpy as np
+import warp as wp
+
+wp.init()
+device = "cpu"   # change to "cuda:0" on a GPU machine; nothing else changes
+
+@wp.kernel
+def step(pos: wp.array(dtype=wp.vec3), vel: wp.array(dtype=wp.vec3), dt: float):
+    i = wp.tid()
+    v = vel[i] + wp.vec3(0.0, -9.81, 0.0) * dt
+    x = pos[i] + v * dt
+    if x[1] &lt; 0.0:                       # hit the floor
+        x = wp.vec3(x[0], 0.0, x[2])
+        v = wp.vec3(v[0], -v[1] * 0.8, v[2])   # bounce, keep 80% of vertical speed
+    pos[i] = x
+    vel[i] = v
+
+rng = np.random.default_rng(7)
+N = 100_000
+pos_np = np.column_stack([rng.random(N) * 10, rng.random(N) * 5 + 0.1,
+                          rng.random(N) * 10]).astype(np.float32)
+vel_np = (rng.random((N, 3)) - 0.5).astype(np.float32)
+pos = wp.array(pos_np, dtype=wp.vec3, device=device)
+vel = wp.array(vel_np, dtype=wp.vec3, device=device)
+
+wp.launch(step, dim=N, inputs=[pos, vel, 0.0], device=device)  # warm-up: JIT compile
+wp.synchronize()
+t0 = time.perf_counter()
+for _ in range(120):                      # 2 seconds at 60 Hz
+    wp.launch(step, dim=N, inputs=[pos, vel, 1.0 / 60.0], device=device)
+wp.synchronize()
+print(f"120 steps x {N}: {time.perf_counter() - t0:.3f}s")
+y = pos.numpy()[:, 1]
+print(f"y-range {y.min():.3f}-{y.max():.3f} mean_y {y.mean():.3f}")</code></pre>
+<p>Our run printed <code>120 steps x 100000: 0.044s</code> and <code>y-range 0.000-3.179 mean_y 0.918</code>: every particle stayed at or above the floor, and the mean height settled under a metre as bounce energy dissipated — the simulation is doing what the physics says. Two details matter. The launch loop reuses the same arrays in place, so there is no per-step allocation; and <code>wp.synchronize()</code> before stopping the clock ensures asynchronous launches have actually finished, which matters on GPU and is harmless on CPU.</p>
+<p>Now the honest comparison. The same update written in vectorised NumPy — boolean mask for the floor collision — ran the 120 steps in <strong>0.102 seconds</strong> — about 2.3 times slower than Warp's compiled kernel on this CPU — and agreed with the Warp result to a maximum absolute difference of 1.1e-04 (float32 accumulation order). That margin is real but modest, and it comes with a compiler, strict types, and a 479 MB install. If your workload is elementwise arithmetic that NumPy expresses in two lines and it will only ever run on CPU, NumPy remains the simpler tool. Warp's stronger case rests on three things NumPy cannot do: per-element branching that does not vectorise, gradients through the simulation, and running the identical code on a GPU. The next two steps demonstrate the first two; the third is the <code>device</code> string.</p>
+
+<h2 id="step-4">Step 4: Branching logic NumPy cannot express cleanly</h2>
+<p>Real simulation code is full of per-particle regimes: drag that depends on speed, contact handling that depends on neighbours, materials that behave differently past a threshold. In NumPy each regime becomes masks and temporary arrays; in Warp it is an <code>if</code>. This kernel applies three drag regimes by speed:</p>
+<pre><code class="language-python">import time
+import numpy as np
+import warp as wp
+
+wp.init()
+
+@wp.kernel
+def drag(vel: wp.array(dtype=wp.vec3), out: wp.array(dtype=wp.vec3)):
+    i = wp.tid()
+    v = vel[i]
+    s = wp.length(v)
+    if s &gt; 10.0:
+        k = 0.02 * s     # quadratic drag regime
+    elif s &gt; 1.0:
+        k = 0.1
+    else:
+        k = 0.5          # viscous regime
+    out[i] = v * (1.0 - k * 0.016)
+
+rng = np.random.default_rng(3)
+N = 200_000
+v = wp.array((rng.random((N, 3)) * 20).astype(np.float32), dtype=wp.vec3, device="cpu")
+o = wp.zeros(N, dtype=wp.vec3, device="cpu")
+wp.launch(drag, dim=N, inputs=[v, o], device="cpu")   # warm-up: compile + cache
+wp.synchronize()
+t0 = time.perf_counter()
+for _ in range(50):
+    wp.launch(drag, dim=N, inputs=[v, o], device="cpu")
+wp.synchronize()
+print(f"warp drag 50x{N}: {time.perf_counter() - t0:.3f}s")</code></pre>
+<p>That printed <code>warp drag 50x200000: 0.041s</code> — ten million particle updates with three-way branching in 41 milliseconds on CPU, after the warm-up launch absorbed compilation. The warm-up is not optional in benchmarks: the first launch of this kernel included roughly 0.4 seconds of JIT compilation. In production the cache makes that a one-time cost per kernel per machine, but a benchmark that includes it measures the compiler, not your simulation.</p>
+<p>For neighbour-dependent logic — the other place NumPy struggles — Warp ships spatial acceleration structures, including a hash grid for radius queries. We verified the entry point runs on CPU: <code>wp.HashGrid(128, 128, 128, device="cpu")</code> followed by <code>grid.build(points, radius=0.05)</code> over 1,000 random points completed without error. A full neighbour-search tutorial is its own article; the point here is that the data structure exists in the same library, on the same device model, rather than being a second dependency with its own conventions.</p>
+
+<figure class="inline-art"><img class="story-image" src="/articles/nvidia-warp-python-gpu-simulation-kernels-cpu-hands-on-tutorial/img3.webp" alt="Loss terms 1, 4, 9 totalling 14, and tape gradients 2, 4, 6 for inputs 1, 2, 3"><figcaption>Autodiff check from our run: loss 14, gradient 2x. Diagram by AI Frontier Post.</figcaption></figure>
+
+<h2 id="step-5">Step 5: Differentiate through a kernel</h2>
+<p>Warp kernels are differentiable. Mark arrays with <code>requires_grad=True</code>, record launches on a <code>wp.Tape</code>, and call <code>tape.backward()</code> to get gradients — the mechanism that makes Warp useful for system identification, control, and learning physical parameters from observed motion. The smallest complete check: loss is the sum of squared inputs, so the gradient must be exactly 2x.</p>
+<pre><code class="language-python">import numpy as np
+import warp as wp
+
+wp.init()
+
+@wp.kernel
+def loss_kernel(x: wp.array(dtype=float), target: wp.array(dtype=float),
+                loss: wp.array(dtype=float)):
+    i = wp.tid()
+    d = x[i] - target[i]
+    wp.atomic_add(loss, 0, d * d)
+
+x = wp.array(np.array([1.0, 2.0, 3.0], dtype=np.float32),
+             dtype=float, device="cpu", requires_grad=True)
+target = wp.array(np.zeros(3, dtype=np.float32), dtype=float, device="cpu")
+loss = wp.zeros(1, dtype=float, device="cpu", requires_grad=True)
+
+tape = wp.Tape()
+with tape:
+    wp.launch(loss_kernel, dim=3, inputs=[x, target, loss], device="cpu")
+print("loss", loss.numpy())      # [14.]
+tape.backward(loss=loss)
+print("grad", x.grad.numpy())    # [2. 4. 6.]</code></pre>
+<p>Loss 14 (1 + 4 + 9) and gradient [2, 4, 6] are exactly right. Note <code>wp.atomic_add</code>: when many threads accumulate into one scalar, the addition must be atomic or threads overwrite each other — on GPU this is a correctness requirement, and Warp makes you say it explicitly. The same tape mechanism differentiates through the particle step in Step 3, which is how you would fit, say, the restitution coefficient to observed trajectories by gradient descent instead of by hand. Warp also interoperates with PyTorch and JAX tensors, so a differentiable simulation can sit inside a training loop; we did not test that path here because it needs a GPU stack to be meaningful, and we do not print code we have not run.</p>
+
+<h2 id="pitfalls">Pitfalls we verified</h2>
+<ul>
+<li><strong>Asking for a GPU that is not there fails loudly.</strong> <code>wp.get_device("cuda:0")</code> on our machine raised <code>ValueError: Invalid device identifier: cuda:0</code>. Probe <code>wp.get_devices()</code> first — it returned <code>['cpu']</code> here — and choose the device from what exists, rather than hard-coding CUDA and crashing on a laptop.</li>
+<li><strong>First-launch compilation pollutes timings and startup.</strong> New kernels took 0.4–2.8 seconds to compile in our runs. Warm up before benchmarking, and expect a slow first step in any service that launches kernels lazily.</li>
+<li><strong>Types are strict.</strong> Kernel arguments need Warp type annotations, arrays need matching dtypes (float32 NumPy arrays for <code>wp.vec3</code>), and scalar arguments like <code>dt</code> are declared in the signature. Most early errors are type mismatches, and Warp's messages name the offending argument — read them before guessing.</li>
+<li><strong>Warm up before you time anything.</strong> Our first timed run of the particle loop read 0.490 s because it included JIT compilation; with a warm-up launch the same loop measured 0.044 s. Any Warp benchmark without a warm-up measures the compiler.</li>
+</ul>
+
+<h2 id="alternatives">When to use Warp vs alternatives</h2>
+<p>Use <strong>NumPy</strong> when the math vectorises, stays on CPU, and simplicity matters more than a 2x margin; everyone already knows it and there is nothing to compile. Use <strong>PyTorch</strong> when the workload is tensor algebra and neural networks first, simulation second — its autodiff and ecosystem are unmatched for learning, but per-particle branching and spatial queries are awkward in it. Use <strong>Numba</strong> when you want JIT-compiled CPU (or basic CUDA) loops over NumPy arrays with minimal new concepts; it lacks Warp's vector/matrix types, spatial structures, and differentiable-simulation focus. Use <strong>Warp</strong> when the code is simulation-shaped — particles, meshes, rigid bodies, rays — needs gradients, and must run on a GPU in production while remaining testable on a laptop. That combination is precisely the robotics and graphics niche where Warp has become standard infrastructure, including inside NVIDIA's own Isaac Sim ecosystem.</p>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>Warp's promise survives contact with a GPU-less machine: one Python source, typed kernels, a working 100,000-particle simulation, branching drag at ten million updates in 41 ms, and exact gradients through a kernel — with the device string as the only change needed for CUDA. Its limits are equally concrete: a 479 MB install, seconds of first-launch compilation, and a CPU margin over NumPy that is useful rather than dramatic on simple vectorisable work. If your simulation has branches, neighbours, or parameters to learn — and a GPU waiting in production — that trade is worth making. Start with the particle step above, change <code>device</code> to <code>"cuda:0"</code> where the hardware exists, and measure before you believe anyone's benchmark, including ours.</p>
+
+<h2 id="faq">Frequently asked questions</h2>
+<h3>Does NVIDIA Warp require a GPU?</h3>
+<p>No. Warp runs on x86-64 and ARM CPUs on Linux, Windows, and macOS. We ran every example in this tutorial on a 4-core VM with no GPU. GPU execution requires a CUDA-capable NVIDIA GPU and a recent driver.</p>
+<h3>Is Warp free?</h3>
+<p>Yes. Warp is open source under the Apache-2.0 licence, installed from PyPI as warp-lang, with no account or API key.</p>
+<h3>Is Warp faster than NumPy?</h3>
+<p>Yes, modestly, in our test: the 100,000-particle simulation took 0.044 seconds in Warp versus 0.102 seconds in vectorised NumPy on a 4-core CPU, after warm-up. Warp's larger advantages are branching per-element logic, differentiability, spatial data structures, and running the same code on a GPU.</p>
+<h3>Can I differentiate through a Warp simulation?</h3>
+<p>Yes. Arrays marked requires_grad=True and launches recorded on wp.Tape produce gradients via tape.backward(); we verified loss 14 and gradient [2, 4, 6] on a sum-of-squares kernel.</p>
+
+<h2 id="sources">Sources</h2>
+<ul>
+<li><a href="https://github.com/NVIDIA/warp" rel="nofollow">NVIDIA/warp on GitHub — Python framework for GPU-accelerated simulation, robotics, and machine learning</a></li>
+<li><a href="https://pypi.org/project/warp-lang/" rel="nofollow">warp-lang on PyPI — installation and getting-started example</a></li>
+<li><a href="https://brief.burts.ai/archive/2026-12-28/github" rel="nofollow">GitHub AI Trending, December 28, 2026 — NVIDIA/warp +230 stars today, 8,066 total</a></li>
+</ul>
+
+<h2 id="related">Related articles</h2>
+<div class="rel-grid">
+<a class="rel-card" href="/articles/future-agi-agent-learning-kit-local-evals-hands-on-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Future AGI, hands-on: evaluate agents locally with Agent Learning Kit, no API key</h3><div class="meta">Sofia Almeida · December 27, 2026 · 10 min read</div></a>
+<a class="rel-card" href="/articles/monty-pydantic-python-sandbox-ai-code-hands-on-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Monty, hands-on: run AI-written Python in a Rust sandbox with no filesystem, network, or container</h3><div class="meta">Sofia Almeida · December 25, 2026 · 10 min read</div></a>
+<a class="rel-card" href="/articles/mlflow-319-agent-tracing-evaluation-hands-on-tutorial/"><span class="chip tutorials">Tutorials</span><h3>MLflow 3.19, hands-on: trace your agent, score it offline, and turn failures into regression tests</h3><div class="meta">Sofia Almeida · December 25, 2026 · 10 min read</div></a>
+<a class="rel-card" href="/articles/anthropic-sandbox-runtime-srt-hands-on-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Sandbox Runtime (srt), hands-on: wrap any agent command in filesystem and network limits, no container</h3><div class="meta">Sofia Almeida · December 25, 2026 · 10 min read</div></a>
+</div>
+
+</div>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
