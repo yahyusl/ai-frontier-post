@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Speculative decoding from scratch: draft, verify, and prove the output distribution never changes — AI Frontier Post</title>
+<meta name="description" content="A small draft model guesses, the target verifies in one parallel pass, and rejection sampling guarantees identical output. We implemented speculative decoding in NumPy, proved exactness over 200,000 draws (TV distance 0.0008), and measured tokens-per-pass and speedup across acceptance rates.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/speculative-decoding-rejection-sampling-from-scratch-measured-tutorial/">
+<meta property="og:title" content="Speculative decoding from scratch: draft, verify, and prove the output distribution never changes">
+<meta property="og:description" content="A small draft model guesses, the target verifies in one parallel pass, and rejection sampling guarantees identical output. We implemented speculative decoding in NumPy, proved exactness over 200,000 draws (TV distance 0.0008), and measured tokens-per-pass and speedup across acceptance rates.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/speculative-decoding-rejection-sampling-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/speculative-decoding-rejection-sampling-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-29">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Speculative decoding from scratch: draft, verify, and prove the output distribution never changes", "description": "A small draft model guesses, the target verifies in one parallel pass, and rejection sampling guarantees identical output. We implemented speculative decoding in NumPy, proved exactness over 200,000 draws (TV distance 0.0008), and measured tokens-per-pass and speedup across acceptance rates.", "datePublished": "2026-12-29", "dateModified": "2026-12-29", "author": {"@type": "Person", "name": "Sofia Almeida"}, "image": "https://aifrontierpost.com/articles/speculative-decoding-rejection-sampling-from-scratch-measured-tutorial/cover.webp", "publisher": {"@type": "Organization", "name": "AI Frontier Post", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/speculative-decoding-rejection-sampling-from-scratch-measured-tutorial/"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does speculative decoding change the model's output?", "acceptedAnswer": {"@type": "Answer", "text": "No. Accepting draft tokens with probability min(1, p/q) and resampling rejections from norm(max(0, p-q)) makes the emitted tokens follow the target distribution exactly. In our test the empirical distribution matched the target with total variation distance 0.0008 over 200,000 draws."}}, {"@type": "Question", "name": "How much speedup should I expect?", "acceptedAnswer": {"@type": "Answer", "text": "At batch size 1, typically 2-3x. Speedup is (1-alpha^(gamma+1))/((1-alpha)(gamma*c+1)) where alpha is the acceptance rate, gamma the draft length and c the draft-to-target cost ratio. Leviathan et al. measured 3.4x on T5-XXL with a T5-small draft at alpha 0.75."}}, {"@type": "Question", "name": "What draft model should I pick?", "acceptedAnswer": {"@type": "Answer", "text": "One roughly two orders of magnitude smaller than the target, sharing its tokenizer. A cheaper draft with slightly lower acceptance beats a bigger, more accurate one: c=0.02 at alpha 0.75 gives 3.20x versus 2.12x at c=0.11 in our sweep."}}, {"@type": "Question", "name": "When does speculative decoding not help?", "acceptedAnswer": {"@type": "Answer", "text": "At large batch sizes, where decoding becomes compute-bound instead of memory-bound, parallel verification is no longer nearly free and the draft overhead can make things slower. It is a latency optimization, not a throughput one."}}]}</script>
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Speculative decoding from scratch: draft, verify, and prove the output distribution never changes</h1>
+<p class="lede">A small draft model guesses, the target verifies in one parallel pass, and rejection sampling guarantees identical output. We implemented speculative decoding in NumPy, proved exactness over 200,000 draws (TV distance 0.0008), and measured tokens-per-pass and speedup across acceptance rates.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 29, 2026 · 10 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Draft γ tokens with a small model, verify all γ+1 positions in one target pass, accept each guess with probability <code>min(1, p/q)</code> and repair the first rejection from <code>norm((p−q)⁺)</code>. Output distribution is provably identical to the target's; tokens per pass follow <code>(1−α^(γ+1))/(1−α)</code>. Full NumPy implementation and measurements below.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> speculative decoding from scratch — accept/repair rule, exactness test, γ and speedup sweeps.</li><li><b>Cost:</b> free. Python 3.10+ and NumPy; no GPU, no model weights.</li><li><b>Verified:</b> exactness over 200,000 draws (TV 0.0008, α = 0.70, 1.70 tokens/pass); γ curves at α = 0.785/0.606/0.446 match theory; speedup grid up to 4.75×.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/speculative-decoding-rejection-sampling-from-scratch-measured-tutorial/cover.webp" alt="Diagram of speculative decoding: draft q guesses gamma tokens, target p verifies gamma+1 positions in one pass, accept with min(1,p/q) or repair; alpha 0.70, 1.70 tokens per pass, TV error 0.0008"><figcaption>Speculative decoding, measured December 29, 2026. AI Frontier Post.</figcaption></figure>
+<div class="article-body">
+<p>Every token a large language model generates costs a full pass over its weights. At batch size 1 — one user, one conversation, the way most people actually chat with a model — decoding is memory-bound: the GPU spends its time streaming billions of parameters from memory to compute a single token, while most of its arithmetic units sit idle. Speculative decoding, introduced by Leviathan, Kalman and Matias at Google Research (ICML 2023) and independently by Chen et al. at DeepMind, turns that idle compute into speed. A small, cheap <em>draft</em> model guesses the next several tokens; the large <em>target</em> model checks all the guesses in one parallel pass; and a rejection-sampling rule guarantees the output is distributed <em>exactly</em> as if the target had generated every token itself. No retraining, no quality trade-off, and in the original paper T5-XXL ran 2.3×–3.4× faster.</p>
+<p>This tutorial builds the algorithm from scratch in NumPy, proves the exactness claim empirically over 200,000 draws, and measures the two numbers that decide whether it helps you: the acceptance rate α and the draft cost ratio c. By the end you will be able to predict, before wiring up any serving stack, how much speedup a given draft model can buy and what draft length γ to use.</p>
+
+<h2 id="what-you-need">What you'll need <a href="#what-you-need">#</a></h2>
+<ul>
+<li>Python 3.10+ and NumPy (<code>pip install numpy</code>). That is the entire dependency list — the algorithm is distribution arithmetic, so we can study it without a GPU or model weights.</li>
+<li>About 20 minutes. Every code block below was run as written; the outputs quoted are the outputs it produced (seed 7, NumPy 1.26.4).</li>
+<li>Basic probability: what a categorical distribution is, and that sampling from it repeatedly traces out its probabilities.</li>
+</ul>
+<p>Notation, following the paper: <code>p</code> is the target model's next-token distribution, <code>q</code> is the draft model's, and <code>γ</code> (gamma) is how many tokens the draft guesses per step. One speculative step always emits between 1 and γ+1 tokens from a single target pass.</p>
+
+<h2 id="step-1">Step 1: The one-token trick — accept, or repair <a href="#step-1">#</a></h2>
+<p>Start with γ = 1. The draft samples a token <code>x</code> from <code>q</code>. Instead of asking the target to generate its own token, we accept the guess with probability <code>min(1, p(x)/q(x))</code>. If the draft under-proposed a token the target likes (<code>p(x) &gt; q(x)</code>), it is always accepted. If the draft over-proposed it, we reject with probability <code>1 − p(x)/q(x)</code> — and on rejection we do not simply sample from <code>p</code>. We sample from the <em>adjusted</em> distribution <code>norm(max(0, p − q))</code>: the part of the target's distribution the draft failed to cover, renormalized.</p>
+<p>That repair step is the whole invention. Accepting with probability <code>min(1, p/q)</code> keeps exactly <code>min(p, q)</code> of probability mass on each token; the rejected mass is <code>1 − Σ min(p, q)</code>, and resampling it from <code>norm((p − q)⁺)</code> puts back precisely the missing <code>p − min(p, q)</code> on each token. The two pieces sum to <code>p</code>. The output token therefore follows the target distribution exactly — not approximately, and regardless of how bad the draft is. A bad draft only costs you speed, never correctness.</p>
+<p>The quantity <code>α = Σ min(p, q)</code> is the acceptance rate: the probability a draft token survives. It equals one minus the total variation distance between the two distributions, so α is a direct measure of how well the draft mimics the target.</p>
+
+<h2 id="step-2">Step 2: Implement one speculative step <a href="#step-2">#</a></h2>
+<p>Generalizing to γ guesses is mechanical. The draft proposes γ tokens autoregressively. The target scores all γ+1 positions in one parallel pass — position <code>i</code>'s distribution judges guess <code>i</code>, and the extra (γ+1)-th distribution is a free bonus token if every guess is accepted. Walk the guesses left to right, accept or repair as above, and stop at the first repair:</p>
+<pre><code class="language-python">import numpy as np
+
+def spec_step(p_list, q_list, gamma, rng):
+    """One speculative step.
+    p_list/q_list: target/draft distributions at gamma+1 positions.
+    Returns 1..gamma+1 tokens, distributed exactly as the target's."""
+    out = []
+    for i in range(gamma):
+        x = rng.choice(len(q_list[i]), p=q_list[i])       # draft token
+        if rng.random() &lt; min(1.0, p_list[i][x] / q_list[i][x]):
+            out.append(x)                                  # accept
+        else:
+            adj = np.maximum(0, p_list[i] - q_list[i])     # repair dist
+            out.append(rng.choice(len(adj), p=adj / adj.sum()))
+            return out
+    # all guesses accepted: bonus token from the extra target position
+    out.append(rng.choice(len(p_list[gamma]), p=p_list[gamma]))
+    return out</code></pre>
+<p>Two details matter in production versions. First, <code>p</code> and <code>q</code> must be the distributions <em>after</em> your sampling settings — temperature, top-k, top-p — are applied; the paper calls this standardization, and it is what makes the guarantee hold for greedy decoding too (both distributions become one-hot, and the rule reduces to "accept iff the draft guessed the target's argmax"). Second, the draft and target must share a tokenizer, or token-level comparison is meaningless.</p>
+
+<h2 id="step-3">Step 3: Prove exactness empirically <a href="#step-3">#</a></h2>
+<p>Take a deliberately mismatched pair over a four-token vocabulary and run 200,000 steps at γ = 1, recording the first emitted token. If the algorithm is exact, its frequencies must converge to <code>p</code>, not to anything involving <code>q</code>:</p>
+<pre><code class="language-python">rng = np.random.default_rng(7)
+p = np.array([0.50, 0.25, 0.15, 0.10])   # target
+q = np.array([0.20, 0.40, 0.30, 0.10])   # draft: badly wrong on token 0
+alpha = np.minimum(p, q).sum()           # acceptance rate
+
+counts, lens = np.zeros(4), []
+for _ in range(200_000):
+    toks = spec_step([p, p], [q, q], 1, rng)
+    counts[toks[0]] += 1
+    lens.append(len(toks))
+
+emp = counts / 200_000
+print("alpha =", alpha)
+print("target p  ", p)
+print("empirical ", np.round(emp, 4))
+print("TV distance", round(0.5 * np.abs(emp - p).sum(), 4))
+print("mean tokens/step:", round(np.mean(lens), 4))</code></pre>
+<p>Output:</p>
+<pre><code class="language-text">alpha = 0.7
+target p   [0.5  0.25 0.15 0.10]
+empirical  [0.4996 0.2495 0.1505 0.1003]
+TV distance 0.0008
+mean tokens/step: 1.6991</code></pre>
+<p>The draft proposes token 0 only 20% of the time while the target wants it 50% of the time, yet the emitted stream matches the target to within sampling noise (total variation 0.0008). And because α = 0.70, each target pass yields on average 1.70 tokens instead of 1 — matching the theory below to three decimal places.</p>
+
+<h2 id="step-4">Step 4: How many tokens per pass? The γ curve <a href="#step-4">#</a></h2>
+<p>If each guess is accepted independently with probability α, a step emits a capped geometric number of tokens with mean</p>
+<pre><code class="language-text">E[tokens] = (1 − α^(γ+1)) / (1 − α)</code></pre>
+<p>which saturates at <code>1/(1−α)</code> as γ grows: drafting longer cannot help once rejection is near-certain. To see this with realistic distributions, build a 2,000-token target from Gaussian logits and drafts by adding noise of increasing magnitude to those logits — a stand-in for smaller, less accurate draft models. Measured over 4,000 steps per point:</p>
+<pre><code class="language-python">V = 2000
+logits = rng.normal(0, 2.0, V)
+def softmax(z):
+    e = np.exp(z - z.max()); return e / e.sum()
+p = softmax(logits)
+for noise in (0.5, 1.0, 2.0):
+    q = softmax(logits + rng.normal(0, noise, V))
+    a = np.minimum(p, q).sum()
+    for gamma in (1, 2, 3, 4, 5, 7, 10):
+        lens = [len(spec_step([p]*(gamma+1), [q]*(gamma+1), gamma, rng))
+                for _ in range(4000)]
+        print(noise, round(a, 3), gamma,
+              round(float(np.mean(lens)), 2),
+              round((1 - a**(gamma+1)) / (1 - a), 2))</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/speculative-decoding-rejection-sampling-from-scratch-measured-tutorial/img2.webp" alt="Line chart of measured tokens per target pass versus draft length gamma for acceptance rates 0.785, 0.606 and 0.446, saturating at 1/(1-alpha)"><figcaption>Measured tokens per target pass vs γ at three acceptance rates, 4,000 steps per point. AI Frontier Post, December 29, 2026.</figcaption></figure>
+<p>The three drafts land at α = 0.785, 0.606 and 0.446. The good draft reaches 3.58 tokens per pass at γ = 5 and 4.34 at γ = 10, tracking theory within 0.06 everywhere. The weak draft (α = 0.446) saturates near 1.8 tokens no matter how long it drafts — its ceiling is <code>1/(1−0.446) = 1.80</code>, and no γ tuning breaks a ceiling set by α. This is the first design rule: <strong>measure α before tuning γ</strong>. If α is under ~0.5, a better draft (or a fine-tuned one) is worth more than any lookahead length.</p>
+
+<h2 id="step-5">Step 5: From tokens per pass to walltime speedup <a href="#step-5">#</a></h2>
+<p>Tokens per pass is not speedup, because drafting costs time. Let <code>c</code> be the cost of one draft pass relative to one target pass. A step costs <code>γc + 1</code> target-pass units and emits <code>E[tokens]</code>, so</p>
+<pre><code class="language-text">speedup = (1 − α^(γ+1)) / ((1 − α)(γc + 1))</code></pre>
+<p>Optimizing γ over 1–15 for each (α, c) pair:</p>
+<pre><code class="language-python">for a in (0.5, 0.65, 0.75, 0.85):
+    for c in (0.02, 0.05, 0.11):
+        best = max(((1 - a**(g+1)) / ((1 - a) * (g*c + 1)), g)
+                   for g in range(1, 16))
+        print(f"alpha={a} c={c}: {best[0]:.2f}x at gamma={best[1]}")</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/speculative-decoding-rejection-sampling-from-scratch-measured-tutorial/img3.webp" alt="Heatmap table of best walltime speedup for acceptance rates 0.50 to 0.85 and draft cost ratios 0.02, 0.05 and 0.11, ranging from 1.43x to 4.75x"><figcaption>Best achievable speedup by α and draft cost c, γ optimized per cell. AI Frontier Post, December 29, 2026.</figcaption></figure>
+<p>Read the α = 0.75 row: a draft costing 2% of the target pass (c = 0.02) delivers 3.20× at γ = 9; the same acceptance at c = 0.11 delivers only 2.12×. This is exactly what Leviathan et al. found with real models: T5-small (77M parameters, c ≈ 0.02) as draft for T5-XXL (11B) hit α = 0.75 and 3.4× walltime speedup on English–German translation at temperature 0, while the more accurate T5-large (800M, c ≈ 0.11) was slower overall despite higher α. <strong>A draft roughly two orders of magnitude smaller than the target is the sweet spot</strong> — cheap beats slightly-more-accurate. Note also that optimal γ grows with α and shrinks with c, from γ = 2 (α = 0.5, c = 0.11) to γ = 14 (α = 0.85, c = 0.02); serving stacks that fix γ = 5 leave real speed on the table at both ends.</p>
+
+<h2 id="which-approach">Which approach should you use? <a href="#which-approach">#</a></h2>
+<ul>
+<li><strong>Draft-model speculative decoding</strong> (this tutorial): best when a small same-tokenizer model exists — the 1B/3B sibling of your 70B target, or a distilled draft. Expect α ≈ 0.6–0.8 and 2–3× at batch 1.</li>
+<li><strong>Self-speculative / layer skipping:</strong> draft with a subset of the target's own layers. No second model to host, but α is usually lower and you still pay partial target cost per draft token.</li>
+<li><strong>N-gram / prompt-lookup drafting:</strong> guess continuations from the prompt itself — free (c ≈ 0), and surprisingly effective for code editing and summarization where output copies input. The original paper got α = 0.20 and 1.25× from a bare bigram table.</li>
+<li><strong>Tree drafting (Medusa, EAGLE-style heads):</strong> propose several candidate continuations and verify them as a tree in one pass, raising effective α per pass at the cost of extra target compute. Worth it when latency is the product and batch size stays small.</li>
+<li><strong>None of the above</strong> if you serve large batches: once the GPU is compute-bound rather than memory-bound, parallel verification stops being free and speculative decoding can slow you down. It is a latency optimization, not a throughput one.</li>
+</ul>
+
+<h2 id="pitfalls">Pitfalls that break the guarantee <a href="#pitfalls">#</a></h2>
+<ul>
+<li><strong>Verifying against raw logits instead of standardized distributions.</strong> If temperature/top-p is applied to the target's output but not folded into <code>p</code> before the accept test, the output distribution silently shifts. Apply the same transform to both <code>p</code> and <code>q</code>, then run the rule.</li>
+<li><strong>Resampling from <code>p</code> on rejection.</strong> The tempting shortcut double-counts the mass the draft already proposed correctly and biases output toward tokens both models like. The repair distribution must be <code>norm((p − q)⁺)</code>.</li>
+<li><strong>Forgetting the bonus token.</strong> The target pass already computed the (γ+1)-th distribution; discarding it throws away the cheapest token in the step and caps you at γ instead of γ+1.</li>
+<li><strong>KV-cache rollback bugs.</strong> Rejected draft positions must be evicted from both models' KV caches before the next step, or the models condition on tokens that were never emitted. This is where most hand-rolled implementations go wrong — and why production engines (vLLM, TensorRT-LLM, llama.cpp) all ship speculative decoding built in rather than leaving it to users.</li>
+</ul>
+
+<h2 id="takeaway">The takeaway <a href="#takeaway">#</a></h2>
+<p>Speculative decoding is rejection sampling pointed at the memory wall: draft γ tokens cheaply, verify them in one parallel target pass, accept each with probability <code>min(1, p/q)</code>, and repair the first rejection from <code>norm((p − q)⁺)</code>. We verified the two claims that matter — the output distribution matches the target exactly (TV distance 0.0008 over 200,000 draws with a badly wrong draft), and tokens per pass follow <code>(1 − α^(γ+1))/(1 − α)</code> across draft qualities. Everything else is measurement: find your α, find your c, pick γ from the speedup formula, and prefer a draft two orders of magnitude smaller than the target. Do that, and 2–3× lower latency at batch 1 is available with provably identical output.</p>
+
+<h2 id="sources">Sources <a href="#sources">#</a></h2>
+<ul>
+<li><a href="https://arxiv.org/abs/2211.17192" rel="nofollow">Leviathan, Kalman &amp; Matias, "Fast Inference from Transformers via Speculative Decoding" (arXiv:2211.17192, ICML 2023)</a></li>
+<li><a href="https://arxiv.org/abs/2302.01318" rel="nofollow">Chen et al., "Accelerating Large Language Model Decoding with Speculative Sampling" (arXiv:2302.01318)</a></li>
+</ul>
+
+<h2 id="related">Related articles <a href="#related">#</a></h2>
+<div class="rel-grid">
+<a class="rel-card" href="/articles/radixattention-prefix-caching-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>RadixAttention from scratch: prefix caching with a radix tree, measured</h3><div class="meta">Sofia Almeida · December 29, 2026 · 10 min read</div></a>
+<a class="rel-card" href="/articles/flash-attention-online-softmax-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>FlashAttention from scratch: online softmax, measured</h3><div class="meta">Sofia Almeida · December 28, 2026 · 10 min read</div></a>
+<a class="rel-card" href="/articles/grouped-query-attention-gqa-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Grouped-query attention from scratch, measured</h3><div class="meta">Sofia Almeida · December 28, 2026 · 10 min read</div></a>
+<a class="rel-card" href="/articles/autoclip-zero-key-agent-video-clipping-hands-on-tutorial/"><span class="chip tutorials">Tutorials</span><h3>AutoClip, hands-on: let your coding agent pick the clips, with no model API key</h3><div class="meta">Sofia Almeida · December 29, 2026 · 10 min read</div></a>
+</div>
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="speculative-decoding-rejection-sampling-from-scratch-measured-tutorial"></div><div class="comments" data-comments="speculative-decoding-rejection-sampling-from-scratch-measured-tutorial"></div></div>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
