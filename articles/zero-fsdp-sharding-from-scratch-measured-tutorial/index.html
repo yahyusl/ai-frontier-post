@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Shard the optimizer, not just the batch: ZeRO and FSDP from scratch, measured — AI Frontier Post</title>
+<meta name="description" content="Data parallelism stores 16 bytes per parameter on every GPU, 12 of them optimizer state. ZeRO shards that state in three stages and FSDP shards everything: we build it in NumPy, prove the sharded Adam update identical to the unsharded one (2.8e-17), and measure the memory collapse and the 1.5x communication price.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/zero-fsdp-sharding-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Shard the optimizer, not just the batch: ZeRO and FSDP from scratch, measured">
+<meta property="og:description" content="Data parallelism stores 16 bytes per parameter on every GPU, 12 of them optimizer state. ZeRO shards that state in three stages and FSDP shards everything: we build it in NumPy, prove the sharded Adam update identical to the unsharded one (2.8e-17), and measure the memory collapse and the 1.5x communication price.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/zero-fsdp-sharding-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/zero-fsdp-sharding-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-29">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Shard the optimizer, not just the batch: ZeRO and FSDP from scratch, measured", "description": "Data parallelism stores 16 bytes per parameter on every GPU, 12 of them optimizer state. ZeRO shards that state in three stages and FSDP shards everything: we build it in NumPy, prove the sharded Adam update identical to the unsharded one (2.8e-17), and measure the memory collapse and the 1.5x communication price.", "datePublished": "2026-12-29", "dateModified": "2026-12-29", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/zero-fsdp-sharding-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/zero-fsdp-sharding-from-scratch-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Shard the optimizer, not just the batch: ZeRO and FSDP from scratch, measured</h1>
+<p class="lede">Data parallelism stores 16 bytes per parameter on every GPU, 12 of them optimizer state. ZeRO shards that state in three stages and FSDP shards everything: we build it in NumPy, prove the sharded Adam update identical to the unsharded one (2.8e-17), and measure the memory collapse and the 1.5x communication price.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 29, 2026 · 10 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Mixed-precision Adam training stores 16 bytes per parameter on every GPU — 2 weights, 2 gradients, 12 optimizer state. ZeRO shards the optimizer (stage 1: 4Ψ+12Ψ/N), then gradients (stage 2: 2Ψ+14Ψ/N), then weights (stage 3 / FSDP: 16Ψ/N). Measured here: 70B at 64 ranks falls from 1,120 GB to 17.5 GB per GPU; the sharded Adam update matches unsharded to 2.8e-17; full sharding costs 1.5x DDP communication, stages 1-2 cost no extra.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> the memory model, a reduce-scatter/update/all-gather Adam step across 8 simulated ranks, and the communication accounting.</li><li><b>Verified here:</b> every Python block run in NumPy; all figures are actual outputs.</li><li><b>Honest limits:</b> model-state memory only — activations are untouched by sharding; formulas assume fp32 master weights + Adam.</li><li><b>Cost:</b> free. No GPU, no cluster.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/zero-fsdp-sharding-from-scratch-measured-tutorial/cover.webp" alt="Bar chart: 70B model on 64 GPUs, GB of model state per GPU — DDP 1120, ZeRO-1 293.1, ZeRO-2 155.3, ZeRO-3/FSDP 17.5"><figcaption>Chart created for this tutorial from its own formulas: model-state memory per GPU for a 70B model across 64 ranks. Only full sharding (ZeRO-3/FSDP) has no replicated floor.</figcaption></figure>
+<div class="article-body">
+<p>Data parallelism has an embarrassing secret. You add a second GPU to train faster, and each GPU still stores a complete copy of everything: the weights, the gradients, and — the expensive part — the optimizer state. Eight GPUs, eight identical copies. The ZeRO paper (Rajbhandari et al., 2019, the system behind DeepSpeed) named this the redundancy problem and removed it in three cumulative stages; PyTorch's Fully Sharded Data Parallel (FSDP), now in its second generation as <code>fully_shard</code>, implements the fully sharded end of the same idea. This tutorial builds the mechanism by hand in NumPy: you will count the bytes, shard an Adam step across eight simulated ranks, prove the sharded update is numerically identical to the unsharded one, and measure what you pay in communication for the memory you save.</p>
+
+<h2 id="what-you-need">What you'll need</h2>
+<ul>
+<li><strong>Python 3.10+</strong> with NumPy (<code>pip install numpy</code>). Steps 1–5 are pure simulation — no GPU, no cluster.</li>
+<li><strong>Optional:</strong> PyTorch 2.x for the production <code>fully_shard</code> snippet in Step 6. The API quoted there is from the PyTorch 2.7 documentation.</li>
+<li><strong>Background:</strong> what a gradient step is, and that Adam keeps two running averages per parameter. Collectives (all-reduce, reduce-scatter, all-gather) are defined where they appear.</li>
+</ul>
+
+<h2 id="step-1">Step 1: Count the bytes — 16 per parameter, 12 of them optimizer</h2>
+<p>Take a model with Ψ (psi) parameters, trained in mixed precision with Adam. Per parameter, each GPU in plain data-parallel training (PyTorch DDP) holds five numbers:</p>
+<pre><code class="language-text">bf16/fp16 weights        2 bytes   used in forward + backward
+bf16/fp16 gradients      2 bytes   produced by backward
+fp32 master weights      4 bytes   optimizer only
+fp32 Adam first moment   4 bytes   optimizer only
+fp32 Adam second moment  4 bytes   optimizer only
+                         -------
+total                   16 bytes per parameter, on EVERY GPU</code></pre>
+<p>Two facts in that table drive everything. First, the weights you think of as "the model" are only 2 of the 16 bytes; the optimizer bundle — master copy plus Adam's two moments, which the ZeRO paper writes as KΨ with K = 12 for Adam — is 75% of the bill. Second, none of it shrinks when you add GPUs. A 7B model needs 112 GB of model state per GPU under DDP whether you run 8 GPUs or 64, before a single activation is stored. That is why a 7B fine-tune does not fit on one 80 GB card even though the bf16 weights are only 14 GB, and why "just add GPUs" does not fix an out-of-memory error under DDP.</p>
+
+<h2 id="step-2">Step 2: The three ZeRO stages — shard optimizer, then gradients, then weights</h2>
+<p>ZeRO keeps data parallelism's execution model — every rank processes a different data shard and computes its own forward and backward — but partitions storage across the N ranks, cumulatively:</p>
+<ul>
+<li><strong>Stage 1 (shard optimizer states):</strong> each rank owns the fp32 master weights and Adam moments for 1/N of the parameters, and only that rank updates them. Weights and gradients stay replicated. Memory per GPU: <code>4Ψ + 12Ψ/N</code> bytes.</li>
+<li><strong>Stage 2 (also shard gradients):</strong> after backward, gradients are reduce-scattered so each rank keeps only the gradient shard matching its optimizer shard; the rest is discarded locally. Memory: <code>2Ψ + 14Ψ/N</code>.</li>
+<li><strong>Stage 3 (also shard parameters):</strong> each rank permanently owns 1/N of the bf16 weights. Before a layer runs, its full weights are all-gathered from the ranks holding them, then freed after use. Memory: <code>16Ψ/N</code> — fully linear in N. FSDP's full-shard mode is this stage.</li>
+</ul>
+<p>Run the arithmetic for the two model sizes people actually hit walls with:</p>
+<pre><code class="language-python">def gb(psi, n, stage):
+    per_param = {0: 16, 1: 4 + 12/n, 2: 2 + 14/n, 3: 16/n}[stage]
+    return per_param * psi / 1e9
+
+for psi in [7e9, 70e9]:
+    for n in [8, 64]:
+        print(f"{psi/1e9:.0f}B N={n}",
+              " ".join(f"stage{s}={gb(psi,n,s):.1f}GB" for s in range(4)))</code></pre>
+<pre><code class="language-text">7B N=8   stage0=112.0GB stage1=38.5GB stage2=26.2GB stage3=14.0GB
+7B N=64  stage0=112.0GB stage1=29.3GB stage2=15.5GB stage3=1.8GB
+70B N=8  stage0=1120.0GB stage1=385.0GB stage2=262.5GB stage3=140.0GB
+70B N=64 stage0=1120.0GB stage1=293.1GB stage2=155.3GB stage3=17.5GB</code></pre>
+<p>Read the corners. Stage 1 alone — sharding only the optimizer — takes a 7B model on 8 GPUs from 112 GB to 38.5 GB per GPU, because it attacks the 12-byte bundle. But notice stage 1 and 2 have floors: the replicated 4Ψ or 2Ψ never shrinks, so at 64 GPUs a 70B model still needs 293 GB (stage 1) or 155 GB (stage 2) per GPU. Only stage 3 scales without a floor: 17.5 GB per GPU at 64 ranks. That floor is the entire reason FSDP exists as a separate system from optimizer sharding.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/zero-fsdp-sharding-from-scratch-measured-tutorial/img2.webp" alt="Bar chart: 7B model on 8 GPUs, GB per GPU — DDP 112, ZeRO-1 38.5, ZeRO-2 26.2, ZeRO-3/FSDP 14"><figcaption>Chart created for this tutorial from the Step 2 formulas: model-state memory per GPU for a 7B model across 8 ranks. Activations are not included.</figcaption></figure>
+
+<h2 id="step-3">Step 3: The two collectives that replace all-reduce</h2>
+<p>DDP synchronizes gradients with one collective: <strong>all-reduce</strong> — every rank contributes its full gradient, every rank receives the full averaged gradient. Sharding decomposes that into two halves:</p>
+<ul>
+<li><strong>Reduce-scatter:</strong> gradients are averaged across ranks, but each rank receives only its own 1/N shard of the result. This is exactly the shard its optimizer state covers.</li>
+<li><strong>All-gather:</strong> the inverse — each rank contributes its shard, every rank receives the full concatenated tensor. Used to rebuild full weights from updated shards (stage 1/2) or to materialize a layer's weights before it runs (stage 3/FSDP).</li>
+</ul>
+<p>All-reduce is literally reduce-scatter followed by all-gather. ZeRO-1/2 simply stop halfway: reduce-scatter the gradients, update locally, all-gather the updated weights. Same bytes on the wire, but no rank ever stores the full optimizer state. FSDP's own documentation describes it in exactly these terms — a decomposition of DDP's all-reduce into reduce-scatter and all-gather.</p>
+
+<h2 id="step-4">Step 4: Shard an Adam step and prove it identical</h2>
+<p>The claim to verify: splitting the parameter vector into shards, giving each rank only its shard's averaged gradient and optimizer state, and concatenating the results produces <em>the same update</em> as one unsharded Adam step. Adam is elementwise — each parameter's update depends only on its own gradient and its own two moments — so this should hold exactly, not approximately. Simulate 8 ranks, each with its own gradient for a 4,096-parameter vector:</p>
+<pre><code class="language-python">import numpy as np
+rng = np.random.default_rng(0)
+P, N = 4096, 8
+theta = rng.standard_normal(P)
+grads = rng.standard_normal((N, P)) * 0.1   # one gradient per rank
+
+def adam_step(th, g, m, v, t=1, lr=1e-3, b1=0.9, b2=0.999, eps=1e-8):
+    m = b1*m + (1-b1)*g
+    v = b2*v + (1-b2)*g*g
+    mh = m / (1 - b1**t)
+    vh = v / (1 - b2**t)
+    return th - lr * mh / (np.sqrt(vh) + eps), m, v
+
+# Unsharded reference: average all gradients, one Adam step
+full, _, _ = adam_step(theta.copy(), grads.mean(0),
+                       np.zeros(P), np.zeros(P))
+
+# Sharded: reduce-scatter (each rank averages only its shard),
+# update locally with shard-sized state, all-gather the result
+out = np.empty(P)
+for shard in np.array_split(np.arange(P), N):
+    g_shard = grads[:, shard].mean(0)       # reduce-scatter result
+    out[shard], _, _ = adam_step(theta[shard].copy(), g_shard,
+                                 np.zeros(len(shard)),
+                                 np.zeros(len(shard)))
+print("max |sharded - full| =", np.abs(out - full).max())</code></pre>
+<pre><code class="language-text">max |sharded - full| = 2.7755575615628914e-17</code></pre>
+<p>Machine-epsilon agreement. Sharding is not an approximation, a compression scheme, or a different optimizer — it is the same math with the state stored once instead of N times. The per-rank optimizer state in this simulation is 512 parameters' worth instead of 4,096, which is the stage-1 saving in miniature. One practical wrinkle the simulation hides: real tensors do not always divide evenly by N. FSDP2 shards each parameter on dim-0 (via <code>torch.chunk</code>), so a weight with 1,000 rows across 8 ranks chunks cleanly, but awkward shapes produce uneven shards and some padding — a small, bounded waste, and one reason shard granularity (per-layer vs per-parameter) is a real tuning knob.</p>
+
+<h2 id="step-5">Step 5: What it costs — communication volume</h2>
+<p>Memory is saved; the bill arrives as network traffic. With a ring collective, each rank sends roughly (N−1)/N of the tensor per collective. Count in units of Ψ elements per step:</p>
+<pre><code class="language-python">for n in [8, 64]:
+    f = (n - 1) / n
+    print(f"N={n} DDP={2*f:.3f}Psi  ZeRO-1/2={2*f:.3f}Psi  "
+          f"ZeRO-3/FSDP={3*f:.3f}Psi")</code></pre>
+<pre><code class="language-text">N=8  DDP=1.750Psi  ZeRO-1/2=1.750Psi  ZeRO-3/FSDP=2.625Psi
+N=64 DDP=1.969Psi  ZeRO-1/2=1.969Psi  ZeRO-3/FSDP=2.953Psi</code></pre>
+<p>Stages 1 and 2 communicate exactly as much as DDP — the reduce-scatter plus all-gather pair <em>is</em> the all-reduce, just with a local update in the middle. Stage 3 / FSDP pays 1.5×: all-gather weights before forward, all-gather again before backward (if resharded after forward), reduce-scatter gradients after backward. Whether that 50% extra traffic matters depends on overlap: FSDP prefetches the next layer's all-gather while the current layer computes, so on a fast interconnect (NVLink within a node) the gather often hides behind compute; across nodes on slower links it may not. This is why hybrid sharding — full shard within a node, replicate across nodes — exists: it caps the expensive collectives to the fast fabric.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/zero-fsdp-sharding-from-scratch-measured-tutorial/img3.webp" alt="Bar chart: communication per step in units of Psi elements at 8 ranks — DDP all-reduce 1.75, ZeRO-1/2 1.75, ZeRO-3/FSDP 2.625"><figcaption>Chart created for this tutorial from the Step 5 ring-collective model at N=8. Stages 1–2 match DDP traffic; full sharding costs 1.5x.</figcaption></figure>
+
+<h2 id="step-6">Step 6: The production version — PyTorch FSDP2</h2>
+<p>In PyTorch, the fully sharded stage is <code>fully_shard</code> (FSDP2). Per the PyTorch documentation, it shards parameters, gradients, and optimizer states across data-parallel workers; before forward it all-gathers the sharded parameters, optionally frees them after forward (<code>reshard_after_forward</code>) and re-gathers for backward, then reduce-scatters gradients. Parameters become DTensors sharded on dim-0. The usage contract that trips people up: apply it per submodule <em>and</em> to the root, and construct the optimizer <em>after</em> sharding, over the sharded parameters:</p>
+<pre><code class="language-python">from torch.distributed.fsdp import fully_shard
+
+for layer in model.layers:      # one communication group per layer
+    fully_shard(layer)
+fully_shard(model)              # root: everything not already grouped
+
+optim = torch.optim.Adam(model.parameters(), lr=1e-2)  # after sharding</code></pre>
+<p>Grouping is the performance lever: each <code>fully_shard</code> call creates one communication group whose parameters all-gather together and whose gradients reduce-scatter together. Shard only the root and the whole model gathers in one giant collective before forward — correct, but nothing overlaps and peak memory spikes. Shard per transformer block and gathers pipeline layer by layer. DeepSpeed's ZeRO stages expose the same trade-off from the other direction: stages 1–2 when the model fits with optimizer/gradient sharding alone and you want DDP-level traffic, stage 3 when it does not.</p>
+
+<h2 id="which">Which approach should you use?</h2>
+<ul>
+<li><strong>Model state fits comfortably per GPU</strong> (16Ψ well under device memory, activations included): plain DDP. Sharding buys nothing and FSDP's extra gather is pure overhead.</li>
+<li><strong>Optimizer state is the wall</strong> — the common fine-tuning case, e.g. 7B on 8×40 GB: ZeRO-1/2 (DeepSpeed) or FSDP with <code>reshard_after_forward=False</code>. You keep DDP-level communication and remove most of the memory.</li>
+<li><strong>Weights themselves do not fit replicated</strong> — 70B-class training: full sharding (ZeRO-3 / FSDP), accept the 1.5× traffic, shard per block for overlap, and consider hybrid sharding if inter-node bandwidth is the bottleneck.</li>
+<li><strong>Single GPU, model too big:</strong> sharding cannot help — there is nobody to shard across. That is the offloading/quantization/LoRA regime instead.</li>
+</ul>
+<p>Two honest limits. First, everything here is <em>model-state</em> memory; activations scale with batch and sequence length and are untouched by ZeRO stages 1–3 (that is activation checkpointing's job, a separate trade of recompute for memory). Second, the formulas assume the classic mixed-precision Adam layout with an fp32 master copy; pure-bf16 training, 8-bit optimizers, or Adafactor change K and therefore every number — recompute from Step 1 rather than quoting 16.</p>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>Data parallelism replicates state it does not need to. Count 16 bytes per parameter, notice 12 of them are optimizer bookkeeping used for a moment at the end of each step, and the fix writes itself: shard the optimizer (stage 1), then the gradients (stage 2), then the weights (stage 3 / FSDP), replacing all-reduce with its own two halves. Measured here: a 70B model drops from 1,120 GB to 17.5 GB of model state per GPU at 64 ranks, the sharded Adam update matches the unsharded one to 2.8e-17, and the price is exactly 1.5× communication at full sharding — zero extra at stages 1–2. Build it once by hand and every <code>zero_stage</code> in every config you read becomes arithmetic you can check.</p>
+</div>
+
+<div class="post-engage"><div class="reactions" data-reactions="zero-fsdp-sharding-from-scratch-measured-tutorial"></div><div class="comments" data-comments="zero-fsdp-sharding-from-scratch-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/lora-low-rank-adaptation-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Freeze the model, train two thin matrices: LoRA from scratch, measured</h3><div class="meta">December 20, 2026 &middot; Tutorials</div></a><a class="rel-card" href="/articles/tensor-parallelism-megatron-column-row-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Tensor parallelism: Megatron column/row sharding from scratch, measured</h3><div class="meta">December 28, 2026 &middot; Tutorials</div></a><a class="rel-card" href="/articles/radixattention-prefix-caching-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>RadixAttention prefix caching from scratch, measured</h3><div class="meta">December 29, 2026 &middot; Tutorials</div></a><a class="rel-card" href="/articles/grouped-query-attention-gqa-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Share the KV heads, keep the quality: grouped-query attention (GQA) from scratch, measured end to end</h3><div class="meta">December 15, 2026 &middot; Tutorials</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Why does a 7B model not fit on an 80 GB GPU for training?</h3><p>Because training state is not the weights. Mixed-precision Adam holds 16 bytes per parameter (2 weights, 2 gradients, 12 optimizer state), so 7B parameters need 112 GB before activations — even though the bf16 weights alone are 14 GB.</p><h3>What is the difference between ZeRO stages 1, 2 and 3?</h3><p>Stage 1 shards optimizer states across ranks (4Ψ+12Ψ/N bytes per GPU), stage 2 also shards gradients (2Ψ+14Ψ/N), stage 3 also shards the parameters themselves (16Ψ/N). Each stage includes the previous ones.</p><h3>Is FSDP the same as ZeRO-3?</h3><p>Functionally yes: PyTorch FSDP shards parameters, gradients and optimizer states, all-gathering weights before forward/backward and reduce-scattering gradients after backward. FSDP2 (fully_shard) shards each parameter on dim-0 as a DTensor.</p><h3>Does sharding change the training math?</h3><p>No. Adam updates are elementwise, so updating each shard on its owning rank and all-gathering the result reproduces the unsharded update exactly — measured here at max difference 2.8e-17.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li>Rajbhandari et al., ZeRO: Memory Optimizations Toward Training Trillion Parameter Models (2019) — 16 bytes/parameter accounting, K=12 for Adam, three partitioning stages and their memory formulas. <a href="https://arxiv.org/abs/1910.02054" rel="nofollow">arxiv.org</a></li><li>PyTorch documentation, torch.distributed.fsdp.fully_shard (FSDP2) — dim-0 per-parameter sharding, all-gather before forward/backward, reduce-scatter of gradients, reshard_after_forward, communication grouping. <a href="https://docs.pytorch.org/docs/2.7/distributed.fsdp.fully_shard.html" rel="nofollow">docs.pytorch.org</a></li><li>PyTorch Tutorials, Getting Started with Fully Sharded Data Parallel (FSDP2) — DDP vs FSDP, applying fully_shard per submodule and root, optimizer construction after sharding. <a href="https://docs.pytorch.org/tutorials/intermediate/FSDP_tutorial.html" rel="nofollow">docs.pytorch.org</a></li></ul></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
