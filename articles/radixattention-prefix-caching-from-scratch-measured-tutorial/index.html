@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Your prompts repeat themselves: RadixAttention prefix caching from scratch, measured — AI Frontier Post</title>
+<meta name="description" content="Agent loops re-send the same system prompt hundreds of times. We build SGLang&#x27;s RadixAttention from scratch in pure Python — radix tree, edge splitting, LRU leaf eviction — and measure it against vLLM-style block hashing: 96.0% of prefill skipped on few-shot traffic, 68.5% on agent histories, 47% when memory starves, and exactly 0% when nothing is shared.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/radixattention-prefix-caching-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Your prompts repeat themselves: RadixAttention prefix caching from scratch, measured">
+<meta property="og:description" content="Agent loops re-send the same system prompt hundreds of times. We build SGLang&#x27;s RadixAttention from scratch in pure Python — radix tree, edge splitting, LRU leaf eviction — and measure it against vLLM-style block hashing: 96.0% of prefill skipped on few-shot traffic, 68.5% on agent histories, 47% when memory starves, and exactly 0% when nothing is shared.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/radixattention-prefix-caching-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/radixattention-prefix-caching-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-29">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Your prompts repeat themselves: RadixAttention prefix caching from scratch, measured", "description": "Agent loops re-send the same system prompt hundreds of times. We build SGLang's RadixAttention from scratch in pure Python \u2014 radix tree, edge splitting, LRU leaf eviction \u2014 and measure it against vLLM-style block hashing: 96.0% of prefill skipped on few-shot traffic, 68.5% on agent histories, 47% when memory starves, and exactly 0% when nothing is shared.", "datePublished": "2026-12-29", "dateModified": "2026-12-29", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/radixattention-prefix-caching-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/radixattention-prefix-caching-from-scratch-measured-tutorial/cover.webp"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is RadixAttention?", "acceptedAnswer": {"@type": "Answer", "text": "RadixAttention is SGLang's prefix-caching mechanism: finished requests' KV cache is retained in GPU memory indexed by a radix tree of token sequences, so a new request reuses the longest cached prefix it shares with earlier requests and only prefills the rest. Least-recently-used leaves are evicted when memory runs short."}}, {"@type": "Question", "name": "How much prefill does prefix caching actually save?", "acceptedAnswer": {"@type": "Answer", "text": "In our measurements over 2,000 requests per workload: 96.0% of prompt tokens skipped prefill for a shared few-shot prefix, 68.5% for interleaved agent histories with a roomy cache, about 47% for the same agent workload with a starved cache, and 0% when prompts share no prefix."}}, {"@type": "Question", "name": "Radix tree or block hashing: which prefix cache is better?", "acceptedAnswer": {"@type": "Answer", "text": "They measured within about a point of each other except on few-shot traffic, where the radix tree's partial-prefix matching cut remaining prefill by 24% versus 16-token blocks. Block hashing is simpler and evicts in uniform units; a radix tree shares trunks physically and matches any prefix length."}}]}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Your prompts repeat themselves: RadixAttention prefix caching from scratch, measured</h1>
+<p class="lede">Agent loops re-send the same system prompt hundreds of times. We build SGLang&#x27;s RadixAttention from scratch in pure Python — radix tree, edge splitting, LRU leaf eviction — and measure it against vLLM-style block hashing: 96.0% of prefill skipped on few-shot traffic, 68.5% on agent histories, 47% when memory starves, and exactly 0% when nothing is shared.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 29, 2026 · 11 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> RadixAttention keeps finished requests' KV cache in a radix tree keyed by token sequence, so each new prompt reuses its longest shared prefix and prefills only the suffix. Built from scratch and measured over 2,000 requests per workload, it skips 96.0% of prefill on few-shot traffic and 68.5% on agent histories — but capacity, not tree cleverness, is the dominant variable: starve the cache and reuse falls to 47%.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> a complete radix-tree prefix cache in pure Python — match, insert with edge splitting, LRU leaf eviction — plus a vLLM-style block-hash cache to race it against.</li><li><b>Verified here:</b> every code block run as written; correctness assertions pass (shared prefix stored once, size 7 for 9 inserted tokens) and all hit rates are actual output.</li><li><b>Honest limits:</b> synthetic token workloads measure reuse, not GPU wall-clock; production systems add paged allocation, reference-count pinning under concurrency, and cache-aware scheduling.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/radixattention-prefix-caching-from-scratch-measured-tutorial/cover.webp" alt="Diagram of a shared system-prompt trunk branching into separate conversation histories in a radix tree"><figcaption>Diagram generated for AI Frontier Post: one shared prefix trunk, many conversation branches.</figcaption></figure>
+<div class="article-body">
+<p>Every agent loop you run this week will send the same system prompt to a model hundreds of times. Every few-shot classifier re-sends its examples with each query. Every chat turn re-sends the whole conversation so the model can see its own history. Naively, the server re-runs prefill — the compute-heavy pass over the prompt — on all of those tokens, every time, even though the result for the shared part is bit-for-bit identical to last time.</p>
+<p>Prefix caching is the fix, and RadixAttention — the mechanism at the heart of <a href="https://www.lmsys.org/blog/2024-01-17-sglang" rel="nofollow">SGLang</a>, from Zheng and colleagues (arXiv:2312.07104, NeurIPS 2024) — is its cleanest form: keep the KV cache of finished requests in GPU memory, index it by token sequence in a <em>radix tree</em>, and let each new request reuse the longest cached prefix it shares with anything seen before. This tutorial builds that data structure from scratch in pure Python, proves it correct, adds LRU eviction, and then measures it against the other mainstream design — vLLM-style block hashing — on three synthetic workloads. The headline result is not the one the marketing suggests, which is exactly why it is worth measuring.</p>
+
+<h2 id="why-prefill-repeats"><a href="#why-prefill-repeats">#</a> Why prefill repeats itself</h2>
+<p>A transformer's key and value vectors for a token depend only on the tokens before it (that is what the causal mask guarantees). So if two prompts share their first 800 tokens, the KV entries for those 800 tokens are identical in both requests — same model, same positions, same values. Recomputing them is pure waste, and prefill is not cheap: it is the parallel, compute-bound phase of inference, and for long agent prompts it often dominates time-to-first-token.</p>
+<p>The catch is bookkeeping. The server must answer, for each arriving prompt: <em>what is the longest prefix of this token sequence whose KV I still hold?</em> — fast, under a hard memory budget, while other requests are using parts of the cache. RadixAttention's answer is a radix tree (a compressed trie): edges are labelled with runs of tokens rather than single tokens, a prompt is a path from the root, and prompts with a common start literally share the first part of their path. Each node points at the KV slots for its token run. When memory runs short, least-recently-used <em>leaves</em> are evicted first, so a shared trunk — used by everyone — is the last thing to go.</p>
+
+<h2 id="what-youll-need"><a href="#what-youll-need">#</a> What you'll need</h2>
+<ul>
+<li>Python 3.10 or newer. No packages, no GPU, no model download — the cache logic is pure data structure, and we measure token reuse, which is what determines prefill savings.</li>
+<li>Comfort with trees and dictionaries. If you have written a trie, the radix version will feel familiar; the one new move is splitting an edge.</li>
+<li>About 25 minutes. Every code block below was run as written; the numbers in the results table are the actual output.</li>
+</ul>
+
+<h2 id="step-1-the-node"><a href="#step-1-the-node">#</a> Step 1: The node — a run of tokens, not one token</h2>
+<p>In an ordinary trie, each node holds one token, so an 800-token system prompt is 800 nodes of overhead. A radix tree compresses chains: a node holds a whole <em>run</em> of tokens that no cached prompt branches inside of. Branching only creates new nodes where prompts actually diverge. Our node needs four fields: the token run, children keyed by their first token, a last-used timestamp for LRU, and a reference count so eviction never frees KV a running request is reading (SGLang calls this the lock reference; we keep the field and respect it in eviction).</p>
+<pre><code class="language-python">class Node:
+    __slots__ = ("key", "children", "last", "ref")
+    def __init__(self, key):
+        self.key = list(key)   # token run on the edge into this node
+        self.children = {}     # first token -&gt; child Node
+        self.last = 0          # LRU clock value at last touch
+        self.ref = 0           # running requests using this node</code></pre>
+<p>That is the entire storage design. Everything else — match, insert, evict — is walking this tree carefully.</p>
+
+<h2 id="step-2-match"><a href="#step-2-match">#</a> Step 2: Match — walk down, count the shared prefix</h2>
+<p>Matching is a walk from the root: at each node, look for a child whose first token equals the next unmatched token, then compare that child's whole run against the prompt. The walk stops at the first divergence, and the number of tokens consumed is exactly the reusable prefix length — the server prefills only the rest. Touching <code>last</code> along the path is what makes LRU protect shared trunks: every match refreshes the trunk's timestamp.</p>
+<pre><code class="language-python">class RadixCache:
+    def __init__(self, capacity):
+        self.root = Node([]); self.capacity = capacity
+        self.size = 0; self.clock = 0
+
+    def match(self, tokens):
+        """Return length of longest cached prefix."""
+        self.clock += 1; node = self.root; i = 0
+        while i &lt; len(tokens):
+            child = node.children.get(tokens[i])
+            if child is None: break
+            k = child.key; j = 0
+            while j &lt; len(k) and i + j &lt; len(tokens) and k[j] == tokens[i + j]:
+                j += 1
+            child.last = self.clock; i += j
+            if j &lt; len(k): break        # diverged mid-edge
+            node = child
+        return i</code></pre>
+<p>Note the mid-edge case: a prompt can match <em>part</em> of a node's run. Those tokens still count as reused — their KV is in the node — which is the radix tree's one structural advantage over block-based caching, as the measurements will show.</p>
+
+<h2 id="step-3-insert-and-split"><a href="#step-3-insert-and-split">#</a> Step 3: Insert — and split the edge where prompts diverge</h2>
+<p>Insertion walks the same way, and has three outcomes: no child for the next token (attach a leaf with the remaining suffix), a child whose run matches fully (descend and continue), or a child whose run matches partially — the interesting case. There, the edge must split: a new internal node takes the shared part, the old child keeps its suffix, and the new prompt's remainder becomes a sibling leaf.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/radixattention-prefix-caching-from-scratch-measured-tutorial/img2.webp" alt="Diagram showing a cached token run splitting into a shared prefix node with two diverging branches"><figcaption>Diagram generated for AI Frontier Post: inserting a prompt that diverges mid-edge splits the node so the shared prefix is stored exactly once.</figcaption></figure>
+<pre><code class="language-python">    def insert(self, tokens):
+        self.clock += 1; node = self.root; i = 0
+        while i &lt; len(tokens):
+            child = node.children.get(tokens[i])
+            if child is None:
+                leaf = Node(tokens[i:]); leaf.last = self.clock
+                node.children[tokens[i]] = leaf
+                self.size += len(leaf.key); return
+            k = child.key; j = 0
+            while j &lt; len(k) and i + j &lt; len(tokens) and k[j] == tokens[i + j]:
+                j += 1
+            child.last = self.clock
+            if j == len(k):
+                node = child; i += j; continue
+            # split edge at j
+            mid = Node(k[:j]); mid.last = self.clock
+            child.key = k[j:]
+            mid.children[child.key[0]] = child
+            node.children[mid.key[0]] = mid
+            if i + j &lt; len(tokens):
+                leaf = Node(tokens[i + j:]); leaf.last = self.clock
+                mid.children[leaf.key[0]] = leaf
+                self.size += len(leaf.key)
+            return</code></pre>
+<p>Verify the split before trusting it. Insert <code>[1,2,3,4,5]</code>, then <code>[1,2,9,9]</code>: the tree should hold 7 tokens total (the shared <code>[1,2]</code> stored once), a match against the first prompt extended by one token should return 5, and an unrelated prompt should return 0:</p>
+<pre><code class="language-python">c = RadixCache(10**9)
+c.insert([1, 2, 3, 4, 5]); c.insert([1, 2, 9, 9])
+assert c.match([1, 2, 3, 4, 5, 6]) == 5
+assert c.match([1, 2, 9]) == 3 and c.match([7]) == 0
+assert c.size == 7   # 9 tokens inserted, 2 shared, stored once</code></pre>
+<p>All three assertions pass. That <code>size == 7</code> is the whole point in miniature: sharing is physical, not just logical — the trunk's KV exists once in memory no matter how many branches hang off it.</p>
+
+<h2 id="step-4-evict"><a href="#step-4-evict">#</a> Step 4: Evict — LRU leaves, never the trunk</h2>
+<p>GPU memory is finite, so the tree needs a capacity in tokens and an eviction policy. RadixAttention evicts least-recently-used <em>leaf</em> nodes, recursively: freeing a leaf may make its parent a leaf, which becomes evictable in turn. Leaves are the only safe victims — evicting an internal node would orphan every branch below it — and nodes with a nonzero reference count are pinned while a request is reading them.</p>
+<pre><code class="language-python">    def evict(self):
+        """LRU leaf eviction until within capacity."""
+        freed = 0
+        while self.size &gt; self.capacity:
+            leaves, stack = [], [(self.root, None)]
+            while stack:
+                n, p = stack.pop()
+                if n is not self.root and not n.children and n.ref == 0:
+                    leaves.append((n.last, n, p))
+                for ch in n.children.values():
+                    stack.append((ch, n))
+            if not leaves: break
+            _, leaf, parent = min(leaves, key=lambda x: x[0])
+            del parent.children[leaf.key[0]]
+            self.size -= len(leaf.key); freed += len(leaf.key)
+        return freed</code></pre>
+<p>This teaching version rescans the tree per eviction; production SGLang maintains the leaf set incrementally. The policy, though, is identical — and the policy is what the measurements below are sensitive to.</p>
+
+<h2 id="step-5-the-rival-block-hashing"><a href="#step-5-the-rival-block-hashing">#</a> Step 5: The rival — block hashing</h2>
+<p>vLLM's prefix caching takes a different route: split the prompt into fixed blocks (16 tokens by default), hash each block chained with the hash of all previous blocks, and reuse a block only if its chained hash is already cached. The chain is essential — a block's KV depends on everything before it, so identical text at a different offset is <em>not</em> reusable. The cost of the design is granularity: a shared prefix that ends mid-block wastes the partial block, up to 15 tokens per request.</p>
+<pre><code class="language-python">from collections import OrderedDict
+
+class BlockHashCache:
+    def __init__(self, capacity, block=16):
+        self.capacity = capacity; self.block = block
+        self.blocks = OrderedDict()
+    def _hashes(self, tokens):
+        hs, h = [], 0
+        for i in range(0, len(tokens) - self.block + 1, self.block):
+            h = hash((h, tuple(tokens[i:i + self.block])))
+            hs.append(h)
+        return hs
+    def match(self, tokens):
+        n = 0
+        for h in self._hashes(tokens):
+            if h in self.blocks:
+                self.blocks.move_to_end(h); n += self.block
+            else:
+                break
+        return n
+    def insert(self, tokens):
+        for h in self._hashes(tokens):
+            self.blocks[h] = True; self.blocks.move_to_end(h)
+        while len(self.blocks) * self.block &gt; self.capacity:
+            self.blocks.popitem(last=False)</code></pre>
+
+<h2 id="step-6-measure"><a href="#step-6-measure">#</a> Step 6: Measure — three workloads, three capacities</h2>
+<p>Now the experiment. Three workloads of 2,000 requests each: <strong>few-shot</strong> (one shared 600-token prefix, short unique queries), <strong>agent</strong> (20 different 800-token system prompts, each with a growing conversation history, requests interleaved at random), and <strong>unique</strong> (no shared prefix at all — the control). Each runs against both caches at a tight capacity (20,000 tokens), a roomy one (100,000), and effectively unbounded. The metric is the share of prompt tokens whose prefill is skipped.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/radixattention-prefix-caching-from-scratch-measured-tutorial/img3.webp" alt="Bar chart comparing radix tree and block-hash prefix cache hit rates across few-shot, agent, and unique workloads"><figcaption>Chart generated for AI Frontier Post from the measurements in this tutorial: radix tree versus 16-token block hashing.</figcaption></figure>
+<pre><code class="language-text">fewshot  cap=    20000 radix hit=96.0% prefill=49,924  | block16 hit=94.7% prefill=65,944
+fewshot  cap=   100000 radix hit=96.0% prefill=49,911  | block16 hit=94.7% prefill=65,944
+agent    cap=    20000 radix hit=47.1% prefill=1,248,724 | block16 hit=47.8% prefill=1,232,321
+agent    cap=   100000 radix hit=68.5% prefill=744,400  | block16 hit=68.4% prefill=745,809
+agent    cap=unbounded  radix hit=68.5% prefill=744,399  | block16 hit=68.4% prefill=745,809
+unique   cap=    20000 radix hit=0.0%  prefill=801,657  | block16 hit=0.0%  prefill=801,658</code></pre>
+<p>Read the table by rows, because each row teaches something different.</p>
+<p><strong>Few-shot is the best case, and it is not close.</strong> A single shared prefix means 96.0% of all prompt tokens skip prefill — the server does roughly one twenty-fifth of the naive prompt work. The radix tree beats block hashing here by 1.3 points (49,924 versus 65,944 prefill tokens, a 24% reduction in remaining work), entirely from matching the partial block at the boundary where each unique query begins. When the shared prefix is long and the unique tail is short, that boundary effect is proportionally large.</p>
+<p><strong>Agent histories are capacity-bound, not structure-bound.</strong> With room for 100,000 tokens, both designs reuse about 68.5% — the radix edge is 0.1 points, noise. Squeeze capacity to 20,000 tokens (barely one system prompt plus change, against 20 competing agents) and reuse collapses to about 47% for both; block hashing even edges ahead, 47.8% to 47.1%, because evicting in uniform 16-token units wastes less than evicting whole leaf runs of arbitrary length. The lesson: if your hit rate is bad, the fix is almost never a cleverer tree — it is more KV memory, fewer competing prefixes, or routing requests so the same prefix lands on the same replica (which is why SGLang ships cache-aware scheduling and routing alongside the tree).</p>
+<p><strong>The control row matters.</strong> With no shared prefixes, both caches correctly reuse 0.0% — prefix caching is not magic, it is accounting. If your traffic has no repeated prefixes, it buys nothing and costs the memory it sits in. Structure your prompts so the shared part comes <em>first</em> (system prompt and examples before user input, stable instructions before variable data) and the cache can do its work; put a timestamp or request ID at the top and you have poisoned every prefix downstream of it.</p>
+
+<h2 id="which-approach"><a href="#which-approach">#</a> Which approach should you use?</h2>
+<ul>
+<li><strong>Running SGLang:</strong> you already have RadixAttention — it is always on. Your levers are capacity (the memory fraction given to KV), keeping shared prompt parts byte-identical and first, and cache-aware routing if you run multiple replicas.</li>
+<li><strong>Running vLLM:</strong> enable prefix caching and accept the block-granularity loss; our measurements put it within about a point of the radix tree except in short-tail few-shot traffic. Aligning shared prefixes to block boundaries recovers most of the gap.</li>
+<li><strong>Building your own serving layer:</strong> start with block hashing — it is thirty lines, eviction is trivial, and it composes with paged KV allocation. Reach for a radix tree when your workload branches (tree search, self-consistency sampling, multi-turn agents sharing trunks) and you need partial-prefix matches and shared-trunk memory savings.</li>
+<li><strong>Calling a hosted API:</strong> several providers now cache prefixes automatically and discount cached input tokens. The same prompt-structuring rule applies: stable content first, variable content last, and check the provider's minimum cacheable prefix length.</li>
+</ul>
+
+<h2 id="takeaway"><a href="#takeaway">#</a> The takeaway</h2>
+<p>RadixAttention is a data-structure answer to an accounting problem: prompts repeat themselves, KV for a shared prefix is identical, so store it once in a tree shaped like the sharing itself. Built from scratch, it is about 80 lines — a node, a walk, an edge split, LRU leaf eviction. Measured honestly, its edge over block hashing is real but narrow (the partial-block boundary), while the dominant variables are workload shape and cache capacity: 96% reuse for few-shot, 68.5% for agent histories with room to breathe, 47% when memory starves, and exactly 0% when nothing is shared. Design your prompts so the shared trunk comes first, give the cache room, and either structure will pay for itself many times over.</p>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="radixattention-prefix-caching-from-scratch-measured-tutorial"></div><div class="comments" data-comments="radixattention-prefix-caching-from-scratch-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/tensor-parallelism-megatron-column-row-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Split every matrix, talk twice per layer: tensor parallelism from scratch, measured</h3><div class="meta">December 28, 2026 &middot; 11 min read</div></a><a class="rel-card" href="/articles/grouped-query-attention-gqa-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Share the KV heads, keep the quality: grouped-query attention (GQA) from scratch, measured end to end</h3><div class="meta">December 15, 2026 &middot; 9 min read</div></a><a class="rel-card" href="/articles/kv-cache-pagedattention-serving/"><span class="chip">Tutorials</span><h3>KV caches and PagedAttention: the memory engineering behind fast serving</h3><div class="meta">AI Frontier Post</div></a><a class="rel-card" href="/articles/continuous-batching-iteration-scheduling-from-scratch-measured-tutorial/"><span class="chip">Tutorials</span><h3>Continuous batching from scratch, measured</h3><div class="meta">AI Frontier Post</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>What is RadixAttention?</h3><p>SGLang's prefix-caching mechanism: finished requests' KV cache is retained in GPU memory indexed by a radix tree of token sequences, so a new request reuses the longest cached prefix it shares with earlier requests and only prefills the rest. Least-recently-used leaves are evicted when memory runs short.</p><h3>How much prefill does prefix caching actually save?</h3><p>In our measurements: 96.0% of prompt tokens skipped prefill for a shared few-shot prefix, 68.5% for interleaved agent histories with a roomy cache, about 47% with a starved cache, and 0% when prompts share no prefix.</p><h3>Radix tree or block hashing?</h3><p>Within about a point of each other except on few-shot traffic, where partial-prefix matching cut remaining prefill by 24% versus 16-token blocks. Block hashing is simpler; a radix tree shares trunks physically and matches any prefix length.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li>Zheng et al., SGLang: Efficient Execution of Structured Language Model Programs (arXiv:2312.07104, NeurIPS 2024) — RadixAttention design, LRU eviction, cache-aware scheduling. <a href="https://arxiv.org/abs/2312.07104" rel="nofollow">arxiv.org</a></li><li>LMSYS Org, Fast and Expressive LLM Inference with RadixAttention and SGLang (January 2024). <a href="https://www.lmsys.org/blog/2024-01-17-sglang" rel="nofollow">lmsys.org</a></li></ul></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
