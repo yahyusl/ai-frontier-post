@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Chunked prefill from scratch, measured: stop one long prompt from freezing every stream — AI Frontier Post</title>
+<meta name="description" content="A single 8,192-token prompt can freeze 32 healthy streams for one giant step. Chunked prefill splits that prompt across steps and lets decodes ride along. We proved chunked attention exact in NumPy (4.4e-16), simulated stall-free batching, and priced the token budget: at 512 the worst inter-token gap falls from 169.8 ms to 16.2 ms while time-to-first-token rises to 283 ms.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/chunked-prefill-stall-free-batching-from-scratch-measured-tutorial/">
+<meta property="og:title" content="Chunked prefill from scratch, measured: stop one long prompt from freezing every stream">
+<meta property="og:description" content="A single 8,192-token prompt can freeze 32 healthy streams for one giant step. Chunked prefill splits that prompt across steps and lets decodes ride along. We proved chunked attention exact in NumPy (4.4e-16), simulated stall-free batching, and priced the token budget: at 512 the worst inter-token gap falls from 169.8 ms to 16.2 ms while time-to-first-token rises to 283 ms.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/chunked-prefill-stall-free-batching-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/chunked-prefill-stall-free-batching-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-30">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Chunked prefill from scratch, measured: stop one long prompt from freezing every stream", "description": "A single 8,192-token prompt can freeze 32 healthy streams for one giant step. Chunked prefill splits that prompt across steps and lets decodes ride along. We proved chunked attention exact in NumPy (4.4e-16), simulated stall-free batching, and priced the token budget: at 512 the worst inter-token gap falls from 169.8 ms to 16.2 ms while time-to-first-token rises to 283 ms.", "datePublished": "2026-12-30", "dateModified": "2026-12-30", "author": {"@type": "Person", "name": "Sofia Almeida"}, "image": "https://aifrontierpost.com/articles/chunked-prefill-stall-free-batching-from-scratch-measured-tutorial/cover.webp", "publisher": {"@type": "Organization", "name": "AI Frontier Post", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/chunked-prefill-stall-free-batching-from-scratch-measured-tutorial/"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is chunked prefill an approximation?", "acceptedAnswer": {"@type": "Answer", "text": "No. Each chunk attends over the KV cache written by earlier chunks plus its own tokens, with the same causal mask. In our NumPy implementation the maximum difference against full single-pass attention was 4.4e-16 in float64 across chunk sizes 1, 7, 16 and 96. The total number of causal attention pairs is also unchanged: 33,558,528 for an 8,192-token prompt at chunk sizes 256, 512 and 1,024 alike."}}, {"@type": "Question", "name": "What does max_num_batched_tokens control in vLLM?", "acceptedAnswer": {"@type": "Answer", "text": "It is the per-step token budget. With chunked prefill enabled, vLLM schedules all pending decode requests first, then fills the remaining budget with prefill tokens, chunking a prompt that does not fit. Smaller budgets improve inter-token latency; larger budgets improve time-to-first-token and throughput. Set it explicitly, because the default has changed across vLLM versions."}}, {"@type": "Question", "name": "What does chunking cost?", "acceptedAnswer": {"@type": "Answer", "text": "Two things. The new prompt's time-to-first-token grows because its prefill is spread over more steps, each paying fixed step overhead. And each chunk re-reads the KV cache of earlier chunks: at a 512-token budget with 128 KiB of KV per token, an 8,192-token prompt re-reads about 9.6 GB, roughly 4.8 ms at 2 TB/s of memory bandwidth. Both costs are small next to the stall they remove."}}, {"@type": "Question", "name": "Chunked prefill or disaggregated prefill/decode?", "acceptedAnswer": {"@type": "Answer", "text": "Chunked prefill keeps one fleet and bounds the interference; it is the right first move and is built into vLLM and SGLang. Disaggregation (separate prefill and decode pools) removes interference entirely but adds a KV-transfer path, a second fleet to size, and worse utilization when the mix shifts. Reach for it when a strict inter-token SLO still fails after budget tuning."}}]}</script>
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Chunked prefill from scratch, measured: stop one long prompt from freezing every stream</h1>
+<p class="lede">A single 8,192-token prompt can freeze 32 healthy streams for one giant step. Chunked prefill splits that prompt across steps and lets decodes ride along. We proved chunked attention exact in NumPy (4.4e-16), simulated stall-free batching, and priced the token budget: at 512 the worst inter-token gap falls from 169.8 ms to 16.2 ms while time-to-first-token rises to 283 ms.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 30, 2026 · 9 min read</span></span></div>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/chunked-prefill-stall-free-batching-from-scratch-measured-tutorial/cover.webp" alt="Diagram comparing schedules: prefill-first runs one 8,192-token step of 169.8 ms freezing 32 streams, while chunked prefill at a 512-token budget runs 18 steps with a worst gap of 16.2 ms, decodes scheduled first in every step"><figcaption>One long prompt, two schedules. AI Frontier Post.</figcaption></figure>
+<div class="article-body">
+
+<p>Your chat server is healthy. Thirty-two users are watching tokens stream in at a steady cadence — and then one user pastes an 8,192-token document and asks for a summary. Under a prefill-first scheduler, that prompt is processed in a single forward step, and for the duration of that step <em>every other stream stops</em>. No tokens, no progress bar, just a freeze that lasts exactly as long as the longest prompt anyone submits. As context windows grow, this stops being an edge case and becomes the tail-latency story of your whole service.</p>
+<p>Chunked prefill is the fix that won. Instead of running a long prompt in one step, you split it into chunks and process one chunk per step, in the same batch as the ongoing decodes. The decodes are never paused; the prompt just takes a few more steps to finish ingesting. The idea comes from Sarathi (arXiv:2308.16369) and its serving system Sarathi-Serve (arXiv:2403.02310, OSDI 2024), and it now lives inside vLLM and SGLang behind one flag and one number: the per-step <strong>token budget</strong>. In this tutorial you will build the mechanism from scratch, prove it changes nothing about the model's output, simulate the scheduler, and learn how to set that number.</p>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Cap each step at a token budget, schedule decodes first, and fill the rest with a chunk of the next prompt. In our simulation (32 decodes, one 8,192-token prompt), a 512-token budget cuts the worst inter-token gap from 169.8&nbsp;ms to 16.2&nbsp;ms — a 10.5× smoother stream — at the cost of the new prompt's time-to-first-token rising from 170&nbsp;ms to 283&nbsp;ms.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> chunked causal attention in NumPy, a stall-free batching simulator, and a token-budget sweep.</li><li><b>Cost:</b> free. Python 3.10+ and NumPy for the build; a GPU only for the optional vLLM step.</li><li><b>Time:</b> about 30 minutes.</li></ul>
+
+<h2 id="what-you-need">What you'll need <a href="#what-you-need">#</a></h2>
+<ul>
+<li>Python 3.10+ with NumPy (<code>pip install numpy</code>) — everything in Steps 1–4 runs on CPU.</li>
+<li>Optional, for Step 5: a GPU and vLLM (<code>pip install vllm</code>), or any hosted endpoint where you control scheduler flags.</li>
+<li>Two terms. <strong>Prefill</strong> processes the whole prompt and produces the first output token; it is compute-bound and scales with prompt length. <strong>Decode</strong> generates one token per request per step; it is memory-bound, because each step re-reads the model weights to do very little arithmetic per request. That asymmetry is the whole problem — and, as you will see, also the opportunity.</li>
+</ul>
+
+<h2 id="step-1">Step 1: See the stall in numbers <a href="#step-1">#</a></h2>
+<p>Model a step's duration with the simplest honest cost function: a fixed overhead plus a per-token compute term, <code>step_ms = 6.0 + 0.02 × tokens_in_step</code>. The constants are illustrative — calibrate them to your hardware later — but the shape is right: a decode-only step with 32 requests takes 6.64&nbsp;ms, while one unchunked 8,192-token prefill takes 169.8&nbsp;ms. During that step, 32 users see a gap 25× longer than their normal cadence. Sarathi-Serve's measurements on real hardware are blunter: generation stalls of several seconds when long summarisation prompts share a server with chat traffic.</p>
+<p>The naive alternatives both lose. Prioritise prefill and decodes stall, as above. Prioritise decode — never admit a new request until running ones finish — and new users wait behind entire generations, so time-to-first-token (TTFT) explodes and the GPU's compute sits idle during memory-bound decode steps. You want a third option: admit the prompt, but in slices small enough that no single step is long.</p>
+
+<h2 id="step-2">Step 2: Prove chunking is exact <a href="#step-2">#</a></h2>
+<p>Chunking is only safe if a prompt processed in pieces produces identical results to the same prompt processed at once. It does, for a structural reason: attention is causal, so token <em>i</em> only ever looks at tokens ≤ <em>i</em>. Process the first chunk, keep its keys and values in the KV cache, and the next chunk attends over that cache plus itself — exactly the set of tokens it would have seen in a single pass. Here is the whole proof as runnable code:</p>
+<pre><code class="language-python">import numpy as np, math
+rng = np.random.default_rng(7)
+n, d = 96, 32
+Q, K, V = (rng.normal(size=(n, d)) for _ in range(3))
+
+def softmax_rows(s):
+    s = s - s.max(axis=1, keepdims=True)
+    e = np.exp(s)
+    return e / e.sum(axis=1, keepdims=True)
+
+# Full single-pass causal attention
+s = Q @ K.T / math.sqrt(d)
+s = np.where(np.triu(np.ones((n, n), bool), 1), -1e30, s)
+full = softmax_rows(s) @ V
+
+# Chunked: each chunk attends over cached KV + itself
+for chunk in (1, 7, 16, 96):
+    outs = []
+    for i in range(0, n, chunk):
+        q, k, v = Q[i:i+chunk], K[:i+chunk], V[:i+chunk]
+        sc = q @ k.T / math.sqrt(d)
+        future = np.arange(k.shape[0])[None, :] &gt; (i + np.arange(q.shape[0]))[:, None]
+        outs.append(softmax_rows(np.where(future, -1e30, sc)) @ v)
+    print(chunk, np.abs(np.vstack(outs) - full).max())</code></pre>
+<p>Run it and every chunk size agrees with the full pass to floating-point round-off:</p>
+<pre><code class="language-text">1 4.441e-16
+7 3.331e-16
+16 0.000e+00
+96 0.000e+00</code></pre>
+<p>Chunk size 1 is just decode; chunk size 96 is plain prefill; everything between is the same computation re-sliced. The total attention work is also invariant: an 8,192-token prompt has 33,558,528 causal query–key pairs whether you chunk it at 256, 512 or 1,024. What chunking adds is not arithmetic but <em>re-reads</em> — each chunk must read the KV cache earlier chunks wrote. We will price that in Step 4.</p>
+
+<h2 id="step-3">Step 3: Build the stall-free scheduler <a href="#step-3">#</a></h2>
+<p>Sarathi-Serve calls the policy <strong>stall-free batching</strong>, and it fits in four lines of logic. Fix a token budget per step. Pack every running decode first — one token each, never paused. Fill whatever budget remains with the next chunk of a waiting prompt, splitting it if it does not fit. Run one step whose size, and therefore duration, is bounded by construction.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/chunked-prefill-stall-free-batching-from-scratch-measured-tutorial/img3.webp" alt="Diagram of stall-free batching: pack every running decode first, subtract them from the token budget, fill the remainder with a prefill chunk that attends over cached KV, then run one uniform bounded step"><figcaption>Stall-free batching: decodes first, prefill fills the budget. AI Frontier Post.</figcaption></figure>
+<p>Notice what this does to GPU utilisation. A decode-only step is memory-bound: the GPU re-reads all the weights to compute 32 tokens. Adding a few hundred prefill tokens to that same step costs little extra time — the weights are already loaded — while doing real compute-bound work. Sarathi's original insight was exactly this piggybacking; Sarathi-Serve turned it into a latency guarantee by capping the batch size in tokens. Simulate it:</p>
+<pre><code class="language-python">BASE, PER_TOKEN = 6.0, 0.02          # ms; calibrate to your hardware
+DECODES, PROMPT = 32, 8192
+step_ms = lambda tokens: BASE + PER_TOKEN * tokens
+
+def run(budget):
+    if budget is None:               # prefill-first, decodes paused
+        return 1, step_ms(PROMPT), step_ms(PROMPT)
+    room, chunks, left = budget - DECODES, [], PROMPT
+    while left &gt; 0:
+        take = min(room, left); chunks.append(take); left -= take
+    steps = [DECODES + c for c in chunks]
+    return len(steps), max(map(step_ms, steps)), sum(map(step_ms, steps))
+
+for budget in (None, 256, 512, 1024, 2048, 4096):
+    n, worst_gap, ttft = run(budget)
+    print(budget, n, round(worst_gap, 1), round(ttft))</code></pre>
+<pre><code class="language-text">None 1 169.8 170
+256 37 11.1 410
+512 18 16.2 283
+1024 9 26.5 224
+2048 5 47.0 197
+4096 3 87.9 184</code></pre>
+
+<h2 id="step-4">Step 4: Read the trade-off and price the overhead <a href="#step-4">#</a></h2>
+<p>The table is the whole design space in six rows. The budget is a dial between two latencies: turn it down and existing streams get smoother (worst gap 11.1&nbsp;ms at 256) while the newcomer waits longer for its first token (410&nbsp;ms); turn it up and TTFT improves toward the unchunked 170&nbsp;ms while the freeze creeps back (87.9&nbsp;ms at 4,096). There is no free setting — only a choice about whose latency you protect. For interactive chat, protect the streams: inter-token latency is what users feel as "the model froze," while a few hundred extra milliseconds before the first token reads as ordinary thinking time.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/chunked-prefill-stall-free-batching-from-scratch-measured-tutorial/img2.webp" alt="Bar chart of the token-budget sweep: worst inter-token gap falls from 169.8 ms unchunked to 11.1 ms at a 256 budget, while time-to-first-token rises from 170 ms to 410 ms; budget 512 sits at 16.2 ms gap and 283 ms TTFT"><figcaption>The token budget trades stream smoothness against time-to-first-token. AI Frontier Post.</figcaption></figure>
+<p>Two overheads keep you from setting the budget tiny. First, every extra step pays the fixed overhead again — that is why TTFT at 256 is 2.4× the unchunked value in the simulation. Second, KV re-reads: with a typical grouped-query model storing 128&nbsp;KiB of KV per token (32 layers × 8 KV heads × 128 head-dim × K and V × 2 bytes), an 8,192-token prompt chunked at 512 re-reads about 9.6&nbsp;GB of cache across its 18 chunks — roughly 4.8&nbsp;ms at 2&nbsp;TB/s of HBM bandwidth. At 256 that doubles to 19.6&nbsp;GB and ~9.8&nbsp;ms. Real, but an order of magnitude below the 170&nbsp;ms stall it removes. One more failure mode to know: a budget at or above your typical prompt length does nothing. At 8,192 our simulation still produces a 169.8&nbsp;ms step, because the first chunk swallows nearly the whole prompt. The budget only bites when it is well below the prompts you actually receive.</p>
+
+<h2 id="step-5">Step 5: Turn it on in vLLM and tune it <a href="#step-5">#</a></h2>
+<p>In vLLM the budget is <code>max_num_batched_tokens</code> and the switch is <code>enable_chunked_prefill</code>. Enabling it flips the scheduler from prefill-first to decode-first exactly as in Step 3: all pending decodes are batched before any prefill is scheduled, and a prefill that exceeds the remaining budget is chunked. Set both explicitly — the default budget has changed across vLLM versions, so never inherit it silently:</p>
+<pre><code class="language-python">from vllm import LLM
+
+llm = LLM(
+    model="meta-llama/Llama-3.1-8B-Instruct",
+    enable_chunked_prefill=True,
+    max_num_batched_tokens=512,   # the dial from Step 4
+    max_num_seqs=256,             # cap on concurrent sequences
+)</code></pre>
+<p>Or on the server: <code>vllm serve &lt;model&gt; --enable-chunked-prefill --max-num-batched-tokens 512</code>. Then tune with your own traffic, in this order:</p>
+<ol>
+<li><strong>Measure first.</strong> Log per-request TTFT and inter-token latency percentiles (p50/p99) under a realistic mix — specifically including your longest prompts, since they cause the stalls. If p99 inter-token latency is already flat, you do not have this problem yet.</li>
+<li><strong>Start at 512</strong> for latency-sensitive chat. vLLM's own tuning guidance notes smaller budgets give better inter-token latency and larger budgets better TTFT, and recommends going above 2,048 when throughput matters more than smoothness.</li>
+<li><strong>Sweep 256 → 512 → 1,024 → 2,048</strong> under load and plot p99 inter-token latency against p99 TTFT. Pick the smallest budget whose TTFT you can defend; that is your knee, and it will move with model size and hardware.</li>
+<li><strong>Watch throughput.</strong> A budget tuned purely for smoothness can cost total tokens/sec, because steps carry less compute. If you run batch/offline workloads on the same fleet, give them a separate deployment with a large budget rather than compromising the chat one.</li>
+</ol>
+<p>Sarathi-Serve's published results show what is at stake when the mix is hostile: up to 2.6× the serving capacity of vLLM within latency SLOs for Mistral-7B on one A100, and up to 6.9× for Falcon-180B on eight. Your mileage will be smaller — modern vLLM already includes chunked prefill — but the mechanism is the same one you just simulated.</p>
+
+<h2 id="which-approach">Which approach should you use? <a href="#which-approach">#</a></h2>
+<ul>
+<li><strong>Chunked prefill (this tutorial):</strong> one fleet, one flag, bounded interference. The right first move for almost everyone; it is built into vLLM and SGLang.</li>
+<li><strong>Prefix caching</strong> attacks a different cost — recomputing shared prompt prefixes — and composes with chunking. If your prompts share long system prompts or documents, add it; it does nothing for a single unique long prompt.</li>
+<li><strong>Disaggregated prefill/decode</strong> (separate pools, KV transferred between them) removes interference entirely, at the price of a transfer path and two fleets to size. Reach for it when a strict inter-token SLO still fails after budget tuning, not before.</li>
+<li><strong>Admission control / prompt-length routing:</strong> send very long prompts to a dedicated replica. Crude, effective, and worth it when long prompts are rare but enormous.</li>
+</ul>
+
+<h2 id="takeaway">The takeaway <a href="#takeaway">#</a></h2>
+<p>The freeze your users feel is a scheduling choice, not a law of physics. Prefill is exact when sliced — we verified that to 4.4e-16 — so the only question is how big a slice you allow per step. Cap the step with a token budget, schedule decodes first, and the worst gap any stream can suffer becomes a number you chose, at a TTFT price you also chose. Set the budget explicitly, sweep it under your real prompt mix, and re-check it whenever your context lengths grow.</p>
+
+<h2 id="sources">Sources <a href="#sources">#</a></h2>
+<ul>
+<li><a href="https://arxiv.org/abs/2403.02310v2" rel="nofollow">Sarathi-Serve: Taming Throughput-Latency Tradeoff in LLM Inference (arXiv:2403.02310)</a></li>
+<li><a href="https://docs.vllm.ai/en/v0.6.1.post2/models/performance.html" rel="nofollow">vLLM documentation: Performance and Tuning — Chunked Prefill</a></li>
+</ul>
+
+<h2 id="related">Related articles <a href="#related">#</a></h2>
+<div class="rel-grid">
+<a class="rel-card" href="/articles/continuous-batching-iteration-scheduling-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Your GPU finishes early and waits: build continuous batching from scratch — static vs iteration-level scheduling, measured</h3><div class="meta">Sofia Almeida · December 16, 2026 · 11 min read</div></a>
+<a class="rel-card" href="/articles/pagedattention-kv-cache-block-table-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>PagedAttention from scratch: build the block-table KV cache behind vLLM, measured</h3><div class="meta">Sofia Almeida · December 18, 2026 · 11 min read</div></a>
+<a class="rel-card" href="/articles/radixattention-prefix-caching-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Your prompts repeat themselves: RadixAttention prefix caching from scratch, measured</h3><div class="meta">Sofia Almeida · December 29, 2026 · 11 min read</div></a>
+<a class="rel-card" href="/articles/ring-attention-context-parallelism-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Split the sequence, pass the keys: Ring Attention from scratch, measured</h3><div class="meta">Sofia Almeida · December 30, 2026 · 11 min read</div></a>
+</div>
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="chunked-prefill-stall-free-batching-from-scratch-measured-tutorial"></div><div class="comments" data-comments="chunked-prefill-stall-free-batching-from-scratch-measured-tutorial"></div></div>
+</article>
+</div></main>
+
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
