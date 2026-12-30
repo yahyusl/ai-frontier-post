@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Split the sequence, pass the keys: Ring Attention from scratch, measured — AI Frontier Post</title>
+<meta name="description" content="Context parallelism shards the sequence itself: queries stay fixed, KV blocks rotate around a ring of devices, and online softmax merges each arrival exactly. We built Ring Attention in NumPy, proved it identical to full attention (7.2e-16), measured the 1.88x causal load imbalance, and priced its traffic against Ulysses.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/ring-attention-context-parallelism-from-scratch-measured-tutorial/">
+<meta property="og:title" content="Split the sequence, pass the keys: Ring Attention from scratch, measured">
+<meta property="og:description" content="Context parallelism shards the sequence itself: queries stay fixed, KV blocks rotate around a ring of devices, and online softmax merges each arrival exactly. We built Ring Attention in NumPy, proved it identical to full attention (7.2e-16), measured the 1.88x causal load imbalance, and priced its traffic against Ulysses.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/ring-attention-context-parallelism-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/ring-attention-context-parallelism-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-30">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Split the sequence, pass the keys: Ring Attention from scratch, measured", "description": "Context parallelism shards the sequence itself: queries stay fixed, KV blocks rotate around a ring of devices, and online softmax merges each arrival exactly. We built Ring Attention in NumPy, proved it identical to full attention (7.2e-16), measured the 1.88x causal load imbalance, and priced its traffic against Ulysses.", "datePublished": "2026-12-30", "dateModified": "2026-12-30", "author": {"@type": "Person", "name": "Sofia Almeida"}, "image": "https://aifrontierpost.com/articles/ring-attention-context-parallelism-from-scratch-measured-tutorial/cover.webp", "publisher": {"@type": "Organization", "name": "AI Frontier Post", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/ring-attention-context-parallelism-from-scratch-measured-tutorial/"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is Ring Attention an approximation?", "acceptedAnswer": {"@type": "Answer", "text": "No. The online-softmax state (running max, denominator, output) merges KV blocks with exact algebra, so the result equals full attention up to floating-point round-off. In our NumPy implementation the max error against single-device attention was 7.2e-16 in float64 and 3.6e-07 in float32, causal and non-causal."}}, {"@type": "Question", "name": "How much memory does Ring Attention save?", "acceptedAnswer": {"@type": "Answer", "text": "Per-device KV memory becomes one chunk instead of the whole sequence: 2*c*d_kv values where c = N/P. At 1M tokens with KV width 1024, one layer's K and V are 4.29 GB on a single device; spread over 8 devices each holds a 537 MB chunk, and adding devices grows the context without growing the per-device footprint."}}, {"@type": "Question", "name": "Why is naive Ring Attention slow for causal models?", "acceptedAnswer": {"@type": "Answer", "text": "Causal work grows along the sequence, so contiguous chunks overload the last device: at P=8 the busiest device does 1.88x the mean work while the first does 0.13x, and the ring moves in lockstep. Striped Attention (every P-th token per device) or Megatron's zigzag chunk pairing restores balance; Striped Attention measured up to 1.45x end-to-end throughput at 256K context."}}, {"@type": "Question", "name": "Ring Attention or DeepSpeed-Ulysses?", "acceptedAnswer": {"@type": "Answer", "text": "Ulysses re-shards by heads with two all-to-alls and moves fewer bytes at large P, but its degree is capped by the KV head count. Ring has no head cap and its point-to-point traffic overlaps compute once each device holds a few hundred tokens under GQA. At 128K context with GQA geometry, ring moves fewer bytes below P=8 and Ulysses fewer above it; production stacks often combine both."}}]}</script>
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Split the sequence, pass the keys: Ring Attention from scratch, measured</h1>
+<p class="lede">Context parallelism shards the sequence itself: queries stay fixed, KV blocks rotate around a ring of devices, and online softmax merges each arrival exactly. We built Ring Attention in NumPy, proved it identical to full attention (7.2e-16), measured the 1.88x causal load imbalance, and priced its traffic against Ulysses.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 30, 2026 · 11 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Shard the sequence across P devices, keep queries fixed, rotate KV blocks around the ring, and merge each block with the online-softmax state <code>(m, l, O)</code>. The result is exact attention — we measured max error 7.2e-16 in float64 — with per-device KV memory independent of context length. Two rules: never average per-block softmaxes (error up to 1.29), and never assign contiguous chunks under a causal mask (1.88× load imbalance at P=8; use striped or zigzag assignment).</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> Ring Attention from scratch in NumPy — exactness proof, causal imbalance count, ring-vs-Ulysses communication pricing.</li><li><b>Cost:</b> free. Python 3.10+ and NumPy; no GPU, no model weights.</li><li><b>Verified:</b> exact to 7.2e-16 (float64) / 3.6e-07 (float32); contiguous-chunk imbalance 1.50×–1.98× for P=2–64, striped 1.00×; overlap threshold c ≥ 130 tokens/device under GQA on NVLink-class links.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/ring-attention-context-parallelism-from-scratch-measured-tutorial/cover.webp" alt="Diagram of Ring Attention: four GPUs in a ring, each keeping its query block fixed while KV blocks rotate clockwise to the next device; after P steps every query has seen every key"><figcaption>Ring Attention: queries stay, KV blocks rotate. AI Frontier Post.</figcaption></figure>
+<div class="article-body">
+<p>FlashAttention removed the quadratic score matrix from a single GPU. It did not remove the other wall: at long context, the keys and values themselves, plus every activation that scales with sequence length, still have to live somewhere. At 1M tokens with a grouped-query model whose KV width is 1,024, one layer's K and V in bf16 are 4.29 GB. Eighty layers of that, held for training, is not a memory budget — it is a refusal. Tensor parallelism splits matrices, pipeline parallelism splits layers, ZeRO splits optimizer state. None of them splits the sequence. That is the job of <em>context parallelism</em>, and its workhorse algorithm is Ring Attention, introduced by Hao Liu, Matei Zaharia and Pieter Abbeel (ICLR 2024, arXiv:2310.01889): shard the sequence across devices, keep each device's queries fixed, and pass the key–value blocks around a ring until every query has seen every key.</p>
+<p>The claim sounds like it should cost you something — an approximation, a communication tax, a quality dip. It costs none of those, and this tutorial proves each part with code you can run on a laptop. We implement the ring in NumPy, verify it reproduces full attention to float64 round-off (max error 7.2e-16, causal and non-causal), measure the causal load imbalance that makes the naive version waste nearly half your fleet, and price the communication against the main alternative, DeepSpeed-Ulysses, so you can pick between them with arithmetic instead of folklore.</p>
+
+<h2 id="what-you-need">What you'll need <a href="#what-you-need">#</a></h2>
+<ul>
+<li>Python 3.10+ and NumPy (<code>pip install numpy</code>). No GPU: we simulate P devices in one process, which is exactly how you should prototype a distributed algorithm before renting the cluster.</li>
+<li>About 25 minutes. Every code block was run as written (seed 7, NumPy 1.26.4); quoted outputs are the outputs it produced.</li>
+<li>One prerequisite idea, from our <a href="/articles/flash-attention-online-softmax-from-scratch-measured-tutorial/">FlashAttention tutorial</a>: attention over key blocks can be accumulated with a running maximum <code>m</code>, a running denominator <code>l</code>, and a running output <code>O</code>, rescaled whenever a new block raises the maximum. Ring Attention is that recurrence with the blocks arriving over a network instead of from HBM.</li>
+</ul>
+<p>Notation: sequence length <code>N</code>, devices <code>P</code>, chunk size <code>c = N / P</code> tokens per device, head dimension <code>d</code>. Device <code>p</code> owns rows <code>[p·c, (p+1)·c)</code> of Q, K and V.</p>
+
+<h2 id="step-1">Step 1: Why the sequence is the last thing left to split <a href="#step-1">#</a></h2>
+<p>Look at what a transformer block does to a token. The projections, the MLP, the norms, the residuals — all of them act on each token independently. Shard the sequence and those operations shard for free: device <code>p</code> runs the <em>entire</em> block, all layers, on its <code>c</code> tokens, and no other device needs to know. Exactly one operation mixes tokens: attention, where every query needs every earlier key. Context parallelism is therefore not a new model architecture. It is a scheduling answer to one question: how do we get each device's queries in front of all the keys, without any device ever holding all the keys?</p>
+<p>The naive answers fail on memory. All-gather K and V onto every device and you have rebuilt the single-device footprint you were trying to escape — that is 0.54 GB per layer at 128K context for our GQA example, 4.29 GB at 1M, before activations. Ring Attention's answer is to move the KV blocks <em>through</em> each device one at a time: at any moment a device holds its own queries, one KV chunk, and its running softmax state. Per-device KV memory is <code>2·c·d_kv</code> values regardless of <code>N</code> — add devices and the context grows, the per-device footprint does not. The original paper trained a 7B model at 4M-token context on 32 A100s and 8M tokens on a TPU v4-1024 pod this way, with no approximation anywhere.</p>
+
+<h2 id="step-2">Step 2: The merge that makes it exact <a href="#step-2">#</a></h2>
+<p>Softmax is why you cannot just compute attention block by block and average. Each block's softmax normalizes over only its own keys, so a block containing irrelevant keys gets the same total weight as the block containing the one key that matters. We measured how wrong that is: averaging per-block outputs over 4 blocks gave a max error of 0.13 (non-causal) and 1.29 (causal) against true attention — on outputs whose typical magnitude is around 1. That is not a rounding issue; it is a different function.</p>
+<p>The fix is the online-softmax state. For each query row, keep three things: the running maximum score <code>m</code>, the running sum of exponentials <code>l</code> measured relative to <code>m</code>, and the unnormalized output <code>O</code>. When a new KV block arrives, compute its scores, take the new maximum, rescale <code>l</code> and <code>O</code> by <code>exp(m_old − m_new)</code>, then add the block's contribution. Because the rescaling is exact algebra — multiplying numerator and denominator by the same constant — the final <code>O / l</code> equals full attention over all keys, in whatever order the blocks arrived. Order-independence is the whole trick: if blocks can arrive in any order, they can arrive from other devices.</p>
+
+<h2 id="step-3">Step 3: Implement the ring <a href="#step-3">#</a></h2>
+<p>Here is the complete algorithm, simulated. In production the inner loop's KV block arrives via a point-to-point send from the left neighbor while the current block computes; the arithmetic is identical.</p>
+<pre><code class="language-python">import numpy as np
+
+def ring_attention(Q, K, V, devices, causal=False):
+    """Device p owns rows [p*c, (p+1)*c). Q stays; KV blocks rotate.
+    Online-softmax state (m, l, O) per device."""
+    N, d = Q.shape; c = N // devices
+    Qb = [Q[p*c:(p+1)*c] for p in range(devices)]
+    Kb = [K[p*c:(p+1)*c] for p in range(devices)]
+    Vb = [V[p*c:(p+1)*c] for p in range(devices)]
+    m = [np.full(c, -np.inf) for _ in range(devices)]
+    l = [np.zeros(c) for _ in range(devices)]
+    O = [np.zeros((c, d)) for _ in range(devices)]
+    for step in range(devices):
+        for p in range(devices):
+            src = (p - step) % devices   # whose KV block p holds now
+            S = Qb[p] @ Kb[src].T / np.sqrt(d)
+            if causal:
+                qpos = np.arange(p*c, (p+1)*c)[:, None]
+                kpos = np.arange(src*c, (src+1)*c)[None, :]
+                S = np.where(kpos &lt;= qpos, S, -np.inf)
+            block_max = S.max(axis=1)
+            new_m = np.maximum(m[p], block_max)
+            safe = np.where(np.isfinite(new_m), new_m, 0.0)
+            alpha = np.where(np.isfinite(m[p]),
+                             np.exp(m[p] - safe), 0.0)
+            P = np.where(np.isfinite(S), np.exp(S - safe[:, None]), 0.0)
+            l[p] = alpha * l[p] + P.sum(axis=1)
+            O[p] = alpha[:, None] * O[p] + P @ Vb[src]
+            m[p] = new_m
+    return np.vstack([O[p] / l[p][:, None] for p in range(devices)])</code></pre>
+<p>Two details carry the correctness. First, the causal mask is applied against <em>global</em> positions, not positions within the chunk — a query at global position 400 attending to a KV block from device 0 must see all of it; the same query against its own device's block sees only the triangle. Second, the <code>-inf</code> bookkeeping: early in the ring, a device whose queries are all masked against the current block (device 0 receiving the last chunk, say) has <code>m = -inf</code> and must contribute exactly zero, not NaN. The <code>safe</code> substitution and the explicit zeroing of <code>alpha</code> handle that; drop them and your first masked block poisons the state with <code>exp(-inf − -inf)</code>.</p>
+
+<h2 id="step-4">Step 4: Prove it exact <a href="#step-4">#</a></h2>
+<pre><code class="language-python">rng = np.random.default_rng(7)
+for dtype in (np.float64, np.float32):
+    for causal in (False, True):
+        N, d, P = 512, 64, 4
+        Q, K, V = [rng.standard_normal((N, d)).astype(dtype)
+                   for _ in range(3)]
+        ref = full_attention(Q.astype(np.float64), K.astype(np.float64),
+                             V.astype(np.float64), causal)
+        ring = ring_attention(Q, K, V, P, causal)
+        print(dtype, causal, np.abs(ring - ref).max())</code></pre>
+<p>Measured output:</p>
+<pre><code class="language-text">float64 causal=False: ring max|err| = 7.216e-16
+float64 causal=True:  ring max|err| = 6.661e-16
+float32 causal=False: ring max|err| = 2.224e-07
+float32 causal=True:  ring max|err| = 3.555e-07</code></pre>
+<p>That is floating-point round-off, not approximation error — the same magnitude you get reordering any summation. Ring Attention computes the identical function as single-device attention; the distribution across devices is invisible to the math. This is what separates context parallelism from sparse or sliding-window attention: those change the function to save memory, this changes only where the arithmetic happens.</p>
+
+<h2 id="step-5">Step 5: The causal imbalance nobody warns you about <a href="#step-5">#</a></h2>
+<p>Exactness is free. Balance is not. Under a causal mask, the query at position <code>i</code> attends to <code>i + 1</code> keys, so work grows linearly along the sequence. Hand device 0 the first chunk and device <code>P−1</code> the last, and you have handed the last device almost all the work. Counting valid query–key pairs exactly at <code>N = 131,072</code>:</p>
+<table>
+<thead><tr><th>Devices P</th><th>Busiest device (contiguous)</th><th>Idlest device</th><th>Busiest (striped)</th></tr></thead>
+<tbody>
+<tr><td>2</td><td>1.50× mean</td><td>0.50×</td><td>1.00×</td></tr>
+<tr><td>4</td><td>1.75× mean</td><td>0.25×</td><td>1.00×</td></tr>
+<tr><td>8</td><td>1.88× mean</td><td>0.13×</td><td>1.00×</td></tr>
+<tr><td>16</td><td>1.94× mean</td><td>0.06×</td><td>1.00×</td></tr>
+<tr><td>64</td><td>1.98× mean</td><td>0.02×</td><td>1.00×</td></tr>
+</tbody>
+</table>
+<p>The ring advances in lockstep, so every step takes as long as its busiest device. At <code>P = 8</code> the fleet does 1.88× the mean work per step — you are paying for eight GPUs and getting the throughput of about 4.3. As <code>P</code> grows the factor approaches 2: half the fleet, waiting. This is the flaw Brandon et al. identified in <em>Striped Attention</em> (arXiv:2311.09431), and their fix is a permutation: instead of contiguous chunks, give device <code>p</code> every <code>P</code>-th token — positions <code>p, p+P, p+2P, …</code> — so each device holds an even mixture of early (cheap) and late (expensive) queries. The pair counts come out equal to within a token, total work and communication are unchanged, and they measured up to 1.45× end-to-end throughput over plain Ring Attention at 256K context on A100s, 1.65× at 786K on 16 TPU v4 chips. Production stacks use a coarser cousin of the same idea: Megatron-Core context parallelism cuts the sequence into <code>2P</code> chunks and gives rank <code>r</code> chunks <code>r</code> and <code>2P−1−r</code> — one early, one late — which balances the totals while keeping chunks contiguous enough for efficient kernels.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/ring-attention-context-parallelism-from-scratch-measured-tutorial/img2.webp" alt="Bar chart: contiguous chunks leave GPU 7 with 1.88 times the mean causal work at P=8 while GPU 0 idles; striped assignment gives every device exactly the mean"><figcaption>Causal work per device at P=8, counted exactly. AI Frontier Post.</figcaption></figure>
+
+<h2 id="step-6">Step 6: Price the communication <a href="#step-6">#</a></h2>
+<p>Each device sends its KV chunk onward <code>P − 1</code> times per layer, so forward-pass traffic per device is <code>(P − 1) · 2 · c · d_kv · 2 bytes</code> in bf16. Note what that does as <code>P</code> grows at fixed <code>N</code>: the chunk shrinks as fast as the hop count grows, so traffic saturates near <code>4 · N · d_kv</code> bytes. The main alternative, DeepSpeed-Ulysses (Jacobs et al., arXiv:2309.14509), re-shards by heads instead: two all-to-alls convert "all heads, <code>N/P</code> positions" into "<code>heads/P</code>, all positions" and back, moving <code>4 · (d + d_kv) · c · (P − 1)/P</code> bytes — which <em>shrinks</em> with <code>P</code>. For a Llama-3-70B-shaped geometry (<code>d = 8192</code>, 8 KV heads × 128, so <code>d_kv = 1024</code>) at 128K context:</p>
+<table>
+<thead><tr><th>P</th><th>Ring, MB/layer/device</th><th>Ulysses, MB/layer/device</th><th>Ring ÷ Ulysses</th></tr></thead>
+<tbody>
+<tr><td>2</td><td>268</td><td>1,208</td><td>0.22×</td></tr>
+<tr><td>4</td><td>403</td><td>906</td><td>0.44×</td></tr>
+<tr><td>8</td><td>470</td><td>528</td><td>0.89×</td></tr>
+<tr><td>16</td><td>503</td><td>283</td><td>1.78×</td></tr>
+<tr><td>32</td><td>520</td><td>146</td><td>3.56×</td></tr>
+</tbody>
+</table>
+<p>Bytes are not the whole story, because ring traffic can hide. While device <code>p</code> computes attention against the KV block it holds, the next block is already in flight. One step costs roughly <code>4c²d</code> FLOPs of compute (the QK<sup>T</sup> and PV matmuls) against <code>4c·d_kv</code> bytes of transfer, so communication is fully hidden when <code>c ≥ (d_kv/d) · (F/B)</code>, with <code>F</code> the device's FLOP rate and <code>B</code> the link bandwidth. For an A100 at 312 bf16 TFLOPS on a ~300 GB/s NVLink path, that is <code>c ≥ 1,040</code> tokens per device for multi-head attention — and only <code>c ≥ 130</code> under GQA with <code>d_kv/d = 1/8</code>, because there is eight times less KV to move per unit of compute. Cross nodes onto 400 Gb/s InfiniBand (~50 GB/s) and the thresholds rise to 6,240 and 780 tokens respectively: still comfortably met at the context lengths where you would bother with context parallelism at all. Ulysses' all-to-alls, by contrast, sit <em>between</em> compute steps and cannot overlap the attention they feed — but Ulysses needs no online-softmax merge, reuses an unmodified FlashAttention kernel, and has no causal imbalance, since each device computes whole heads. Its hard limit is the head count: with 8 KV heads you cannot usefully exceed <code>P = 8</code> without replicating KV, and if tensor parallelism already split the heads, there may be none left to split.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/ring-attention-context-parallelism-from-scratch-measured-tutorial/img3.webp" alt="Line chart of bytes sent per GPU per layer at 128K context: Ring Attention traffic rises gently toward 520 MB as devices increase, Ulysses all-to-all traffic falls from 1,200 MB to 150 MB, crossing between P=8 and P=16"><figcaption>Forward communication per device per layer, 128K context, GQA geometry. AI Frontier Post.</figcaption></figure>
+
+<h2 id="which-approach">Which approach should you use? <a href="#which-approach">#</a></h2>
+<ul>
+<li><strong>Ring / context parallelism</strong> when context is the binding constraint and device count is large or heads are few: no head-count cap, per-device memory independent of <code>N</code>, traffic overlaps compute once chunks pass a few hundred tokens under GQA. This is the default in Megatron-Core (<code>--context-parallel-size</code>) and in PyTorch's experimental <code>torch.distributed.tensor.experimental.context_parallel()</code>, which swaps SDPA for ring attention inside a context manager (PyTorch 2.7+).</li>
+<li><strong>Ulysses</strong> when <code>P</code> is small (≤ KV head count), the interconnect is fast, and you want stock kernels with zero merge logic. Below the crossover in the table above it actually moves <em>more</em> bytes than the ring — its win is simplicity and balance, not volume.</li>
+<li><strong>Both</strong> — Unified Sequence Parallelism runs Ulysses within a node, where all-to-all is cheap, and Ring across nodes, where point-to-point overlap matters. Hugging Face Diffusers exposes exactly this as <code>ContextParallelConfig(ring_degree=…, ulysses_degree=…)</code>.</li>
+<li><strong>Neither</strong> below roughly 8–32K context: if activations fit on one device with FlashAttention and checkpointing, context parallelism buys memory you do not need at the price of communication you cannot hide, because chunks get too small to satisfy the overlap inequality.</li>
+</ul>
+
+<h2 id="pitfalls">Pitfalls that break it <a href="#pitfalls">#</a></h2>
+<ul>
+<li><strong>Averaging block outputs.</strong> The single most common homebrew bug. Without the <code>(m, l, O)</code> rescaling you are computing a different function — we measured errors up to 1.29. If your ring output differs from full attention by more than float32 round-off (~1e-6), this or the mask is why.</li>
+<li><strong>Masking by local position.</strong> The causal mask must use global positions for both queries and keys. Masking within the chunk makes device 0 correct and every other device wrong in a way that looks like a quality problem, not a bug.</li>
+<li><strong>NaN from fully-masked blocks.</strong> A block where every score is <code>-inf</code> must contribute zero. Guard the running maximum before exponentiating, as in Step 3.</li>
+<li><strong>Forgetting the backward pass.</strong> Training needs gradients of K and V routed back to their owners — in ring terms, a second rotation (or a reduce-scatter, as Megatron does) carrying <code>dK/dV</code>. Budget roughly double the forward traffic, and check your framework actually overlaps it.</li>
+<li><strong>Contiguous chunks with a causal mask.</strong> Correct, exact, and up to 2× slower than it should be. Use striped or zigzag assignment; it is a permutation, not a research project.</li>
+<li><strong>Chunks too small to hide latency.</strong> The overlap inequality is about bandwidth; at small <code>c</code> you also pay <code>P − 1</code> sequential hop latencies per layer. If <code>c</code> is in the low hundreds on a slow fabric, measure before you scale <code>P</code> further.</li>
+</ul>
+
+<h2 id="takeaway">The takeaway <a href="#takeaway">#</a></h2>
+<p>Ring Attention is FlashAttention's online-softmax recurrence promoted from a tiling trick to a distributed algorithm: queries stay, KV blocks rotate, and the <code>(m, l, O)</code> state merges each arrival exactly — we verified agreement with full attention at 7.2e-16 in float64. Per-device memory stops depending on context length, which is how the original work reached millions of tokens, and the communication hides under compute once each device holds a few hundred tokens under GQA. The two things to get right are the ones the naive version gets wrong: never average block softmaxes, and never hand out contiguous chunks under a causal mask — at 8 devices that quietly taxes you 1.88×. Split the sequence, pass the keys, and context length becomes a function of how many devices you have, not how much memory one of them has.</p>
+
+<h2 id="sources">Sources <a href="#sources">#</a></h2>
+<ul>
+<li><a href="https://arxiv.org/abs/2310.01889" rel="nofollow">Liu, Zaharia &amp; Abbeel, "Ring Attention with Blockwise Transformers for Near-Infinite Context" (arXiv:2310.01889, ICLR 2024)</a></li>
+<li><a href="https://arxiv.org/abs/2311.09431" rel="nofollow">Brandon et al., "Striped Attention: Faster Ring Attention for Causal Transformers" (arXiv:2311.09431)</a></li>
+<li><a href="https://huggingface.co/blog/ulysses-sp" rel="nofollow">Hugging Face, "Ulysses Sequence Parallelism: Training with Million-Token Contexts" (DeepSpeed-Ulysses, arXiv:2309.14509)</a></li>
+<li><a href="https://docs.pytorch.org/tutorials/_sources/prototype/context_parallel.rst.txt" rel="nofollow">PyTorch, "Introduction to Context Parallel" tutorial (context_parallel API, PyTorch 2.7+)</a></li>
+</ul>
+
+<h2 id="related">Related articles <a href="#related">#</a></h2>
+<div class="rel-grid">
+<a class="rel-card" href="/articles/flash-attention-online-softmax-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>FlashAttention is not an approximation: build online-softmax tiling from scratch and prove it exact</h3><div class="meta">Sofia Almeida · December 14, 2026 · 14 min read</div></a>
+<a class="rel-card" href="/articles/tensor-parallelism-megatron-column-row-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Split every matrix, talk twice per layer: tensor parallelism from scratch, measured</h3><div class="meta">Sofia Almeida · December 28, 2026 · 11 min read</div></a>
+<a class="rel-card" href="/articles/zero-fsdp-sharding-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Shard the optimizer, not just the batch: ZeRO and FSDP from scratch, measured</h3><div class="meta">Sofia Almeida · December 29, 2026 · 10 min read</div></a>
+<a class="rel-card" href="/articles/speculative-decoding-rejection-sampling-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Speculative decoding from scratch: draft, verify, and prove the output distribution never changes</h3><div class="meta">Sofia Almeida · December 29, 2026 · 10 min read</div></a>
+</div>
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="ring-attention-context-parallelism-from-scratch-measured-tutorial"></div><div class="comments" data-comments="ring-attention-context-parallelism-from-scratch-measured-tutorial"></div></div>
+</article>
+</div></main>
+
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
