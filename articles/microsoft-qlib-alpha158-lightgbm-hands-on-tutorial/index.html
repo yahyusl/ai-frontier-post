@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Qlib, hands-on: Alpha158 factors, a LightGBM model, and a backtest you can run today — AI Frontier Post</title>
+<meta name="description" content="Microsoft&#x27;s Qlib reached 51,727 GitHub stars by December 30, 2026, up 380 in a week — but its official dataset is disabled. We installed pyqlib 0.9.7, wrote our own Qlib-format dataset (40 synthetic stocks, 1,565 days, planted momentum), ran Alpha158 + LightGBM to an IC of 0.136, backtested TopkDropout with costs, and reproduced it all from a qrun YAML.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/microsoft-qlib-alpha158-lightgbm-hands-on-tutorial/">
+<meta property="og:title" content="Qlib, hands-on: Alpha158 factors, a LightGBM model, and a backtest you can run today">
+<meta property="og:description" content="Microsoft&#x27;s Qlib reached 51,727 GitHub stars by December 30, 2026, up 380 in a week — but its official dataset is disabled. We installed pyqlib 0.9.7, wrote our own Qlib-format dataset (40 synthetic stocks, 1,565 days, planted momentum), ran Alpha158 + LightGBM to an IC of 0.136, backtested TopkDropout with costs, and reproduced it all from a qrun YAML.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/microsoft-qlib-alpha158-lightgbm-hands-on-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/microsoft-qlib-alpha158-lightgbm-hands-on-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-30">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Qlib, hands-on: Alpha158 factors, a LightGBM model, and a backtest you can run today", "description": "Microsoft's Qlib reached 51,727 GitHub stars by December 30, 2026, up 380 in a week \u2014 but its official dataset is disabled. We installed pyqlib 0.9.7, wrote our own Qlib-format dataset (40 synthetic stocks, 1,565 days, planted momentum), ran Alpha158 + LightGBM to an IC of 0.136, backtested TopkDropout with costs, and reproduced it all from a qrun YAML.", "datePublished": "2026-12-30", "dateModified": "2026-12-30", "author": {"@type": "Person", "name": "Sofia Almeida"}, "image": "https://aifrontierpost.com/articles/microsoft-qlib-alpha158-lightgbm-hands-on-tutorial/cover.webp", "publisher": {"@type": "Organization", "name": "AI Frontier Post", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/microsoft-qlib-alpha158-lightgbm-hands-on-tutorial/"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Why synthetic data instead of the community A-share tarball?", "acceptedAnswer": {"@type": "Answer", "text": "The official Qlib dataset is disabled, so real data currently means a community download to evaluate yourself. A planted signal is the correct way to learn the pipeline: you know the ground truth. Swap in real data by changing provider_uri, region, and instrument names."}}, {"@type": "Question", "name": "What does IC 0.136 mean, and is it good?", "acceptedAnswer": {"@type": "Answer", "text": "Mean daily correlation between model scores and realized returns over the 2023 test year. On real markets 0.03-0.05 sustained is good; 0.136 here only proves the model found the planted momentum regime."}}, {"@type": "Question", "name": "Why does training crash in MLflow after fitting?", "acceptedAnswer": {"@type": "Answer", "text": "Current MLflow refuses its filesystem tracking backend by default and Qlib records to ./mlruns. Set MLFLOW_ALLOW_FILE_STORE=true before running."}}, {"@type": "Question", "name": "Can Qlib trade live?", "acceptedAnswer": {"@type": "Answer", "text": "No. Qlib is a research and backtesting platform with online signal serving; brokerage connectivity and execution are yours to build."}}]}</script>
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Qlib, hands-on: Alpha158 factors, a LightGBM model, and a backtest you can run today</h1>
+<p class="lede">Microsoft's Qlib reached 51,727 GitHub stars by December 30, 2026, up 380 in a week — but its official dataset is disabled. We installed pyqlib 0.9.7, wrote our own Qlib-format dataset (40 synthetic stocks, 1,565 days, planted momentum), ran Alpha158 + LightGBM to an IC of 0.136, backtested TopkDropout with costs, and reproduced it all from a qrun YAML.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · December 30, 2026 · 11 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> <code>pip install pyqlib==0.9.7</code>, <code>export MLFLOW_ALLOW_FILE_STORE=true</code>, generate a Qlib-format <code>.bin</code> dataset, then Alpha158 → LightGBM → IC → TopkDropout backtest, in code or as a <code>qrun</code> YAML. Verified end to end on Python 3.12; returns are synthetic by design.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> a complete quant research loop — data format, 158 factors, model, signal scoring, costed backtest — that transfers unchanged to real data.</li><li><b>Cost:</b> free, MIT. Python 3.8–3.12, ~1.4 GB venv, no GPU, no account, no market-data download.</li><li><b>Verified:</b> pyqlib 0.9.7 on Linux — 41,800×158 feature frame, early stop at iteration 41, test IC 0.136 / RankIC 0.128, backtest and qrun reproducing identical numbers.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/microsoft-qlib-alpha158-lightgbm-hands-on-tutorial/cover.webp" alt="Diagram of the Qlib tutorial measurements: 40 synthetic stocks, 158 Alpha158 features, IC 0.136, synthetic backtest"><figcaption>Qlib 0.9.7 pipeline, measured December 30, 2026. Synthetic data — a pipeline check, not a strategy claim. AI Frontier Post.</figcaption></figure>
+<div class="article-body">
+<p>Microsoft's <strong>Qlib</strong> (<code>microsoft/qlib</code>) is the open-source quant research platform that refuses to die: first released in 2020, it sat at <strong>51,727 GitHub stars and 8,182 forks</strong> when we checked on December 30, 2026, and trackers measured <strong>+380 stars in the seven days to December 30</strong> — a steady climb for a six-year-old research codebase, helped by the RD-Agent factor-mining work Microsoft now points to from the README. The appeal is completeness. Qlib is not a backtester with a model bolted on, or a factor library with no portfolio layer: it is the whole chain — a columnar data format and expression engine, the Alpha158/Alpha360 factor sets, a model zoo, signal evaluation (IC, RankIC), portfolio strategies, and a backtest executor with costs — in one MIT-licensed Python package.</p>
+<p>There is one catch in December 2026, and it shapes this tutorial: <strong>the official dataset is disabled</strong>. The README says so plainly — "Due to more restrict data security policy. The official dataset is disabled temporarily" — and points to a community tarball of China A-share data instead. So instead of downloading half a gigabyte of someone else's market data to learn the API, you will do something more instructive: <strong>write your own Qlib-format dataset</strong> (40 synthetic stocks, 1,565 trading days, with a planted momentum signal), then run the real pipeline on it — Alpha158 features, a LightGBM model, IC evaluation, and a TopkDropout backtest — first in code, then as a declarative <code>qrun</code> YAML workflow. Every command below was executed on Linux with Python 3.12 and <code>pyqlib==0.9.7</code> before publication. The returns are synthetic and deliberately too good; that is the point of a planted signal, and we will say exactly where the numbers stop meaning anything.</p>
+
+<h2 id="what-youll-need">What you'll need <a href="#what-youll-need">#</a></h2>
+<ul>
+<li><strong>Python 3.8–3.12</strong> (the README's supported table; we verified 3.12.3). Python 3.13+ is outside the documented range — do not start there.</li>
+<li><strong>About 1.5 GB of disk for the virtual environment.</strong> <code>pyqlib</code> pulls in LightGBM, MLflow, Jupyter, scikit-learn, and more; our clean venv measured 1.4 GB. Budget for it.</li>
+<li><strong>No GPU, no account, no API key, no market data.</strong> The synthetic dataset is generated locally in seconds.</li>
+<li><strong>Basic pandas fluency.</strong> Qlib speaks MultiIndex DataFrames (<code>datetime</code>, <code>instrument</code>) everywhere; if that shape is unfamiliar, the tutorial explains each frame as it appears.</li>
+</ul>
+
+<h2 id="step-1-install">Step 1: Install pyqlib 0.9.7 <a href="#step-1-install">#</a></h2>
+<pre><code class="language-bash">python3 -m venv .venv
+source .venv/bin/activate
+pip install pyqlib==0.9.7
+python -c "import qlib; print(qlib.__version__)"
+# 0.9.7</code></pre>
+<p>Pin the version. Qlib's main branch currently carries an <em>unreleased</em> breaking change — recorder artifact loading is restricted by default in new source builds — so a source install and the PyPI release can behave differently around saved models. The pip release is the stable surface; this tutorial targets it. Two warnings you will see on import and can ignore: CatBoost, XGBoost, and PyTorch models are skipped because those optional dependencies are not installed, and an unmaintained-<code>gym</code> notice from a transitive dependency. Neither affects the LightGBM path.</p>
+<p>One environment variable matters later, so set it now:</p>
+<pre><code class="language-bash">export MLFLOW_ALLOW_FILE_STORE=true</code></pre>
+<p>Qlib records experiments through MLflow's local file store (<code>./mlruns</code>). Current MLflow (3.19.0 in our environment) refuses the filesystem backend unless you opt in with exactly this variable — without it, training dies at the recording step with an <code>MlflowException</code> after the model has already fit. It is the single most common first-run failure with Qlib today, and it is not mentioned in the README quick start.</p>
+
+<h2 id="step-2-data">Step 2: Write a Qlib-format dataset <a href="#step-2-data">#</a></h2>
+<p>Qlib stores market data in its own columnar layout, and understanding it is worth ten minutes because every real dataset you ever feed Qlib — the community A-share tarball, your own Yahoo collector output, a vendor dump — ends up in this shape:</p>
+<pre><code class="language-text">qlib_data/
+  calendars/day.txt            one trading date per line
+  instruments/market.txt       CODE&lt;TAB&gt;start&lt;TAB&gt;end, one line per stock
+  instruments/all.txt          same, plus the benchmark
+  features/stk00/close.day.bin float32 array; first value = start index
+  features/stk00/open.day.bin  ... high, low, volume, vwap, factor, change</code></pre>
+<p>Each <code>.day.bin</code> is a flat little-endian float32 array whose <strong>first element is the calendar index where the series starts</strong>, followed by one value per trading day. That header is the whole trick: it lets instruments list and delist at different times without padding. Save this as <code>make_data.py</code> — it generates 40 stocks whose returns share a market factor plus a per-stock drift that persists for 90 trading days before being redrawn. That persistence is the planted momentum signal Alpha158's rolling features should find:</p>
+<pre><code class="language-python">"""Generate a small synthetic Qlib-format dataset (40 stocks + benchmark)."""
+import os
+import numpy as np
+import pandas as pd
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "qlib_data")
+rng = np.random.default_rng(7)
+dates = pd.bdate_range("2018-01-01", "2023-12-31")
+n = len(dates)
+codes = [f"STK{i:02d}" for i in range(40)]
+
+os.makedirs(f"{ROOT}/calendars", exist_ok=True)
+os.makedirs(f"{ROOT}/instruments", exist_ok=True)
+with open(f"{ROOT}/calendars/day.txt", "w") as f:
+    f.write("\n".join(d.strftime("%Y-%m-%d") for d in dates) + "\n")
+
+def write_inst(code, close, volume):
+    d = f"{ROOT}/features/{code.lower()}"
+    os.makedirs(d, exist_ok=True)
+    prev = np.roll(close, 1); prev[0] = close[0]
+    open_ = prev * (1 + rng.normal(0, 0.002, n))
+    high = np.maximum(open_, close) * (1 + np.abs(rng.normal(0, 0.004, n)))
+    low = np.minimum(open_, close) * (1 - np.abs(rng.normal(0, 0.004, n)))
+    fields = {
+        "open": open_, "high": high, "low": low, "close": close,
+        "volume": volume, "vwap": (high + low + close) / 3,
+        "factor": np.ones(n), "change": np.concatenate([[0.0], close[1:] / close[:-1] - 1]),
+    }
+    for name, arr in fields.items():
+        np.concatenate([[0.0], arr]).astype("&lt;f4").tofile(f"{d}/{name}.day.bin")
+
+market_ret = rng.normal(0.0003, 0.008, n)
+for code in codes:
+    # persistent drift regime, redrawn every 90 trading days -&gt; momentum signal
+    drift = np.repeat(rng.normal(0, 0.0025, n // 90 + 1), 90)[:n]
+    ret = market_ret * rng.uniform(0.6, 1.3) + drift + rng.normal(0, 0.012, n)
+    close = 50 * np.exp(np.cumsum(ret))
+    volume = np.exp(rng.normal(13, 0.5, n)) * (1 + 8 * np.abs(ret))
+    write_inst(code, close, volume)
+
+bench_close = 100 * np.exp(np.cumsum(market_ret))
+write_inst("BENCH", bench_close, np.exp(rng.normal(15, 0.3, n)))
+
+start, end = dates[0].strftime("%Y-%m-%d"), dates[-1].strftime("%Y-%m-%d")
+with open(f"{ROOT}/instruments/market.txt", "w") as f:
+    f.write("".join(f"{c}\t{start}\t{end}\n" for c in codes))
+with open(f"{ROOT}/instruments/all.txt", "w") as f:
+    f.write("".join(f"{c}\t{start}\t{end}\n" for c in codes + ["BENCH"]))
+print(f"wrote {ROOT}: {n} trading days, {len(codes)} stocks + BENCH")</code></pre>
+<pre><code class="language-bash">python make_data.py
+# wrote .../qlib_data: 1565 trading days, 40 stocks + BENCH</code></pre>
+<p>Note the two instrument files. <code>market.txt</code> defines the tradable universe the handler reads; <code>all.txt</code> additionally contains <code>BENCH</code> so the backtester can price the benchmark without the model ever training on it. In real Qlib datasets these files are named after indices — <code>csi300.txt</code>, <code>sp500.txt</code> — and the handler's <code>instruments</code> argument selects among them. The mechanism is identical.</p>
+<p>When you are ready for real data, the README's current path is the community tarball (<code>chenditc/investment_data</code>, China A-shares) extracted into <code>~/.qlib/qlib_data/cn_data</code>; everything after this step is unchanged except <code>provider_uri</code>, <code>region</code>, and the instrument/benchmark names. We did not download it for this tutorial — the synthetic set proves the pipeline without a half-gigabyte dependency, and it cannot be mistaken for investment evidence.</p>
+
+<h2 id="step-3-features">Step 3: Alpha158 features and the label <a href="#step-3-features">#</a></h2>
+<p>Initialize Qlib against the dataset and build the handler. <code>Alpha158</code> computes 158 features from OHLCV alone — candlestick ratios, intraday relative prices, and rolling statistics (means, ranks, quantiles, regression slopes, and more) over 5/10/20/30/60-day windows — expressed in Qlib's expression language (<code>Ref($close, -2)</code>, <code>Mean($close, 60)</code>, …) and evaluated by its data engine. The label is the part to read twice:</p>
+<pre><code class="language-text">label = Ref($close, -2) / Ref($close, -1) - 1</code></pre>
+<p>That is <em>tomorrow's close-to-next-close return</em>: the signal computed at day <em>t</em> predicts the return from <em>t+1</em> to <em>t+2</em>, leaving day <em>t+1</em> to actually place the trade. It is a small, deliberate piece of look-ahead hygiene baked into the default, and it is why the backtest in Step 5 must not end on the final calendar day. The handler also ships learn processors by default — <code>DropnaLabel</code> and cross-sectional z-score normalization of the label (<code>CSZScoreNorm</code>) — which is why the training loss below hovers near 1.0 rather than near the raw return variance.</p>
+<pre><code class="language-python">import qlib
+from qlib.constant import REG_US
+from qlib.contrib.data.handler import Alpha158
+from qlib.data.dataset import DatasetH
+
+qlib.init(provider_uri="./qlib_data", region=REG_US)
+
+handler = Alpha158(
+    instruments="market",
+    start_time="2018-01-01", end_time="2023-12-31",
+    fit_start_time="2018-01-01", fit_end_time="2021-12-31",
+)
+dataset = DatasetH(handler=handler, segments={
+    "train": ("2018-01-01", "2021-12-31"),
+    "valid": ("2022-01-01", "2022-12-31"),
+    "test":  ("2023-01-01", "2023-12-31"),
+})
+print(dataset.prepare("train", col_set="feature").shape)
+# (41800, 158)</code></pre>
+<p>41,800 training rows is 40 stocks × 1,045 trading days — the full cross-section, no sampling. <code>fit_start_time</code>/<code>fit_end_time</code> bound the window processors may fit on, so normalization statistics never peek at validation or test years. The three segments are strictly chronological; in quant research, a shuffled split is not a split, it is a leak.</p>
+
+<h2 id="step-4-train">Step 4: Train LightGBM and score the signal <a href="#step-4-train">#</a></h2>
+<pre><code class="language-python">from qlib.contrib.model.gbdt import LGBModel
+from qlib.contrib.eva.alpha import calc_ic
+
+model = LGBModel(loss="mse", num_boost_round=300, early_stopping_rounds=50,
+                 learning_rate=0.05, num_leaves=31, seed=7, verbosity=-1)
+model.fit(dataset)
+pred = model.predict(dataset, segment="test")
+label = dataset.prepare("test", col_set="label").iloc[:, 0]
+ic, rank_ic = calc_ic(pred, label)
+print(f"IC mean {ic.mean():.4f}  ICIR {ic.mean()/ic.std():.3f}  RankIC mean {rank_ic.mean():.4f}")
+# IC mean 0.1364  ICIR 0.822  RankIC mean 0.1280</code></pre>
+<p>Training early-stops at iteration 41 (validation L2 0.9620, from 0.9755 at round 20 in an earlier weaker-signal run — the exact curve depends on the seed, the shape does not). The evaluation is the part worth internalizing: <strong>IC</strong> is the daily cross-sectional correlation between the model's scores and the realized next-period returns, averaged over the 260 test days; <strong>RankIC</strong> is the same on ranks; <strong>ICIR</strong> is IC divided by its own standard deviation — signal consistency, not just strength. On real equity data, a persistent IC of 0.03–0.05 is respectable and 0.10 is exceptional. Our 0.136 is what a planted 90-day drift regime buys you, and the feature importances confess it: <code>RANK60</code> dominates gain, followed by <code>RSV60</code>, <code>QTLU60</code>, <code>MAX60</code>, and <code>MA60</code> — the 60-day window features, exactly where a 90-day regime is most visible. When your importances tell a story that matches your data-generating process, the pipeline is wired correctly. When they do not, believe the importances.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/microsoft-qlib-alpha158-lightgbm-hands-on-tutorial/img3.webp" alt="Bar chart of LightGBM gain importance: RANK60 dominates, followed by 60-day Alpha158 features"><figcaption>LightGBM gain importance on the synthetic set. The 60-day features found the planted 90-day drift regime. AI Frontier Post.</figcaption></figure>
+
+<h2 id="step-5-backtest">Step 5: Backtest with TopkDropout <a href="#step-5-backtest">#</a></h2>
+<p>A signal is not a portfolio. Qlib's canonical bridge is <code>TopkDropoutStrategy</code>: hold the top-<em>k</em> scored names, each day drop the <em>n</em> worst-ranked holdings and replace them from the top of the list — a turnover governor, since only <code>n_drop</code> names can leave per day. Wire it to the simulator executor with explicit costs:</p>
+<pre><code class="language-python">from qlib.contrib.strategy import TopkDropoutStrategy
+from qlib.backtest import backtest, executor
+from qlib.contrib.evaluate import risk_analysis
+
+strategy = TopkDropoutStrategy(topk=10, n_drop=2, signal=pred)
+exec_ = executor.SimulatorExecutor(time_per_step="day", generate_portfolio_metrics=True)
+portfolio, indicators = backtest(
+    start_time="2023-01-01", end_time="2023-12-28",
+    strategy=strategy, executor=exec_, benchmark="BENCH", account=1_000_000,
+    exchange_kwargs={"limit_threshold": None, "deal_price": "close",
+                     "open_cost": 0.0005, "close_cost": 0.0015, "min_cost": 5},
+)
+report, positions = portfolio["1day"]
+print(risk_analysis(report["return"] - report["bench"], freq="day"))
+print("final account value:", report["account"].iloc[-1].round(2))
+print("mean daily turnover:", round(float(report["turnover"].mean()), 4))</code></pre>
+<pre><code class="language-text">                       risk
+mean               0.002185
+std                0.003993
+annualized_return  0.519939
+information_ratio  8.440796
+max_drawdown      -0.025090
+final account value: 1838029.05
+mean daily turnover: 0.3288</code></pre>
+<p>Read this output the way you would read a stranger's: the excess return over the benchmark annualizes to 52% with an information ratio of 8.4 — numbers that, on real data, would mean a bug or a leak, and here mean exactly what they should, because we planted the signal and told you so. The mechanics are what transfer: <code>report</code> is a daily frame (return, benchmark return, cost, turnover, account value), <code>risk_analysis</code> annualizes by multiplying the mean daily excess by the trading-day count, and turnover of 0.33/day at <code>n_drop=2</code> out of 10 holdings is the cost driver to watch when you move to real data — the same workflow with costs included (Step 6 prints both) drops the annualized excess from 0.520 to 0.442. Two failure modes we hit so you do not have to: ending the backtest on the last calendar day raises an <code>IndexError</code> (the executor looks one day ahead for settlement; end a day early, as above), and <code>limit_threshold</code> must be set explicitly for a US-region run or the exchange applies A-share price-limit logic to your universe.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/microsoft-qlib-alpha158-lightgbm-hands-on-tutorial/img2.webp" alt="Line chart of the 2023 synthetic backtest: portfolio grows to 1.84 times capital while the benchmark ends near 1.14"><figcaption>2023 portfolio vs benchmark on synthetic data with a planted signal. A pipeline check, not a strategy claim. AI Frontier Post.</figcaption></figure>
+
+<h2 id="step-6-qrun">Step 6: The same workflow as YAML, via qrun <a href="#step-6-qrun">#</a></h2>
+<p>Everything above is also expressible declaratively, which is how Qlib expects reproducible research to be shared: a YAML file naming each component by class and module path, executed by <code>qrun</code>, with records (signal, signal analysis, portfolio analysis) persisted to MLflow. Save as <code>workflow.yaml</code> — note <code>signal: "&lt;PRED&gt;"</code>, the placeholder that injects the model's predictions into the strategy; omit it and <code>PortAnaRecord</code> fails with "This type of signal is not supported", which cost us one run to learn:</p>
+<pre><code class="language-yaml">qlib_init:
+    provider_uri: "./qlib_data"
+    region: us
+market: &amp;market market
+benchmark: &amp;benchmark BENCH
+data_handler_config: &amp;data_handler_config
+    start_time: 2018-01-01
+    end_time: 2023-12-31
+    fit_start_time: 2018-01-01
+    fit_end_time: 2021-12-31
+    instruments: *market
+port_analysis_config: &amp;port_analysis_config
+    strategy:
+        class: TopkDropoutStrategy
+        module_path: qlib.contrib.strategy
+        kwargs:
+            signal: "&lt;PRED&gt;"
+            topk: 10
+            n_drop: 2
+    backtest:
+        start_time: 2023-01-01
+        end_time: 2023-12-28
+        account: 1000000
+        benchmark: *benchmark
+        exchange_kwargs:
+            limit_threshold: null
+            deal_price: close
+            open_cost: 0.0005
+            close_cost: 0.0015
+            min_cost: 5
+task:
+    model:
+        class: LGBModel
+        module_path: qlib.contrib.model.gbdt
+        kwargs:
+            loss: mse
+            num_boost_round: 300
+            early_stopping_rounds: 50
+            learning_rate: 0.05
+            num_leaves: 31
+            seed: 7
+            verbosity: -1
+    dataset:
+        class: DatasetH
+        module_path: qlib.data.dataset
+        kwargs:
+            handler:
+                class: Alpha158
+                module_path: qlib.contrib.data.handler
+                kwargs: *data_handler_config
+            segments:
+                train: [2018-01-01, 2021-12-31]
+                valid: [2022-01-01, 2022-12-31]
+                test: [2023-01-01, 2023-12-31]
+    record:
+        - class: SignalRecord
+          module_path: qlib.workflow.record_temp
+        - class: SigAnaRecord
+          module_path: qlib.workflow.record_temp
+          kwargs:
+            ana_long_short: false
+            ann_scaler: 252
+        - class: PortAnaRecord
+          module_path: qlib.workflow.record_temp
+          kwargs:
+            config: *port_analysis_config</code></pre>
+<pre><code class="language-bash">MLFLOW_ALLOW_FILE_STORE=true qrun workflow.yaml</code></pre>
+<p>The YAML run reproduces the code run exactly — same best iteration (41), same IC (0.1364), same excess-return table, plus the with-cost variant (annualized 0.442, IR 7.18) and trade indicators. That determinism across the two interfaces is the real deliverable: prototype in code, publish the YAML, and a reader with your data directory gets your numbers.</p>
+
+<h2 id="when-to-use">When to use Qlib vs alternatives <a href="#when-to-use">#</a></h2>
+<ul>
+<li><strong>Qlib</strong> when the research question is cross-sectional ML on a universe: factor sets, model zoo, IC discipline, and portfolio construction in one frame. It is a research platform — it does not connect to a broker or place orders, and the README's "implementing productions" means serving signals, not execution.</li>
+<li><strong>vectorbt / backtrader-style engines</strong> when the strategy is rule-based and single-instrument or small-universe, and you want event-driven order logic rather than factor panels.</li>
+<li><strong>Plain scikit-learn + pandas</strong> when you have one hypothesis and your own features; Qlib earns its 1.4 GB when you need its data engine, handlers, and evaluation conventions repeatedly.</li>
+<li><strong>RD-Agent</strong> (Microsoft's companion project, linked from the Qlib README) when you want an LLM agent to mine factors and tune models on top of this same pipeline — the direction Qlib's recent growth is coming from.</li>
+</ul>
+<p>The honest limitations: the official data pipeline is paused, so real-data work starts with a community tarball or your own collector; documentation lags the code in places (the MLflow and <code>&lt;PRED&gt;</code> gotchas above are undocumented); and the dependency tree is heavy. None of that diminishes the core design, which remains the most complete open implementation of the factor-to-portfolio research loop.</p>
+
+<h2 id="faq">FAQ <a href="#faq">#</a></h2>
+<h3>Why synthetic data instead of the community A-share tarball?</h3>
+<p>Two reasons. The official Qlib dataset is disabled, so the real-data path currently means a ~543 MB community download whose provenance you should evaluate yourself before trusting. And a planted signal is the correct way to learn a pipeline: you know the ground truth, so IC, importances, and turnover either confirm the wiring or expose the bug. Swap in real data by changing <code>provider_uri</code>, <code>region</code>, and instrument names — nothing else in this tutorial changes.</p>
+<h3>What does IC 0.136 mean, and is it good?</h3>
+<p>It is the mean daily correlation between model scores and realized returns over the 2023 test year. On real markets 0.03–0.05 sustained is good; 0.136 here only proves the model found the momentum regime we planted. Treat any real-data IC above ~0.10 as a leak until proven otherwise.</p>
+<h3>Why does training crash in MLflow after fitting?</h3>
+<p>Current MLflow refuses its filesystem tracking backend by default, and Qlib records to <code>./mlruns</code>. Set <code>MLFLOW_ALLOW_FILE_STORE=true</code> before running, as in Step 1.</p>
+<h3>Can Qlib trade live?</h3>
+<p>No. It is a research and backtesting platform with online signal serving; order execution and brokerage connectivity are yours to build. Nothing in this tutorial is investment advice, and the synthetic returns must not be read as strategy performance.</p>
+
+<h2 id="takeaway">The takeaway <a href="#takeaway">#</a></h2>
+<p>Qlib at 51,727 stars is not trending because it is new; it is compounding because the factor-to-portfolio loop it implements is the one quant ML research actually runs, and Microsoft keeps building on it. The fastest way to learn it in December 2026 is not the disabled official dataset — it is writing the 40-stock <code>.bin</code> dataset yourself, watching Alpha158's 60-day features surface a signal you planted, and reproducing the identical result from a <code>qrun</code> YAML. Do that, and when you point <code>provider_uri</code> at real data, every number Qlib prints will already mean something to you — including the ones that should make you suspicious.</p>
+
+<h2 id="sources">Sources <a href="#sources">#</a></h2>
+<ul>
+<li><a href="https://github.com/microsoft/qlib" rel="nofollow">microsoft/qlib on GitHub (README: installation, data preparation, qrun workflow)</a></li>
+<li><a href="https://whatstrending.ai/repos" rel="nofollow">whatstrending.ai: 7-day star gains to December 30, 2026 (Qlib +380)</a></li>
+<li><a href="https://qlib.readthedocs.io/en/v0.8.5/component/data.html" rel="nofollow">Qlib documentation: data layer and Alpha158 handler</a></li>
+</ul>
+
+<h2 id="related">Related articles <a href="#related">#</a></h2>
+<div class="rel-grid">
+<a class="rel-card" href="/articles/microsoft-qlib-alpha158-lightgbm-hands-on-tutorial/"><span class="chip tutorials">Tutorials</span><h3>msgboard, hands-on: give people and agents one board, in one Python process</h3><div class="meta">Sofia Almeida · December 30, 2026 · 10 min read</div></a>
+<a class="rel-card" href="/articles/autoclip-zero-key-agent-video-clipping-hands-on-tutorial/"><span class="chip tutorials">Tutorials</span><h3>AutoClip, hands-on: let your coding agent pick the clips, with no model API key</h3><div class="meta">Sofia Almeida · December 29, 2026 · 10 min read</div></a>
+<a class="rel-card" href="/articles/mineru-45-pdf-office-markdown-json-hands-on-tutorial/"><span class="chip tutorials">Tutorials</span><h3>MinerU 4.5, hands-on: turn PDFs and Office docs into LLM-ready Markdown and JSON</h3><div class="meta">Sofia Almeida · December 29, 2026 · 10 min read</div></a>
+<a class="rel-card" href="/articles/blood-browser-headless-browser-mcp-playwright-hands-on-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Blood Browser, hands-on: a 26 MB headless browser with MCP and Playwright, no Chromium</h3><div class="meta">Sofia Almeida · December 29, 2026 · 10 min read</div></a>
+</div>
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="microsoft-qlib-alpha158-lightgbm-hands-on-tutorial"></div><div class="comments" data-comments="microsoft-qlib-alpha158-lightgbm-hands-on-tutorial"></div></div>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
