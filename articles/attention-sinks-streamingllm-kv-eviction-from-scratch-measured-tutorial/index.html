@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Keep four tokens, stream forever: attention sinks and StreamingLLM KV eviction from scratch, measured — AI Frontier Post</title>
+<meta name="description" content="Sliding-window KV eviction collapses the moment it evicts the first tokens — because softmax parks its mass there. We build the attention-sink mechanism in NumPy, measure window-only vs sink-plus-window error (0.464 vs 0.015 at equal budget), implement the streaming cache, and price the memory saved.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/attention-sinks-streamingllm-kv-eviction-from-scratch-measured-tutorial/">
+<meta property="og:title" content="Keep four tokens, stream forever: attention sinks and StreamingLLM KV eviction from scratch, measured">
+<meta property="og:description" content="Sliding-window KV eviction collapses the moment it evicts the first tokens — because softmax parks its mass there. We build the attention-sink mechanism in NumPy, measure window-only vs sink-plus-window error (0.464 vs 0.015 at equal budget), implement the streaming cache, and price the memory saved.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/attention-sinks-streamingllm-kv-eviction-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/attention-sinks-streamingllm-kv-eviction-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2026-12-31">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Keep four tokens, stream forever: attention sinks and StreamingLLM KV eviction from scratch, measured", "description": "Sliding-window KV eviction collapses the moment it evicts the first tokens \u2014 because softmax parks its mass there. We build the attention-sink mechanism in NumPy, measure window-only vs sink-plus-window error (0.464 vs 0.015 at equal budget), implement the streaming cache, and price the memory saved.", "datePublished": "2026-12-31", "dateModified": "2026-12-31", "author": {"@type": "Person", "name": "Priya Nair"}, "image": "https://aifrontierpost.com/articles/attention-sinks-streamingllm-kv-eviction-from-scratch-measured-tutorial/cover.webp", "publisher": {"@type": "Organization", "name": "AI Frontier Post", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/attention-sinks-streamingllm-kv-eviction-from-scratch-measured-tutorial/"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "How many sink tokens should I keep?", "acceptedAnswer": {"@type": "Answer", "text": "Four is the StreamingLLM paper's standard configuration and the right default. The sink concentrates in the first few positions; retaining more costs window slots for negligible gain."}}, {"@type": "Question", "name": "Does StreamingLLM give the model long-term memory?", "acceptedAnswer": {"@type": "Answer", "text": "No. It gives stability and bounded memory. Evicted middle content is forgotten; pair it with retrieval or summarization if recall matters."}}, {"@type": "Question", "name": "Why does window-only attention collapse instead of degrading gradually?", "acceptedAnswer": {"@type": "Answer", "text": "Because evicting the sink renormalizes the softmax: mass parked on near-zero value vectors is redistributed onto content tokens, shifting every head's output at once."}}]}</script>
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Keep four tokens, stream forever: attention sinks and StreamingLLM KV eviction from scratch, measured</h1>
+<p class="lede">Sliding-window KV eviction collapses the moment it evicts the first tokens — because softmax parks its mass there. We build the attention-sink mechanism in NumPy, measure window-only vs sink-plus-window error (0.464 vs 0.015 at equal budget), implement the streaming cache, and price the memory saved.</p>
+<div class="byline"><span class="avatar">PN</span><span class="who"><b>Priya Nair</b><span>Research Editor · December 31, 2026 · 9 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Softmax must park its mass somewhere, and trained models park it on the first tokens. Keep 4 sink slots pinned, roll a 1,020-token window behind them, and KV memory stays flat at any stream length — measured eviction error 0.015 vs 0.464 for window-only at the same budget.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> a NumPy attention head with a sink, an eviction-error sweep, and a StreamingLLM cache class.</li><li><b>Cost:</b> free — Python + NumPy on CPU, no GPU or API key.</li><li><b>Verified:</b> script run end to end (seed 7); sink mass, errors, cache invariant, and memory table reproduced exactly as printed.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/attention-sinks-streamingllm-kv-eviction-from-scratch-measured-tutorial/cover.webp" alt="Chart: window-only KV eviction error rises to 0.464 as sink mass grows, while sink-plus-window error falls to 0.015"><figcaption>Measured in Step 2: eviction error vs sink mass at a fixed 1,024-entry cache. Diagram generated from the script output.</figcaption></figure>
+<div class="article-body">
+<p>Every long-running chat, agent loop, and streaming transcription job hits the same wall: the KV cache grows by one entry per token, forever. The obvious fix — keep only the most recent thousand tokens, a sliding window — turns out to break the model the moment the window starts evicting. Not gradually. Catastrophically, and for a reason that has nothing to do with forgetting the conversation.</p>
+<p>The reason is the <strong>attention sink</strong>: in trained transformers, a large share of attention mass lands on the first few tokens of the sequence, even when those tokens are semantically meaningless. Xiao et al. identified the phenomenon and built <strong>StreamingLLM</strong> on top of it (arXiv:2309.17453): keep the first few tokens' KV entries permanently, roll a window over the rest, and a model trained with a finite context can stream to millions of tokens with a fixed-size cache and no fine-tuning. Their paper reports stable language modelling up to 4 million tokens on Llama-2, MPT, Falcon, and Pythia, and up to 22.2× speedup over the sliding-window recomputation baseline.</p>
+<p>This tutorial builds the mechanism from scratch in NumPy and measures it. You will construct a single attention head with a sink, watch a window-only cache fail while a sink-plus-window cache stays accurate, implement the eviction cache, and price the memory you save. Everything runs on CPU in seconds.</p>
+
+<h2 id="need">What you'll need <a href="#need">#</a></h2>
+<ul>
+<li>Python 3.10+ and NumPy (we ran NumPy 1.26.4; any recent version works). No GPU, no model download, no API key.</li>
+<li>A working mental model of scaled dot-product attention: softmax(QK<sup>T</sup>/√d)V. If that is shaky, read our <a href="/articles/sliding-window-attention-from-scratch-measured-tutorial/">sliding-window attention tutorial</a> first — this piece picks up where it ends.</li>
+<li>About 20 minutes. The full script is one file; each step adds one piece.</li>
+</ul>
+
+<h2 id="step1">Step 1: Understand why softmax needs a dump <a href="#step1">#</a></h2>
+<p>Attention weights come from a softmax, and softmax weights must sum to exactly 1. There is no "attend to nothing" option. But many heads, at many positions, genuinely have nothing useful to retrieve — a head that fires on a specific syntactic pattern has no work to do at most tokens. Gradient descent still has to put that head's probability mass somewhere, and the cheapest place is a token that is visible to every position (causality guarantees the first tokens are), carries a value vector with small norm, and therefore perturbs the output as little as possible. That token becomes a sink: a learned no-op.</p>
+<p>Two properties follow, and both matter for eviction. First, the sink tokens attract large logits — they are the default destination. Second, their value vectors contribute almost nothing, so the mass parked there is effectively discarded. Evict the sink and the softmax renormalizes: all that parked mass is forcibly redistributed onto real content tokens, corrupting every head output at once. That is why window attention collapses precisely when eviction begins, as Xiao et al. show, rather than degrading gracefully as context is forgotten.</p>
+<p>Our synthetic head encodes exactly these two properties and nothing else: the first four positions get a logit advantage <code>delta</code> (the learned dump bias) and value vectors scaled to 5% norm. Sweeping <code>delta</code> sweeps how sink-dominated the head is, from "no sink at all" to "94% of mass parked."</p>
+
+<h2 id="step2">Step 2: Build the head and measure eviction error <a href="#step2">#</a></h2>
+<p>Create <code>streaming_llm.py</code>. The setup is a 4,096-token sequence, head dimension 64, four sink positions. For each of the last 256 query positions we compute the true full-cache output, then the output under two 1,024-entry caches: window-only (the most recent 1,024 positions) and sink-plus-window (positions 0–3 plus the most recent 1,020). The error is the L2 distance from the full-cache output.</p>
+<pre><code class="language-python">import numpy as np
+
+rng = np.random.default_rng(7)
+d, N, SINK = 64, 4096, 4
+K = rng.standard_normal((N, d))
+V = rng.standard_normal((N, d))
+V[:SINK] *= 0.05  # sink value vectors have small norm in trained models
+
+def attend(q, idx, delta):
+    """One attention head over the cached positions idx.
+    delta = logit advantage of the sink tokens (the learned 'dump' bias)."""
+    s = K[idx] @ q / np.sqrt(d) + np.where(idx &lt; SINK, delta, 0.0)
+    s = s - s.max()
+    w = np.exp(s); w /= w.sum()
+    return w @ V[idx], w
+
+for delta in [0, 2, 4, 6, 8, 10]:
+    mass, err_win, err_sink = [], [], []
+    for t in range(N - 256, N):
+        q = rng.standard_normal(d)
+        out, w = attend(q, np.arange(t), delta)          # full cache
+        mass.append(w[:SINK].sum())
+        err_win.append(np.linalg.norm(
+            attend(q, np.arange(t - 1024, t), delta)[0] - out))       # window only
+        err_sink.append(np.linalg.norm(
+            attend(q, np.r_[0:SINK, t - 1020:t], delta)[0] - out))    # sink + window
+    print(f"delta={delta:2d}  sink_mass={np.mean(mass):.3f}  "
+          f"window_only={np.mean(err_win):.3f}  sink+window={np.mean(err_sink):.3f}")</code></pre>
+<p>Run it. You should see exactly this (the seed makes it deterministic):</p>
+<pre><code class="language-text">delta= 0  sink_mass=0.001  window_only=0.347  sink+window=0.346
+delta= 2  sink_mass=0.007  window_only=0.345  sink+window=0.337
+delta= 4  sink_mass=0.051  window_only=0.343  sink+window=0.289
+delta= 6  sink_mass=0.261  window_only=0.356  sink+window=0.185
+delta= 8  sink_mass=0.700  window_only=0.408  sink+window=0.073
+delta=10  sink_mass=0.943  window_only=0.464  sink+window=0.015</code></pre>
+<p>Read the table as two regimes. With no sink (delta = 0), both caches err equally — 0.347 — because the error is pure content loss: 3,000 evicted tokens held real mass, and no eviction policy at this budget recovers it. As the sink strengthens, the policies diverge. At delta = 10, where 94.3% of mass is parked on four tokens, window-only error <em>rises</em> to 0.464 — evicting the sink actively hurts — while sink-plus-window error falls to 0.015, roughly 31× lower at the identical cache budget. The four retained slots are not context. They are a pressure valve for the softmax, and they are worth more than the 1,020 content slots behind them.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/attention-sinks-streamingllm-kv-eviction-from-scratch-measured-tutorial/img2.webp" alt="Line chart: as sink mass grows from 0 to 94 percent, window-only eviction error rises to 0.464 while sink-plus-window error falls to 0.015"><figcaption>Measured eviction error vs sink mass, single head, 1,024-entry cache, 256 query positions (seed 7). Diagram generated from the script output in Step 2.</figcaption></figure>
+<p>One honesty note: this is a constructed head, so the numbers demonstrate the mechanism, not a real model's perplexity. What transfers to real models is the direction and the cause — Xiao et al. measure the same cliff in perplexity when window attention starts evicting, and its disappearance when initial tokens are retained.</p>
+
+<h2 id="step3">Step 3: Implement the streaming cache <a href="#step3">#</a></h2>
+<p>The cache itself is almost embarrassingly small. Append each new token's K and V; when the cache exceeds sink + window, delete the oldest non-sink entry — always the element at index <code>sink</code>, because the sink prefix never moves.</p>
+<pre><code class="language-python">class StreamingCache:
+    """Keep the first `sink` positions forever, roll the rest."""
+    def __init__(self, sink, window):
+        self.sink, self.window, self.K, self.V = sink, window, [], []
+    def append(self, k, v):
+        self.K.append(k); self.V.append(v)
+        if len(self.K) &gt; self.sink + self.window:
+            del self.K[self.sink]; del self.V[self.sink]  # evict oldest non-sink
+    def __len__(self):
+        return len(self.K)
+
+cache = StreamingCache(sink=4, window=1020)
+for i in range(100_000):
+    cache.append(K[i % N], V[i % N])
+print("cache length after 100k tokens:", len(cache))  # always 1024</code></pre>
+<p>Expected output: <code>cache length after 100k tokens: 1024</code>. The invariant — length never exceeds sink + window, and positions 0–3 are always the original tokens — is the entire data structure. In a production engine this becomes a ring buffer over preallocated KV blocks (see our <a href="/articles/pagedattention-kv-cache-block-table-from-scratch-measured-tutorial/">PagedAttention tutorial</a> for the block-table layer underneath), but the policy is identical.</p>
+<p>Two implementation details decide whether this works in a real model. First, <strong>position ids</strong>: with RoPE, what matters is relative distance, so StreamingLLM assigns cached tokens positions within the cache size rather than their absolute stream position — the sink keeps positions 0–3 and window tokens are re-indexed contiguously after it. Without this shift, relative distances exceed the training window and quality collapses for a second, independent reason. Second, <strong>sink count</strong>: four is the paper's standard choice and a good default; the sink is a property of the trained weights, concentrated in the very first tokens, so retaining more buys little while costing window slots.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/attention-sinks-streamingllm-kv-eviction-from-scratch-measured-tutorial/img3.webp" alt="Diagram of a streaming KV cache: four permanent sink slots at the front, a rolling window of recent tokens, and evicted middle tokens discarded"><figcaption>The StreamingLLM cache layout: sink prefix pinned, window rolling, middle evicted. Diagram generated for this tutorial.</figcaption></figure>
+
+<h2 id="step4">Step 4: Price the memory you save <a href="#step4">#</a></h2>
+<p>Append the arithmetic. For a 32-layer model with 8 KV heads, head dimension 128, fp16 storage — a typical 8B-class GQA shape — each token costs 2 × 32 × 8 × 128 × 2 = 131,072 bytes of KV, exactly 128 KiB.</p>
+<pre><code class="language-python">per_token = 2 * 32 * 8 * 128 * 2  # K+V, 32 layers, 8 KV heads, head_dim 128, fp16
+for L in [4_096, 32_768, 262_144, 1_048_576]:
+    print(f"L={L:>8,}  full={L*per_token/2**30:7.2f} GiB  "
+          f"sink+window={1024*per_token/2**30:.3f} GiB")</code></pre>
+<pre><code class="language-text">L=   4,096  full=   0.50 GiB  sink+window=0.125 GiB
+L=  32,768  full=   4.00 GiB  sink+window=0.125 GiB
+L= 262,144  full=  32.00 GiB  sink+window=0.125 GiB
+L=1,048,576  full= 128.00 GiB  sink+window=0.125 GiB</code></pre>
+<p>That is the trade in one table: unbounded linear growth replaced by a constant 0.125 GiB, at the cost of genuinely forgetting everything between the sink and the window. Per-token decode cost also becomes constant, since attention reads at most 1,024 cached positions regardless of stream length.</p>
+
+<h2 id="which">Which approach should you use? <a href="#which">#</a></h2>
+<ul>
+<li><strong>Full cache</strong> when the conversation fits your context window and memory budget. Nothing beats remembering everything; eviction is a concession, not an optimization.</li>
+<li><strong>Sink + window (StreamingLLM)</strong> for open-ended streams — long agent loops, live transcription, monitoring — where recent context dominates and a fixed memory ceiling matters more than recall of the middle. This is the only eviction policy that does not fight the softmax.</li>
+<li><strong>Window-only</strong>: effectively never, for a conventionally trained model. Step 2 shows why — you pay the same memory as sink-plus-window and get the renormalization cliff for free. The exception is models trained with sliding-window attention baked in, where the weights already expect eviction.</li>
+<li><strong>Retrieval or summarization on top</strong> when middle content must survive: evict from the cache, but keep an external store and re-inject what matters. StreamingLLM keeps the model stable; it does not give it memory.</li>
+</ul>
+<p>Know the failure mode before you ship it: anything stated early and needed late — a name, a constraint, a tool result — is gone once it leaves the window, silently. The model will not tell you it forgot; it will confabulate smoothly, because from its side nothing went wrong. Pin system prompts and standing instructions into the retained prefix alongside the sink if they must persist, and treat the window size as a product decision about how much conversation the model can actually see.</p>
+
+<h2 id="takeaway">The takeaway <a href="#takeaway">#</a></h2>
+<p>Attention sinks are not a quirk to explain away; they are load-bearing. Softmax must put its mass somewhere, trained models park it on the first tokens, and any cache policy that evicts those tokens forces that mass onto real content and corrupts the output. Keep four sink slots pinned, roll a window behind them, shift position ids into the cache range, and KV memory stops growing with stream length — measured here as a 31× eviction-error reduction at equal budget in the sink-dominated regime, and a flat 0.125 GiB where a full cache reaches 128 GiB at a million tokens.</p>
+
+<h2 id="faq">FAQ <a href="#faq">#</a></h2>
+<h3>How many sink tokens should I keep?</h3>
+<p>Four is the StreamingLLM paper's standard configuration and the right default. The sink concentrates in the first few positions; retaining more costs window slots for negligible gain.</p>
+<h3>Does StreamingLLM give the model long-term memory?</h3>
+<p>No. It gives stability and bounded memory. Evicted middle content is forgotten; pair it with retrieval or summarization if recall matters.</p>
+<h3>Why does window-only attention collapse instead of degrading gradually?</h3>
+<p>Because evicting the sink renormalizes the softmax: mass parked on near-zero value vectors is redistributed onto content tokens, shifting every head's output at once.</p>
+
+<h2 id="sources">Sources <a href="#sources">#</a></h2>
+<ul>
+<li><a href="https://arxiv.org/abs/2309.17453" rel="nofollow">Xiao et al., Efficient Streaming Language Models with Attention Sinks (arXiv:2309.17453)</a> — the attention sink phenomenon, StreamingLLM, 4M-token streaming, 22.2× speedup over sliding-window recomputation.</li>
+</ul>
+
+<h2 id="related">Related articles <a href="#related">#</a></h2>
+<div class="rel-grid">
+<a class="rel-card" href="/articles/sliding-window-attention-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Sliding-window attention from scratch, measured: linear cost, rolling cache, and what the window forgets</h3><div class="meta">Sofia Almeida · December 23, 2026 · 11 min read</div></a>
+<a class="rel-card" href="/articles/pagedattention-kv-cache-block-table-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>PagedAttention from scratch: build the block-table KV cache behind vLLM, measured</h3><div class="meta">Sofia Almeida · December 18, 2026 · 11 min read</div></a>
+<a class="rel-card" href="/articles/radixattention-prefix-caching-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Your prompts repeat themselves: RadixAttention prefix caching from scratch, measured</h3><div class="meta">Sofia Almeida · December 29, 2026 · 11 min read</div></a>
+<a class="rel-card" href="/articles/chunked-prefill-stall-free-batching-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Chunked prefill from scratch, measured: stop one long prompt from freezing every stream</h3><div class="meta">Sofia Almeida · December 30, 2026 · 9 min read</div></a>
+</div>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="attention-sinks-streamingllm-kv-eviction-from-scratch-measured-tutorial"></div><div class="comments" data-comments="attention-sinks-streamingllm-kv-eviction-from-scratch-measured-tutorial"></div></div>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
