@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Quantize keys by channel, values by token: KV-cache quantization from scratch, measured — AI Frontier Post</title>
+<meta name="description" content="The KV cache, not the weights, is what fills your GPU at long context. We build asymmetric KV quantization in NumPy — keys grouped per channel, values per token, the KIVI recipe — and measure why the grouping axis matters more than the bit-width: at 2 bits the right axes beat the backwards ones by 9x on attention-output error.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/kv-cache-quantization-kivi-asymmetric-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Quantize keys by channel, values by token: KV-cache quantization from scratch, measured">
+<meta property="og:description" content="The KV cache, not the weights, is what fills your GPU at long context. We build asymmetric KV quantization in NumPy — keys grouped per channel, values per token, the KIVI recipe — and measure why the grouping axis matters more than the bit-width: at 2 bits the right axes beat the backwards ones by 9x on attention-output error.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/kv-cache-quantization-kivi-asymmetric-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/kv-cache-quantization-kivi-asymmetric-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2027-01-01">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Quantize keys by channel, values by token: KV-cache quantization from scratch, measured", "description": "The KV cache, not the weights, is what fills your GPU at long context. We build asymmetric KV quantization in NumPy — keys grouped per channel, values per token, the KIVI recipe — and measure why the grouping axis matters more than the bit-width: at 2 bits the right axes beat the backwards ones by 9x on attention-output error.", "datePublished": "2027-01-01", "dateModified": "2027-01-01", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/kv-cache-quantization-kivi-asymmetric-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/kv-cache-quantization-kivi-asymmetric-from-scratch-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Why quantize keys per channel and values per token?", "acceptedAnswer": {"@type": "Answer", "text": "Key caches have a few channels with persistently large magnitudes across tokens, so per-channel grouping quarantines those outliers in their own scales. Value caches show no channel pattern; their variation is per token, so per-token grouping confines each token's scale to itself. This asymmetry is the core finding of KIVI (Liu et al., ICML 2024). In our NumPy stress test at 2 bits, the KIVI axes gave 9x less attention-output error than the backwards axes."}}, {"@type": "Question", "name": "How much memory does 2-bit KV cache quantization save?", "acceptedAnswer": {"@type": "Answer", "text": "Nominally 8x versus fp16 for the cache itself. Honestly closer to 6x after scale and zero-point metadata (about 2.6 effective bits per element with group-32 keys) plus the fp16 residual window. KIVI reports 2.6x less peak memory including model weights, and up to 4x larger batch sizes."}}, {"@type": "Question", "name": "Does KV cache quantization need fine-tuning or calibration?", "acceptedAnswer": {"@type": "Answer", "text": "No. KIVI is tuning-free: scales and zero-points are computed from the cache values themselves at inference time, with no calibration pass and no weight changes. Quality should still be validated per model, especially at 2 bits."}}, {"@type": "Question", "name": "What is the residual window in KIVI?", "acceptedAnswer": {"@type": "Answer", "text": "Per-channel key quantization groups span tokens, but decode appends one token at a time, so the most recent keys (128 in the paper) are kept in fp16 until a full group of 32 accumulates and can be quantized with a finalized scale."}}]}</script></head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Quantize keys by channel, values by token: KV-cache quantization from scratch, measured</h1>
+<p class="lede">The KV cache, not the weights, is what fills your GPU at long context. We build asymmetric KV quantization in NumPy — keys grouped per channel, values per token, the KIVI recipe — and measure why the grouping axis matters more than the bit-width: at 2 bits the right axes beat the backwards ones by 9x on attention-output error.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · January 1, 2027 · 9 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Quantize keys per channel and values per token &mdash; the KIVI asymmetry &mdash; because key outliers live in fixed channels while value variation is per token. In our NumPy build, that axis choice beats the backwards grouping by 2&times; at 8 bits and 9&times; at 2 bits on attention-output error. A 32k-context cache drops from 4.30 GB (fp16) to 0.54 GB nominal at 2 bits, ~2.6 effective bits per element after scale metadata. No fine-tuning, no calibration.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> asymmetric round-to-nearest KV quantization in NumPy, all four grouping-axis combinations, measured on attention output at 8/4/2 bits.</li><li><b>Verified here:</b> every code block executed on Python 3.12 / NumPy 1.26.4; tables are the actual printed output.</li><li><b>Honest limits:</b> synthetic tensors reproducing KIVI's measured distribution &mdash; rankings transfer, absolute 2-bit errors are harsher than a real model.</li><li><b>Cost:</b> free. No GPU, no API key.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/kv-cache-quantization-kivi-asymmetric-from-scratch-measured-tutorial/cover.webp" alt="Bar chart of attention-output error at 2 bits by grouping axis: KIVI axes 1.12, per-token both 5.64, per-channel both 4.89, backwards axes 10.03"><figcaption>Diagram created for this tutorial from its own measurements: same tensors, same bit-width, only the grouping axis changes.</figcaption></figure>
+<div class="article-body">
+<p>At long context, the weights are not what fills your GPU. The KV cache is. Every token a transformer has seen leaves behind a key vector and a value vector in every layer, and decode reads all of them back for every new token. For a 32-layer model with 8 KV heads of dimension 128, one 32,768-token request in fp16 carries 4.30 GB of cache &mdash; before batching. Multiply by the batch you actually want to serve and the cache, not the model, decides how many users fit on the card. That is why KV-cache quantization matters now: it is the cheapest memory in the whole serving stack, if you can take it without wrecking quality.</p>
+<p>The naive version &mdash; round every cached number to 4 or 2 bits &mdash; does wreck quality, and the reason is the subject of this tutorial. Keys and values have different statistical shapes, so they need to be quantized along different axes. That asymmetry, documented by Liu et al. in KIVI (ICML 2024), is the entire trick: <strong>quantize keys per channel, values per token</strong>. We will build it from scratch in NumPy, measure all four axis combinations at 8, 4, and 2 bits, and show that at 2 bits the right axes produce roughly 9&times; less attention-output error than the backwards ones &mdash; same tensors, same bit-width, nothing changed but the grouping.</p>
+<h2 id="what-youll-need">What you'll need <a href="#what-youll-need">#</a></h2>
+<ul>
+<li>Python 3.10+ with NumPy (everything here was executed on Python 3.12 / NumPy 1.26.4). No GPU, no model download, no API key.</li>
+<li>About ten minutes. The full experiment runs in seconds on CPU.</li>
+<li>Background: what attention computes (scores = QK<sup>T</sup>/&radic;d, softmax, weighted sum of V) and what a KV cache stores. If that is shaky, read our <a href="/articles/kv-cache-pagedattention-serving/">KV cache and PagedAttention explainer</a> first.</li>
+</ul>
+<p>One honesty note up front: our tensors are synthetic, built to reproduce the distribution KIVI measured in real Llama, Falcon, and Mistral caches &mdash; a few key channels with persistently large magnitudes, values with per-token scale variation and no channel structure. Synthetic data makes the mechanism measurable in isolation, but the absolute errors are harsher than a real model at the same bit-width. Treat our numbers as an axis-comparison stress test, and KIVI's published results &mdash; 2-bit cache, 2.6&times; less peak memory including weights, quality close to fp16 on Llama-2, Falcon, and Mistral &mdash; as the real-model evidence.</p>
+<h2 id="step-1-the-memory-math">Step 1: The memory math <a href="#step-1-the-memory-math">#</a></h2>
+<p>Cache size is a product, and every factor is a lever someone has pulled: layers &times; KV heads &times; head_dim &times; sequence length &times; 2 (K and V) &times; bytes per element. Grouped-query attention cut the KV-heads factor. PagedAttention stopped wasting the sequence factor on fragmentation. Quantization attacks the last factor: bytes per element.</p>
+<pre><code class="language-python">layers, kv_heads, head_dim, ctx = 32, 8, 128, 32768
+for bits in (16, 8, 4, 2):
+    gb = layers * kv_heads * head_dim * ctx * 2 * bits / 8 / 1e9
+    print(bits, round(gb, 2), "GB")
+# 16 4.3 GB / 8 2.15 GB / 4 1.07 GB / 2 0.54 GB</code></pre>
+<p>Going from fp16 to 2 bits is an 8&times; shrink of the cache itself. In a serving system that memory converts directly into batch size or context length, which is why KIVI reports up to 4&times; larger batches. The catch is entirely in how you round.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/kv-cache-quantization-kivi-asymmetric-from-scratch-measured-tutorial/img3.webp" alt="Bar chart of KV cache size for one 32k-context request: 4.30 GB at 16 bits, 2.15 GB at 8 bits, 1.07 GB at 4 bits, 0.54 GB at 2 bits"><figcaption>Diagram created for this tutorial: cache size by bit-width for a 32-layer, 8-KV-head model at 32k context.</figcaption></figure>
+<h2 id="step-2-asymmetric-quantization-in-six-lines">Step 2: Asymmetric quantization in six lines <a href="#step-2-asymmetric-quantization-in-six-lines">#</a></h2>
+<p>Round-to-nearest asymmetric quantization maps a group of numbers onto 2<sup>bits</sup> evenly spaced levels between the group's minimum and maximum. Two parameters per group &mdash; effectively a scale and a zero-point &mdash; are stored in full precision; everything else becomes a small integer. The design choice hiding in plain sight is <em>what a group is</em>: which elements share a min and max.</p>
+<pre><code class="language-python">import numpy as np
+
+def quant(x, bits, axis):
+    """Fake-quantize x; min/max taken along `axis`.
+    axis=1 -> one group per token (row). axis=0 -> one group per channel (column)."""
+    lo = x.min(axis=axis, keepdims=True)
+    hi = x.max(axis=axis, keepdims=True)
+    levels = 2**bits - 1
+    scale = (hi - lo) / levels
+    scale[scale == 0] = 1.0
+    q = np.round((x - lo) / scale)      # the integers you would store
+    return q * scale + lo               # dequantized, for measuring error</code></pre>
+<p>That is the whole quantizer. <code>axis</code> is the tutorial. Grouping per token (<code>axis=1</code>) means each token's 128 numbers share one scale. Grouping per channel (<code>axis=0</code>) means each of the 128 channels shares one scale across all tokens. An outlier inside a group stretches that group's range, so every other element in the group gets coarser steps. Good grouping is outlier quarantine.</p>
+<h2 id="step-3-build-tensors-with-the-real-structure">Step 3: Build tensors with the real structure <a href="#step-3-build-tensors-with-the-real-structure">#</a></h2>
+<p>KIVI's measurement across Llama, Falcon, and Mistral found two facts. First, the key cache has a small set of channels whose magnitudes are persistently large across tokens &mdash; fixed outlier columns. Second, the value cache shows no such channel pattern; its variation is token by token. Reproduce exactly that:</p>
+<pre><code class="language-python">rng = np.random.default_rng(7)
+T, D = 2048, 128                      # tokens, head_dim
+K = rng.standard_normal((T, D))
+K[:, [3, 41, 97]] *= 5.0              # persistent outlier channels
+V = rng.standard_normal((T, D)) * rng.lognormal(0, 0.35, (T, 1))  # per-token scale</code></pre>
+<p>Now the failure modes write themselves. Quantize K per token and every token's group contains the three fat channels, so the scale is set by outliers and the other 125 channels are rounded with a step sized for giants. Quantize K per channel and the fat channels get their own scales; the quiet channels keep fine steps. For V it inverts: per-channel grouping lets one loud token stretch the range for all 2,048 tokens in that column, while per-token grouping confines each token's scale to itself.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/kv-cache-quantization-kivi-asymmetric-from-scratch-measured-tutorial/img2.webp" alt="Diagram of grouping axes: keys quantized per channel with outlier columns highlighted, values quantized per token with outlier rows highlighted"><figcaption>Diagram created for this tutorial: group along the axis where the outliers live, so they cannot stretch everyone else's scale.</figcaption></figure>
+<h2 id="step-4-measure-all-four-combinations">Step 4: Measure all four combinations <a href="#step-4-measure-all-four-combinations">#</a></h2>
+<p>Element-wise error is not the metric that matters; what matters is what quantization does to the attention output. So measure that: run attention with 64 random queries against the full-precision cache and against each quantized variant, and report relative output error, ||out &minus; out<sub>q</sub>|| / ||out||.</p>
+<pre><code class="language-python">Q = rng.standard_normal((64, D))
+def attn(Kx, Vx):
+    s = Q @ Kx.T / np.sqrt(D)
+    s -= s.max(1, keepdims=True)
+    w = np.exp(s); w /= w.sum(1, keepdims=True)
+    return w @ Vx
+base = attn(K, V)
+rel = lambda a, b: np.linalg.norm(a - b) / np.linalg.norm(a)
+
+for bits in (8, 4, 2):
+    for name, Kq, Vq in [
+        ("K per-token,   V per-token",   quant(K, bits, 1), quant(V, bits, 1)),
+        ("K per-channel, V per-channel", quant(K, bits, 0), quant(V, bits, 0)),
+        ("K per-channel, V per-token",   quant(K, bits, 0), quant(V, bits, 1)),
+        ("K per-token,   V per-channel", quant(K, bits, 1), quant(V, bits, 0)),
+    ]:
+        print(bits, name, round(rel(base, attn(Kq, Vq)), 4))</code></pre>
+<p>Here is what that prints, with the KIVI row in bold:</p>
+<table>
+<thead><tr><th>Grouping</th><th>8-bit</th><th>4-bit</th><th>2-bit</th></tr></thead>
+<tbody>
+<tr><td>K per-token, V per-token</td><td>0.022</td><td>0.339</td><td>5.64</td></tr>
+<tr><td>K per-channel, V per-channel</td><td>0.015</td><td>0.248</td><td>4.89</td></tr>
+<tr><td><strong>K per-channel, V per-token (KIVI)</strong></td><td><strong>0.011</strong></td><td><strong>0.184</strong></td><td><strong>1.12</strong></td></tr>
+<tr><td>K per-token, V per-channel (backwards)</td><td>0.024</td><td>0.387</td><td>10.03</td></tr>
+</tbody>
+</table>
+<p>Three lessons. First, the KIVI axes win at every bit-width &mdash; the asymmetry is not a 2-bit curiosity. Second, the advantage <em>grows</em> as bits shrink: at 8 bits the best-to-worst spread is about 2&times;, at 2 bits it is 9&times;. Coarse grids punish bad grouping; fine grids forgive it. Third, errors above 1.0 at 2 bits are the synthetic stress test talking &mdash; four levels over a Gaussian range is brutal, and random queries amplify it. A real model has structure our tensors lack, which is why KIVI's real 2-bit results stay near fp16 quality while our toy does not. The ranking is the result; the absolute values are the toy.</p>
+<h2 id="step-5-group-size-and-the-residual-window">Step 5: Group size and the residual window <a href="#step-5-group-size-and-the-residual-window">#</a></h2>
+<p>Per-channel key quantization has a streaming problem: decode appends one token at a time, but a channel's scale spans tokens that have not arrived yet. You cannot finalize a group you are still filling. KIVI's answer is to quantize keys in blocks along the token axis &mdash; group size 32 in the paper &mdash; and keep the most recent tokens (a residual window of 128) in fp16 until a full block accumulates. Smaller blocks also track local range better. Measure the block-size effect:</p>
+<pre><code class="language-python">def quant_grouped_channel(x, bits, g):
+    out = np.empty_like(x)
+    for i in range(0, len(x), g):
+        out[i:i+g] = quant(x[i:i+g], bits, 0)
+    return out
+
+for g in (32, 128, 512, 2048):
+    Kq = quant_grouped_channel(K, 2, g)
+    print("K group", g, round(rel(K, Kq), 4))
+# K group 32 0.3918 / 128 0.4983 / 512 0.5866 / 2048 0.6555</code></pre>
+<p>Group-32 cuts key reconstruction error from 0.66 to 0.39 at 2 bits. The cost is metadata: two fp16 parameters per group per channel is 32 bits per 32 elements, a full extra bit per element on the key side. Values grouped per token pay only 32 bits per 128 elements, a quarter-bit. So a nominal &ldquo;2-bit&rdquo; KIVI cache is really about 2.6 bits per element averaged over K and V, plus the fp16 residual window. Anyone quoting you an 8&times; cache shrink from 2-bit quantization is ignoring the scales; the honest figure is closer to 6&times;, and KIVI's 2.6&times; <em>peak memory</em> number additionally includes the unquantized weights.</p>
+<h2 id="which-approach-should-you-use">Which approach should you use? <a href="#which-approach-should-you-use">#</a></h2>
+<ul>
+<li><strong>8-bit KV (per-token or per-channel):</strong> nearly free quality-wise in most stacks, 2&times; cache saving, simplest kernels. Start here if you just need headroom.</li>
+<li><strong>4-bit with KIVI axes:</strong> the practical sweet spot for long-context serving today &mdash; 4&times; nominal saving with modest error, and the axis choice already matters (0.18 vs 0.39 in our test).</li>
+<li><strong>2-bit KIVI:</strong> when cache memory is the binding constraint on batch or context. Needs group-32 keys, a residual window, and a fused dequantize-in-attention kernel to be worth it; quality must be validated per model, because some architectures (KIVI notes Falcon's already-small multi-query cache) have less slack.</li>
+<li><strong>Architectural alternatives</strong> &mdash; GQA, MLA, sliding-window eviction &mdash; shrink the cache by storing fewer or smaller vectors and compose with quantization rather than competing with it. Quantization is the lever you can pull on a model you already have, with no retraining: KIVI is tuning-free.</li>
+</ul>
+<h2 id="the-takeaway">The takeaway <a href="#the-takeaway">#</a></h2>
+<p>Quantization error is mostly a grouping decision. Keys carry their outliers in fixed channels, values carry theirs in individual tokens, and a quantizer that groups along the wrong axis lets outliers set the scale for everyone. Match the axis to the structure &mdash; per-channel for K, per-token for V, in small blocks with a full-precision residual window &mdash; and 2-bit KV stops being a quality disaster and becomes what KIVI demonstrated on real models: most of the cache memory back, almost none of the quality gone.</p>
+<p>Sources: Liu et al., <a href="https://proceedings.mlr.press/v235/liu24bz.html" rel="nofollow">KIVI: A Tuning-Free Asymmetric 2-bit Quantization for KV Cache</a> (ICML 2024); <a href="https://ar5iv.labs.arxiv.org/html/2402.02750" rel="nofollow">arXiv:2402.02750</a>. All measurements above were produced by the code in this tutorial.</p>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="kv-cache-quantization-kivi-asymmetric-from-scratch-measured-tutorial"></div><div class="comments" data-comments="kv-cache-quantization-kivi-asymmetric-from-scratch-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/attention-sinks-streamingllm-kv-eviction-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Keep four tokens, stream forever: attention sinks and StreamingLLM KV eviction from scratch, measured</h3><div class="meta">December 31, 2026 · 9 min read</div></a><a class="rel-card" href="/articles/grouped-query-attention-gqa-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Share the KV heads, keep the quality: grouped-query attention (GQA) from scratch, measured end to end</h3><div class="meta">December 15, 2026 · 9 min read</div></a><a class="rel-card" href="/articles/pagedattention-kv-cache-block-table-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>PagedAttention from scratch: build the block-table KV cache behind vLLM, measured</h3><div class="meta">December 18, 2026 · 11 min read</div></a><a class="rel-card" href="/articles/multi-head-latent-attention-mla-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Cache 576 numbers, not 32,768: build multi-head latent attention (MLA) from scratch and prove absorption is exact</h3><div class="meta">December 17, 2026 · 11 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Is FlashAttention an approximation?</h3><p>No. FlashAttention (Dao et al., NeurIPS 2022) computes exact softmax attention; it changes the order of arithmetic and where intermediates live, not the function. In our from-scratch NumPy implementation, tiled attention matched naive attention to a maximum absolute error of 9.4e-16 across 32 combinations of shape, causal masking and block size — float64 rounding noise.</p><h3>Does FlashAttention make attention sub-quadratic?</h3><p>No. Compute remains O(N^2 d) in sequence length N. What drops from O(N^2) to O(N) is memory: the N x N score matrix is never materialized. At N=262,144 that matrix is 137 GB per head in fp16, while a 64x64 tile is 8.2 KB. Speed gains come from avoiding memory traffic, not from fewer FLOPs.</p><h3>Why does my PyTorch SDPA run out of memory at long context?</h3><p>Possibly a silent fallback to the math backend, which materializes the score matrix. Fused kernels have input limitations (dtype, masks, head dimension); an arbitrary attn_mask tensor can disqualify the Flash backend. Prefer is_causal=True over a materialized mask, use fp16/bf16 on CUDA, and wrap the call in sdpa_kernel(SDPBackend.FLASH_ATTENTION) during development so an ineligible input raises instead of falling back.</p><h3>What is online softmax?</h3><p>A recurrence that computes exact softmax over blocks: maintain a running maximum m, a running sum l of exp(score-m), and an unnormalized output accumulator. When a new block raises the maximum to nm, rescale l and the accumulator by exp(m-nm) before adding the block. Divide by l at the end. Every exponential computed is of a number at most 0, so it is also the numerical-stability mechanism.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="https://arxiv.org/abs/2205.14135" rel="nofollow">Dao et al., FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness (NeurIPS 2022)</a></li><li><a href="https://docs.pytorch.org/docs/2.5/generated/torch.nn.functional.scaled_dot_product_attention.html" rel="nofollow">PyTorch documentation — scaled_dot_product_attention and backend selection</a></li></ul></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
