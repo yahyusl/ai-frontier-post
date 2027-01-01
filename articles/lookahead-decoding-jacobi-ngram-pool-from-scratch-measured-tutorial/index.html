@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Guess in parallel, verify in the same pass: lookahead decoding and Jacobi iteration from scratch, measured — AI Frontier Post</title>
+<meta name="description" content="Lookahead decoding needs no draft model: the target model guesses its own future tokens in parallel, banks them as n-grams, and verifies them in the same forward pass. We build Jacobi iteration and the n-gram pool from scratch and measure it — plain Jacobi is slower than greedy (330 passes vs 300), the pool emits 2.38 tokens per pass, and the output is identical to greedy every time.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/lookahead-decoding-jacobi-ngram-pool-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="Guess in parallel, verify in the same pass: lookahead decoding and Jacobi iteration from scratch, measured">
+<meta property="og:description" content="Lookahead decoding needs no draft model: the target model guesses its own future tokens in parallel, banks them as n-grams, and verifies them in the same forward pass. We build Jacobi iteration and the n-gram pool from scratch and measure it — plain Jacobi is slower than greedy (330 passes vs 300), the pool emits 2.38 tokens per pass, and the output is identical to greedy every time.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/lookahead-decoding-jacobi-ngram-pool-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/lookahead-decoding-jacobi-ngram-pool-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2027-01-01">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Guess in parallel, verify in the same pass: lookahead decoding and Jacobi iteration from scratch, measured", "description": "Lookahead decoding needs no draft model: the target model guesses its own future tokens in parallel, banks them as n-grams, and verifies them in the same forward pass. We build Jacobi iteration and the n-gram pool from scratch and measure it — plain Jacobi is slower than greedy (330 passes vs 300), the pool emits 2.38 tokens per pass, and the output is identical to greedy every time.", "datePublished": "2027-01-01", "dateModified": "2027-01-01", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/lookahead-decoding-jacobi-ngram-pool-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/lookahead-decoding-jacobi-ngram-pool-from-scratch-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is lookahead decoding?", "acceptedAnswer": {"@type": "Answer", "text": "A parallel decoding algorithm (Fu et al., ICML 2024) that needs no draft model. The target model guesses future tokens in parallel via Jacobi iteration, caches the resulting n-grams in a pool, and verifies pool candidates in the same forward pass, accepting the longest run the model confirms. Output is exact: identical to greedy decoding."}}, {"@type": "Question", "name": "Why is plain Jacobi iteration not faster than greedy decoding?", "acceptedAnswer": {"@type": "Answer", "text": "Jacobi iteration guarantees only one additional correct token per parallel pass — the correct prefix grows as a wavefront. In our from-scratch build, block Jacobi needed 330 passes for 300 tokens versus greedy's 300. Lookahead decoding wins by harvesting the off-wavefront guesses as n-grams instead of discarding them."}}, {"@type": "Question", "name": "What do W, N and G mean in lookahead decoding?", "acceptedAnswer": {"@type": "Answer", "text": "W is the lookahead window size (future positions guessed in parallel), N is the n-gram size (candidate length, capping accepted tokens per pass at N-1), and G is how many pool candidates are verified per step. Each pass processes roughly 1 + W(N-1) + G(N-1) tokens."}}, {"@type": "Question", "name": "When does lookahead decoding stop helping?", "acceptedAnswer": {"@type": "Answer", "text": "When serving is compute-bound rather than memory-bandwidth-bound — typically at large batch sizes. It trades extra parallel tokens per pass for fewer sequential passes, which is nearly free at batch 1 and a straight loss when the GPU is already saturated."}}]}</script></head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Guess in parallel, verify in the same pass: lookahead decoding and Jacobi iteration from scratch, measured</h1>
+<p class="lede">Lookahead decoding needs no draft model: the target model guesses its own future tokens in parallel, banks them as n-grams, and verifies them in the same forward pass. We build Jacobi iteration and the n-gram pool from scratch and measure it — plain Jacobi is slower than greedy (330 passes vs 300), the pool emits 2.38 tokens per pass, and the output is identical to greedy every time.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · January 1, 2027 · 10 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Greedy decoding is a fixed-point system; Jacobi iteration solves it in parallel but guarantees only one new correct token per pass — measured slower than greedy here (330 vs 300 passes). Lookahead decoding banks the off-wavefront guesses as n-grams and verifies them in the same pass: 2.38 tokens per pass at W=5, N=5, G=5, output identical to greedy. The cost is ~41 tokens processed per pass, nearly free when decode is bandwidth-bound, a loss when it is not.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> Jacobi iteration plus an n-gram pool with verification, in pure Python, against a deterministic context-sensitive toy model.</li><li><b>Verified here:</b> every code block executed on Python 3.12.3; tables are the actual printed output; exactness asserted against greedy on every configuration.</li><li><b>Honest limits:</b> toy trigram model, not a transformer — exactness transfers, tokens-per-pass illustrates the mechanism; real-model speedups cited from the paper.</li><li><b>Cost:</b> free. No GPU, no API key.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/lookahead-decoding-jacobi-ngram-pool-from-scratch-measured-tutorial/cover.webp" alt="Bar chart of tokens emitted per forward pass: greedy 1.00, Jacobi blocks 0.91, lookahead W=5 N=5 2.38, W=15 N=5 2.44, W=10 N=7 3.70"><figcaption>Diagram created for this tutorial from its own measurements: 300 tokens, exact greedy output, only the decoding algorithm changes.</figcaption></figure>
+<div class="article-body">
+<p>Every token a language model emits costs one sequential forward pass, and at batch size 1 that pass is mostly waiting: the GPU streams gigabytes of weights from memory to produce a single token, using a sliver of its compute. Speculative decoding attacks this by drafting with a small model. <strong>Lookahead decoding</strong> (Fu et al., ICML 2024) attacks it with no second model at all: the target model guesses its own future tokens in parallel, caches the guesses as n-grams, and verifies them in the same forward pass. Output is exact — identical to greedy decoding — because nothing is emitted until the model itself has confirmed it.</p>
+<p>This tutorial builds the whole mechanism from scratch in pure Python: first Jacobi iteration, the fixed-point view of greedy decoding that lookahead is built on; then the n-gram pool and verification branch. Every number below is measured from code you can run — a deterministic toy model stands in for the transformer, which is enough to prove the algorithm's exactness and to see where the speedup comes from and where it stops.</p>
+
+<h2 id="what-youll-need">What you'll need</h2>
+<ul>
+<li>Python 3.10+ (we ran 3.12.3). No libraries, no GPU, no API key — the standard library only.</li>
+<li>About 15 minutes. Three code blocks, each complete and runnable in order.</li>
+<li>Background: greedy decoding means repeatedly taking the argmax next token. That's all.</li>
+</ul>
+<p>One honest framing note before we start: our "model" is a deterministic trigram — the most frequent successor of the last two tokens in a small templated corpus. It is context-sensitive (the same token continues differently after different prefixes), which is the property that makes verification non-trivial, but it is not a transformer. The exactness results transfer exactly; the tokens-per-pass numbers illustrate the mechanism, while the paper's real-model numbers (up to 1.8&times; on MT-Bench on one GPU, ~4&times; with multi-GPU strong scaling on code) are cited separately and labelled as theirs.</p>
+
+<h2 id="step-1">Step 1: Build a deterministic model you can interrogate</h2>
+<p>Greedy decoding is a function: context in, next token out. Any deterministic function will do for studying the algorithm, so build the smallest interesting one.</p>
+<pre><code class="language-python">from collections import Counter, defaultdict
+import random
+random.seed(7)
+
+subjects = ["the cat", "the dog", "a fox", "the bird"]
+verbs    = ["sat on", "slept on", "ran to", "looked at"]
+places   = ["the mat", "the rug", "the door", "the hill"]
+tails    = ["and then slept", "and then woke", "then ran home", "then sat down"]
+sentences = [f"{random.choice(subjects)} {random.choice(verbs)} "
+             f"{random.choice(places)} {random.choice(tails)} ."
+             for _ in range(400)]
+CORPUS = " ".join(sentences).split()
+
+tri, bi = defaultdict(Counter), defaultdict(Counter)
+for a, b, c in zip(CORPUS, CORPUS[1:], CORPUS[2:]):
+    tri[(a, b)][c] += 1
+for a, b in zip(CORPUS, CORPUS[1:]):
+    bi[a][b] += 1
+
+def nxt(ctx):
+    """Greedy next token given context (last two tokens decide)."""
+    a, b = ctx[-2], ctx[-1]
+    if (a, b) in tri:
+        return tri[(a, b)].most_common(1)[0][0]
+    return bi[b].most_common(1)[0][0]
+
+def greedy(ctx, n):
+    out, c = [], list(ctx)
+    for _ in range(n):
+        t = nxt(c); out.append(t); c.append(t)
+    return out
+
+print(greedy(("the", "cat"), 12))
+# ['sat', 'on', 'the', 'hill', 'and', 'then', 'woke', '.', 'the', 'dog', 'looked', 'at']</code></pre>
+<p>That list is the ground truth every later method must reproduce token for token. Note what greedy costs: 12 tokens, 12 sequential evaluations of <code>nxt</code>, each waiting on the last. With a real model each evaluation is a full forward pass over billions of weights. The question lookahead asks is: how much of that sequence can one pass settle?</p>
+
+<h2 id="step-2">Step 2: Jacobi iteration — decoding as a fixed point</h2>
+<p>Here is the reframing. The greedy sequence <code>y&#8321;…y&#8336;</code> is the unique sequence satisfying <code>y&#7522; = argmax p(&middot; | prompt, y&#8321;…y&#7522;&#8331;&#8321;)</code> for every position <code>i</code> — a system of equations, one per position. Gauss–Seidel iteration solves such systems one variable at a time, using the newest values: that is exactly ordinary autoregressive decoding. <strong>Jacobi iteration</strong> updates all variables in parallel from the previous iterate — and a transformer forward pass, with a causal mask over a guessed sequence, computes precisely that parallel update for all positions at once.</p>
+<pre><code class="language-python">def jacobi(ctx, width, guess=None):
+    y = guess[:] if guess else ["the"] * width
+    hist = [y[:]]
+    for step in range(1, width + 3):
+        seq = list(ctx) + y
+        # one parallel update of every position = one forward pass
+        new = [nxt(seq[:len(ctx) + i]) for i in range(width)]
+        hist.append(new[:])
+        if new == y:
+            return new, step, hist
+        y = new
+    return y, width + 2, hist
+
+truth = greedy(("the", "cat"), 12)
+toks, passes, hist = jacobi(("the", "cat"), 12)
+for i, h in enumerate(hist):
+    pref = 0
+    for a, b in zip(h, truth):
+        if a != b: break
+        pref += 1
+    print(f"iter {i}: correct-prefix={pref}/12 {h}")
+print("converged", toks == truth, "passes", passes)</code></pre>
+<p>Run it and watch the wavefront:</p>
+<pre><code class="language-text">iter 0: correct-prefix=0/12 ['the', 'the', 'the', 'the', ...]
+iter 1: correct-prefix=1/12 ['sat', 'rug', 'rug', 'rug', ...]
+iter 2: correct-prefix=2/12 ['sat', 'on', 'and', 'and', ...]
+iter 3: correct-prefix=3/12 ['sat', 'on', 'the', 'then', ...]
+...
+iter 12: correct-prefix=12/12 ['sat', 'on', 'the', 'hill', 'and', 'then',
+                               'woke', '.', 'the', 'dog', 'looked', 'at']
+converged True passes 13</code></pre>
+<figure class="inline-art"><img class="story-image" src="/articles/lookahead-decoding-jacobi-ngram-pool-from-scratch-measured-tutorial/img2.webp" alt="Line chart: Jacobi correct prefix length grows by exactly one token per iteration, from 0 to 12"><figcaption>Diagram created for this tutorial from its own measurements: the correct prefix grows by exactly one token per Jacobi iteration.</figcaption></figure>
+<p>Two facts matter. First, convergence is guaranteed and the result is exact: position 1 depends only on the prompt, so it is correct after iteration 1; then position 2's input is correct, so it locks in at iteration 2, and so on. The correct prefix grows by <em>at least</em> one token per pass — sometimes more, when a guess happens to be right ahead of the wavefront. Second, that guarantee is also the disappointment: with guesses that are rarely right early, Jacobi emits about one token per pass, same as greedy, while processing <code>width</code> tokens each time. Measured on 300 tokens in blocks of 10, plain Jacobi needed <strong>330 passes — worse than greedy's 300</strong>, because each block pays an extra pass to confirm convergence. Jacobi alone is not a speedup. It is, however, a machine for generating candidate futures — and that is what lookahead harvests.</p>
+
+<h2 id="step-3">Step 3: Harvest the trajectories into an n-gram pool</h2>
+<p>Look at the Jacobi iterates again. The off-wavefront tokens are wrong <em>for their positions</em>, but each one was produced by the model conditioned on the tokens before it in that iterate. A run of consecutive tokens along a Jacobi trajectory is therefore a valid conditional n-gram: text the model itself would produce after that prefix. When generation later reaches a matching prefix, that n-gram is a ready-made draft — no draft model required.</p>
+<p>The paper organises this with three parameters. <strong>W</strong>, the lookahead window size: how many future positions run in parallel. <strong>N</strong>, the n-gram size: how long each harvested candidate is, which caps how many tokens one verification can accept. <strong>G</strong>, how many pool candidates get verified per step. In a real implementation the lookahead branch is a W&times;(N&minus;1) grid inside the same forward pass as verification, stitched together with a custom attention mask so the branches cannot see each other; diagonals of the grid are the harvested n-grams. Our simulation keeps the algorithmic core — W parallel trajectories, each extended by one model step per pass, completed n-grams entering a pool keyed by first token — and drops the mask plumbing.</p>
+
+<h2 id="step-4">Step 4: Verify from the pool, emit the longest match</h2>
+<p>Each pass now does two things. The lookahead branch extends its W trajectories and banks any completed n-grams. The verification branch takes up to G pool candidates starting with the last accepted token and checks each against the model — in a real system, in parallel, inside the same pass — accepting the longest run that matches the model's own continuation. If nothing matches, the model's plain next token is emitted, so progress never stalls and output stays exact by construction.</p>
+<pre><code class="language-python">def lookahead(ctx, n_tokens, W=5, N=5, G=5):
+    accepted, c = [], list(ctx)
+    pool, pool_set = defaultdict(list), set()   # first token -> [ngrams]
+    seeds = ["the", "a", "cat", "dog", "sat", "slept", "on", "and",
+             "then", ".", "fox", "bird", "ran", "looked", "mat"]
+    traj = [[seeds[i % len(seeds)]] for i in range(W)]
+    passes, emits, hits = 0, [], 0
+    while len(accepted) < n_tokens:
+        passes += 1
+        # lookahead branch: extend each trajectory by one model step
+        for i in range(W):
+            t = traj[i]
+            if len(t) >= 2:
+                t.append(nxt(t))
+            else:
+                t.append(bi[t[0]].most_common(1)[0][0])
+            if len(t) == N:
+                ng = tuple(t)
+                if ng not in pool_set:
+                    pool_set.add(ng); pool[ng[0]].append(ng)
+                traj[i] = [seeds[(passes + i) % len(seeds)]]
+        # verification branch: longest pool run the model confirms
+        best = []
+        for cand in pool.get(c[-1], [])[-G:]:
+            run, cc = [], list(c)
+            for tok in cand[1:]:
+                if tok != nxt(cc):
+                    break
+                run.append(tok); cc.append(tok)
+            if len(run) > len(best):
+                best = run
+        take = best if best else [nxt(c)]   # guaranteed token
+        take = take[: n_tokens - len(accepted)]
+        accepted.extend(take); c.extend(take); emits.append(len(take))
+        if best: hits += 1
+    return accepted, passes, emits, len(pool_set), hits
+
+for (W, N, G) in [(5,5,5), (10,5,10), (15,5,15), (5,3,5), (10,7,10), (15,7,15)]:
+    out, p, emits, psz, hits = lookahead(("the", "cat"), 300, W, N, G)
+    print(f"W={W} N={N} G={G}: passes={p} tok/pass={300/p:.2f} "
+          f"exact={out == greedy(('the','cat'), 300)} pool={psz} "
+          f"hit-passes={hits} max-emit={max(emits)}")</code></pre>
+<p>Measured output:</p>
+<pre><code class="language-text">W=5  N=5 G=5:  passes=126 tok/pass=2.38 exact=True pool=15 hit-passes=58 max-emit=4
+W=10 N=5 G=10: passes=123 tok/pass=2.44 exact=True pool=15 hit-passes=59 max-emit=4
+W=15 N=5 G=15: passes=123 tok/pass=2.44 exact=True pool=15 hit-passes=59 max-emit=4
+W=5  N=3 G=5:  passes=211 tok/pass=1.42 exact=True pool=15 hit-passes=89 max-emit=2
+W=10 N=7 G=10: passes=81  tok/pass=3.70 exact=True pool=15 hit-passes=44 max-emit=6
+W=15 N=7 G=15: passes=79  tok/pass=3.80 exact=True pool=15 hit-passes=45 max-emit=6</code></pre>
+<p>Read the table the way the paper's ablations read. At the paper's typical operating point (W=5, N=5, G=5) the pool turns 300 sequential passes into 126 — 2.38 tokens per pass, output bit-identical to greedy. Tripling W to 15 buys almost nothing (2.44), because the pool saturates: our toy pool holds just 15 distinct n-grams, and once the useful ones are banked, extra trajectories mostly rediscover them. N is the lever with headroom — longer n-grams raise the acceptance ceiling from N&minus;1=4 tokens to 6, and tokens-per-pass jumps to 3.70 — but only because this corpus is highly repetitive, so long candidates often verify in full. On real text, longer n-grams match less often, which is why the paper settles near N=5.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/lookahead-decoding-jacobi-ngram-pool-from-scratch-measured-tutorial/img3.webp" alt="Scatter chart of tokens processed per pass versus tokens emitted per pass for six W, N, G configurations"><figcaption>Diagram created for this tutorial from its own measurements: each configuration's parallel-token cost against its tokens-per-pass payoff.</figcaption></figure>
+
+<h2 id="step-5">Step 5: Count the cost honestly</h2>
+<p>Lookahead is not free compute; it is <em>parallel</em> compute traded for <em>sequential</em> steps. Each pass processes roughly <code>1 + W(N&minus;1) + G(N&minus;1)</code> tokens: 41 at W=5, N=5, G=5, and 121 at W=15, N=5, G=15. The bet is that decode at small batch is memory-bandwidth-bound — the weights must stream from memory regardless — so processing 41 tokens costs barely more wall-clock than processing 1, while emitting 2.38 tokens instead of 1 cuts the number of weight-streamings by more than half. The paper reports exactly this regime: up to 1.8&times; faster on MT-Bench with a single GPU, and ~4&times; on code completion with multi-GPU strong scaling, where the extra parallel tokens also give idle GPUs something to do. Flip the regime and the bet loses: at large batch, where the GPU is already compute-saturated, processing 41 tokens to emit 2.38 is a straight loss, and plain batched greedy (or continuous batching) wins.</p>
+<p>Two implementation realities our simulation hides. First, the custom attention mask: lookahead and verification tokens share one forward pass but must not attend to each other, and the KV cache has to be managed so rejected candidate tokens don't pollute it — this is the genuinely fiddly part of a production implementation, and why lookahead support in serving stacks has lagged its paper. Second, sampling: everything here is greedy. The paper's method extends to sampling by keeping the verification exact, but the pool economics change when the model's continuation is a distribution rather than a single argmax path.</p>
+
+<h2 id="which-approach">Which approach should you use?</h2>
+<ul>
+<li><strong>Lookahead decoding</strong> when you serve at batch 1 or small batch, cannot train or host a draft model, and your stack supports the mask/KV plumbing. Zero extra weights, zero training, exact output.</li>
+<li><strong>Draft-model speculative decoding</strong> when you have a good small model for your target and want higher acceptance: a trained draft usually beats pool n-grams on open-ended text, at the cost of hosting and aligning a second model. We built and proved that variant in our <a href="/articles/speculative-decoding-rejection-sampling-from-scratch-measured-tutorial/">speculative decoding tutorial</a>.</li>
+<li><strong>Prompt-lookup / retrieval drafting</strong> when outputs copy from the input — summarisation, code editing, RAG answers. The prompt itself is the pool, and hit rates dwarf anything Jacobi trajectories find.</li>
+<li><strong>Neither</strong> at large batch: if your GPU is compute-bound, spend the FLOPs on more concurrent sequences instead — see <a href="/articles/continuous-batching-iteration-scheduling-from-scratch-measured-tutorial/">continuous batching, measured</a> and <a href="/articles/chunked-prefill-stall-free-batching-from-scratch-measured-tutorial/">chunked prefill</a>.</li>
+</ul>
+
+<h2 id="takeaway">The takeaway</h2>
+<p>Greedy decoding is a fixed-point system, and Jacobi iteration solves it in parallel — but only one guaranteed token per pass, which measured <em>slower</em> than greedy here (330 passes vs 300). Lookahead decoding's insight is that the failed guesses are not waste: along each Jacobi trajectory the model writes valid conditional n-grams, and a pool of those, verified in the same pass that generates more of them, emitted 2.38 tokens per pass in our build with output identical to greedy on every configuration tested. The price is parallel tokens — about 41 processed per pass at the standard operating point — which is nearly free exactly when decode is bandwidth-bound and a pure loss when it isn't. That regime check, not the algorithm, is the decision.</p>
+<p>Sources: Fu et al., "Break the Sequential Dependency of LLM Inference Using Lookahead Decoding" (arXiv:2402.02057, ICML 2024) for the algorithm, parameters, and real-model speedups; Santilli et al. on Jacobi decoding for the fixed-point framing. All other numbers are from the code above, run on Python 3.12.3.</p>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="lookahead-decoding-jacobi-ngram-pool-from-scratch-measured-tutorial"></div><div class="comments" data-comments="lookahead-decoding-jacobi-ngram-pool-from-scratch-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/speculative-decoding-rejection-sampling-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Speculative decoding from scratch: draft, verify, and prove the output distribution never changes</h3><div class="meta">December 29, 2026 · 10 min read</div></a><a class="rel-card" href="/articles/continuous-batching-iteration-scheduling-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Your GPU finishes early and waits: build continuous batching from scratch — static vs iteration-level scheduling, measured</h3><div class="meta">December 16, 2026 · 11 min read</div></a><a class="rel-card" href="/articles/chunked-prefill-stall-free-batching-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Chunked prefill from scratch, measured: stop one long prompt from freezing every stream</h3><div class="meta">December 30, 2026 · 9 min read</div></a><a class="rel-card" href="/articles/flash-attention-online-softmax-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>FlashAttention is not an approximation: build online-softmax tiling from scratch and prove it exact</h3><div class="meta">December 14, 2026 · 14 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>What is lookahead decoding?</h3><p>A parallel decoding algorithm (Fu et al., ICML 2024) that needs no draft model. The target model guesses future tokens in parallel via Jacobi iteration, caches the resulting n-grams in a pool, and verifies pool candidates in the same forward pass, accepting the longest run the model confirms. Output is exact: identical to greedy decoding.</p><h3>Why is plain Jacobi iteration not faster than greedy decoding?</h3><p>Jacobi iteration guarantees only one additional correct token per parallel pass — the correct prefix grows as a wavefront. In our from-scratch build, block Jacobi needed 330 passes for 300 tokens versus greedy's 300. Lookahead decoding wins by harvesting the off-wavefront guesses as n-grams instead of discarding them.</p><h3>What do W, N and G mean in lookahead decoding?</h3><p>W is the lookahead window size (future positions guessed in parallel), N is the n-gram size (candidate length, capping accepted tokens per pass at N-1), and G is how many pool candidates are verified per step. Each pass processes roughly 1 + W(N-1) + G(N-1) tokens.</p><h3>When does lookahead decoding stop helping?</h3><p>When serving is compute-bound rather than memory-bandwidth-bound — typically at large batch sizes. It trades extra parallel tokens per pass for fewer sequential passes, which is nearly free at batch 1 and a straight loss when the GPU is already saturated.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="https://arxiv.org/abs/2205.14135" rel="nofollow">Dao et al., FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness (NeurIPS 2022)</a></li><li><a href="https://docs.pytorch.org/docs/2.5/generated/torch.nn.functional.scaled_dot_product_attention.html" rel="nofollow">PyTorch documentation — scaled_dot_product_attention and backend selection</a></li></ul></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
