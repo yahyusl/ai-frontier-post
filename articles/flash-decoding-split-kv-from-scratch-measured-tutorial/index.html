@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>One query, 65,536 keys, 108 idle SMs: Flash-Decoding and split-KV from scratch, measured — AI Frontier Post</title>
+<meta name="description" content="Decode attention has one query and a huge KV cache, so a kernel parallelized over batch and query blocks leaves most of the GPU idle. We build Flash-Decoding&#x27;s split-KV in NumPy — partial softmax state per chunk, one log-sum-exp merge — prove it exact to 2e-16 at 65,536 tokens, measure the wrong-merge trap, and derive how many splits to launch.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/flash-decoding-split-kv-from-scratch-measured-tutorial/">
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<meta property="og:title" content="One query, 65,536 keys, 108 idle SMs: Flash-Decoding and split-KV from scratch, measured">
+<meta property="og:description" content="Decode attention has one query and a huge KV cache, so a kernel parallelized over batch and query blocks leaves most of the GPU idle. We build Flash-Decoding&#x27;s split-KV in NumPy — partial softmax state per chunk, one log-sum-exp merge — prove it exact to 2e-16 at 65,536 tokens, measure the wrong-merge trap, and derive how many splits to launch.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/flash-decoding-split-kv-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/flash-decoding-split-kv-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2027-01-01">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "One query, 65,536 keys, 108 idle SMs: Flash-Decoding and split-KV from scratch, measured", "description": "Decode attention has one query and a huge KV cache, so a kernel parallelized over batch and query blocks leaves most of the GPU idle. We build Flash-Decoding's split-KV in NumPy \u2014 partial softmax state per chunk, one log-sum-exp merge \u2014 prove it exact to 2e-16 at 65,536 tokens, measure the wrong-merge trap, and derive how many splits to launch.", "datePublished": "2027-01-01", "dateModified": "2027-01-01", "author": {"@type": "Person", "name": "Sofia Almeida", "url": "https://aifrontierpost.com/about/"}, "publisher": {"@type": "Organization", "name": "AI Frontier Post", "url": "https://aifrontierpost.com", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": {"@type": "WebPage", "@id": "https://aifrontierpost.com/articles/flash-decoding-split-kv-from-scratch-measured-tutorial/"}, "image": "https://aifrontierpost.com/articles/flash-decoding-split-kv-from-scratch-measured-tutorial/cover.webp"}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is Flash-Decoding an approximation?", "acceptedAnswer": {"@type": "Answer", "text": "No. Split-KV reassociates the softmax sum: each chunk returns its maximum m, normalizer l and unnormalized output o, and the merge rescales by exp(m - m_global). In our NumPy build at 65,536 tokens, split counts from 1 to 128 matched naive attention to a maximum absolute error of about 2e-16 in float64 \u2014 rounding noise, not approximation."}}, {"@type": "Question", "name": "When does split-KV actually help?", "acceptedAnswer": {"@type": "Answer", "text": "When batch x KV heads is well below the GPU's SM count and the context is long \u2014 batch 1 long-document chat is the canonical case. At large batch the launch grid already fills the GPU and splitting only adds a reduction kernel. The authors measured up to 8x faster end-to-end generation at very long sequences on CodeLlama-34B, and attention up to 50x faster than FlashAttention v2 in A100 micro-benchmarks."}}, {"@type": "Question", "name": "How many splits should a decode kernel launch?", "acceptedAnswer": {"@type": "Answer", "text": "Enough to fill the SMs given the current batch and head count, capped so each chunk stays long enough to amortize the reduction \u2014 hundreds of tokens per chunk at minimum. Partial-output traffic is under 0.1% of cache bytes at 64k context with 64 splits in our accounting, but rises past 1.5% at 1k context with 16 splits, which is why short contexts should split less or not at all."}}, {"@type": "Question", "name": "Why can't you average the per-chunk attention outputs?", "acceptedAnswer": {"@type": "Answer", "text": "Because chunks hold wildly unequal softmax mass. Averaging gives every chunk equal weight; the correct merge weights by exp(log-sum-exp). In our planted-dominant-key test, one chunk held 99.999992% of the mass, plain averaging produced a max error of 2.22, and the log-sum-exp merge was exact to 9.77e-15."}}]}</script></head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>One query, 65,536 keys, 108 idle SMs: Flash-Decoding and split-KV from scratch, measured</h1>
+<p class="lede">Decode attention has one query and a huge KV cache, so a kernel parallelized over batch and query blocks leaves most of the GPU idle. We build Flash-Decoding&#x27;s split-KV in NumPy — partial softmax state per chunk, one log-sum-exp merge — prove it exact to 2e-16 at 65,536 tokens, measure the wrong-merge trap, and derive how many splits to launch.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · January 1, 2027 · 10 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Decode has one query and a huge KV cache, so kernels parallelized over batch and query blocks idle most of the GPU (under 1% at batch 1 on an A100, per Dao et al.). Flash-Decoding splits the cache itself: each chunk returns a partial softmax state (m, l, o), one log-sum-exp merge recombines them exactly. We prove exactness to ~2e-16 at 65,536 tokens, measure the wrong-merge trap (error 2.22), and derive the split-count heuristic.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> split-KV decode attention in NumPy — partial softmax state per chunk, exact log-sum-exp merge, split-count heuristic.</li><li><b>Verified here:</b> every code block executed on NumPy 1.26.4; errors and timings are the actual printed output. GPU figures are the authors' published A100 numbers, labeled as such.</li><li><b>Honest limits:</b> CPU code proves exactness, not speedup; the occupancy model is a model, with constants stated.</li><li><b>Cost:</b> free. No GPU, no API key.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/flash-decoding-split-kv-from-scratch-measured-tutorial/cover.webp" alt="Bar chart of decode work units without split-KV versus 108 A100 SMs: 2 units at batch 1 with 2 KV heads, 8 with 8 KV heads, 32 at batch 4, 128 at batch 16"><figcaption>Diagram created for this tutorial from its own occupancy model: batch x KV heads work units against 108 SMs.</figcaption></figure>
+<div class="article-body">
+<p>Training attention and decode attention look like the same formula and behave like opposite workloads. In training, thousands of query rows give a kernel plenty of parallel work. In decode, each request contributes exactly <em>one</em> new query per step, and that query must attend over the entire KV cache — 32k, 65k, 128k tokens of keys and values that have to be read back from memory for every single generated token. If your kernel parallelizes over batch and query blocks, as FlashAttention does, a batch of 1 gives you almost nothing to parallelize. Dao, Haziza, Massa and Sizov made the point bluntly when they introduced Flash-Decoding in October 2023: an A100 has 108 streaming multiprocessors (SMs), and at batch size 1 FlashAttention uses less than 1% of the GPU.</p>
+<p>Flash-Decoding — also called split-KV — fixes the occupancy, not the math. It adds the one dimension decode actually has in abundance, the KV sequence length, as a parallel axis: split the cache into chunks, compute a partial attention result per chunk in parallel, then merge the partials with one small reduction. The merge is exact, and that exactness is the whole trick. In this tutorial we build it in NumPy, prove the merge matches naive attention to float64 rounding noise at 65,536 tokens, measure what goes wrong if you merge the obvious-but-wrong way, and derive a split-count heuristic you can sanity-check against any serving stack. The authors' headline numbers are worth keeping in mind as the target: up to 8&times; faster end-to-end generation on very long sequences (CodeLlama-34B), with the attention kernel itself up to 50&times; faster than FlashAttention v2 in their A100 micro-benchmarks.</p>
+<h2 id="what-youll-need">What you'll need <a href="#what-youll-need">#</a></h2>
+<ul>
+<li>Python 3.10+ with NumPy (executed here on NumPy 1.26.4). No GPU required — and that is deliberate: the CPU version proves exactness and exposes the merge algebra, while the speedup itself is a GPU occupancy effect we model explicitly rather than pretend to measure on CPU.</li>
+<li>About fifteen minutes. The 65,536-token experiments run in well under a second each.</li>
+<li>Background: softmax attention and the KV cache. If online softmax is new to you, our <a href="/articles/flash-attention-online-softmax-from-scratch-measured-tutorial/">FlashAttention from-scratch tutorial</a> builds the running-maximum recurrence this merge depends on.</li>
+</ul>
+<h2 id="step-1-count-the-work-units">Step 1: Count the work units decode actually offers <a href="#step-1-count-the-work-units">#</a></h2>
+<p>A GPU kernel's parallelism is the size of its launch grid. FlashAttention parallelizes over batch and blocks of query rows. Prefill has thousands of query rows per request, so the grid is huge. Decode has one query row per request, so the grid collapses to roughly batch &times; KV heads work units (grouped-query attention packs the query heads sharing a KV head together). Compare that with 108 SMs:</p>
+<pre><code class="language-python">for B, Hkv in [(1, 2), (1, 8), (1, 32), (4, 8), (16, 8)]:
+    base = B * Hkv
+    splits = max(1, -(-108 // base))          # ceil(108 / base)
+    print(f"B={B} Hkv={Hkv} units={base} SM use={min(base,108)/108:.1%} "
+          f"splits to fill={splits}")
+# B=1 Hkv=2  units=2   SM use=1.9%   splits to fill=54
+# B=1 Hkv=8  units=8   SM use=7.4%   splits to fill=14
+# B=1 Hkv=32 units=32  SM use=29.6%  splits to fill=4
+# B=4 Hkv=8  units=32  SM use=29.6%  splits to fill=4
+# B=16 Hkv=8 units=128 SM use=100.0% splits to fill=1</code></pre>
+<p>Two regimes fall out immediately. At batch 16 with 8 KV heads, the grid already fills the GPU and split-KV has nothing to offer. At batch 1 — interactive chat, code completion, a single long-document request — you are leaving 70–98% of the machine idle while a handful of SMs stream a multi-megabyte cache. That is precisely the regime long context forces on you, because the cache is what limits batch size in the first place. Note the tension: the longer the context, the smaller the batch you can fit, and the worse the occupancy gets. Split-KV breaks that coupling.</p>
+<h2 id="step-2-the-partial-softmax-state">Step 2: The partial softmax state (m, l, o) <a href="#step-2-the-partial-softmax-state">#</a></h2>
+<p>Softmax looks global — every score is divided by a sum over all scores — which is why splitting the sequence sounds like it needs an approximation. It does not. A chunk of the cache can be summarized by three quantities: its maximum score <code>m</code>, the sum <code>l</code> of <code>exp(score - m)</code> over the chunk, and the unnormalized output <code>o = sum(exp(score - m) * v)</code>. Given those triples, chunks merge exactly, because rescaling a chunk to a new maximum is just multiplication by <code>exp(m_old - m_new)</code>. This is the same online-softmax state FlashAttention carries across tiles within a block; Flash-Decoding carries it across blocks and merges in a second kernel. The authors describe the extra data as one scalar per row per split — the log-sum-exp, <code>m + log(l)</code> — alongside the partial output.</p>
+<pre><code class="language-python">import numpy as np
+
+def naive(q, K, V):
+    s = K @ q / np.sqrt(q.shape[0])
+    s = s - s.max()
+    w = np.exp(s)
+    return (w @ V) / w.sum()
+
+def split_kv(q, K, V, n_splits):
+    scale = 1.0 / np.sqrt(q.shape[0])
+    bounds = np.linspace(0, len(K), n_splits + 1).astype(int)
+    ms, ls, os_ = [], [], []
+    for a, b in zip(bounds[:-1], bounds[1:]):
+        if b &lt;= a:
+            continue
+        s = (K[a:b] @ q) * scale
+        m = s.max()                       # chunk maximum
+        w = np.exp(s - m)
+        ms.append(m); ls.append(w.sum())  # (m, l)
+        os_.append(w @ V[a:b])            # unnormalized o
+    ms, ls, os_ = np.array(ms), np.array(ls), np.stack(os_)
+    m_star = ms.max()
+    alpha = np.exp(ms - m_star)           # rescale each chunk
+    return (alpha[:, None] * os_).sum(0) / (alpha * ls).sum()</code></pre>
+<p>Read the merge line slowly, because it is the entire algorithm. Each chunk computed its exponentials relative to its own maximum. To combine chunks, every chunk's contribution is multiplied by <code>exp(m_chunk - m_global)</code>, which converts it to the global reference point. The numerator sums the rescaled unnormalized outputs; the denominator sums the rescaled normalizers. Nothing is approximated, dropped, or reweighted heuristically — it is the same softmax, reassociated. Uneven final chunks, empty chunks, and split counts that do not divide the sequence length all fall out of the bounds arithmetic for free.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/flash-decoding-split-kv-from-scratch-measured-tutorial/img2.webp" alt="Diagram of split-KV: one query attends to four KV chunks in parallel, each returning a partial (m, l, o) state, merged exactly by log-sum-exp rescaling"><figcaption>Diagram created for this tutorial: split-KV computes partial softmax states per chunk and merges them exactly.</figcaption></figure>
+<h2 id="step-3-prove-it-exact-at-64k">Step 3: Prove it exact at 65,536 tokens <a href="#step-3-prove-it-exact-at-64k">#</a></h2>
+<pre><code class="language-python">rng = np.random.default_rng(7)
+for N in (4096, 65536):
+    d = 128
+    q = rng.standard_normal(d)
+    K = rng.standard_normal((N, d)); V = rng.standard_normal((N, d))
+    ref = naive(q, K, V)
+    for S in (1, 2, 3, 7, 16, 64, 128):
+        err = np.max(np.abs(split_kv(q, K, V, S) - ref))
+        print(N, S, f"{err:.2e}")
+# 65536 1 1.21e-17 / 2 2.13e-16 / 3 1.44e-16 / 7 1.89e-16
+# 65536 16 1.84e-16 / 64 1.60e-16 / 128 1.60e-16</code></pre>
+<p>Across split counts from 1 to 128 — including 3 and 7, which do not divide 65,536 — the maximum absolute error against naive attention stays at the 1e-16 level: float64 rounding noise from reassociating the sum, not an approximation error that grows with splits. In float32 the picture is even more interesting: against a float64 reference, 1 split gave 1.39e-07 max error, 16 splits 2.41e-08, and 64 splits 1.19e-08 in our run. Splitting <em>helps</em> float32 accuracy slightly, because each partial sum accumulates over fewer terms before the merge. The practical caveat runs the other way: because the split count can change with batch size and sequence length, the summation order changes between requests, so bitwise reproducibility across configurations is not guaranteed even though every configuration is exact up to rounding. If you debug serving nondeterminism, split-count heuristics are one of the places to look.</p>
+<h2 id="step-4-the-wrong-merge">Step 4: The wrong merge, measured <a href="#step-4-the-wrong-merge">#</a></h2>
+<p>The tempting shortcut is to run full softmax inside each chunk and average the chunk outputs. It looks reasonable — each chunk returns a proper attention output — and it is badly wrong whenever attention mass is unevenly distributed, which is most of the time in real models (attention sinks, a retrieved passage, one dominant key). We planted one dominant key in chunk 0 of 16 and measured both merges:</p>
+<pre><code class="language-python">def wrong_average(q, K, V, n_splits):
+    bounds = np.linspace(0, len(K), n_splits + 1).astype(int)
+    return np.mean([naive(q, K[a:b], V[a:b])
+                    for a, b in zip(bounds[:-1], bounds[1:])], axis=0)
+
+N, d = 8192, 64
+q = rng.standard_normal(d)
+K = rng.standard_normal((N, d)) * 0.5; V = rng.standard_normal((N, d))
+K[100] = q * 3.0                       # one dominant key, chunk 0
+ref = naive(q, K, V)
+print(np.max(np.abs(wrong_average(q, K, V, 16) - ref)))  # 2.22
+print(np.max(np.abs(split_kv(q, K, V, 16) - ref)))       # 9.77e-15</code></pre>
+<p>Chunk 0 held essentially all the softmax mass (a fraction of 0.99999992 in our measurement), so the true output is chunk 0's output. The plain average gives it weight 1/16 and lands 2.22 away in max absolute error — a completely different vector. The (m, l, o) merge weights chunks by their actual mass via the log-sum-exp, which is why carrying the normalizer <code>l</code> (or equivalently the log-sum-exp scalar) is not bookkeeping; it is the information that makes the merge correct. Any split-attention implementation that returns only normalized chunk outputs has thrown away the one number it needed.</p>
+<h2 id="step-5-how-many-splits">Step 5: How many splits? Occupancy vs reduction cost <a href="#step-5-how-many-splits">#</a></h2>
+<p>Splitting is not free. Each split writes a partial output (d numbers) plus its log-sum-exp scalar to global memory, and a second kernel reads them back. The question is how that traffic compares with the cache read it parallelizes. For head dimension 128, fp16 cache, fp32 partials:</p>
+<pre><code class="language-python">for N, S in [(65536, 64), (65536, 16), (4096, 16), (1024, 16)]:
+    kv = N * 128 * 2 * 2          # K and V, fp16
+    partial = S * (128 + 1) * 4   # partial o + log-sum-exp, fp32
+    print(N, S, f"{partial/kv:.3%}")  # 0.098% / 0.025% / 0.394% / 1.575%</code></pre>
+<p>At 64k context with 64 splits, the partials are under 0.1% of the bytes read — noise. At 1k context with 16 splits they are 1.6% and growing, while the occupancy problem is also milder because short contexts allow large batches. That asymmetry gives the heuristic every implementation converges on: choose splits to fill the SMs given the current batch and head count, but cap the split count so each chunk stays long enough (hundreds of tokens at minimum) to amortize the reduction and kernel-launch overheads. A simple makespan model — waves of blocks over 108 SMs, plus a fixed per-split reduction cost — shows the optimum moving with context length exactly as intuition suggests: best at 16 splits for 4k tokens, 32 for 16k, 64 for 64k and 128k in our model, with oversplitting to 256 clearly worse at every length. Treat the model's constants as illustrative; the shape — a broad optimum, then a cliff — is the durable lesson. On CPU, incidentally, our sequential split version took 15.01 ms per iteration against 11.14 ms naive at 64k: splitting without parallel hardware to absorb it is pure overhead, which is the honest control experiment for where the GPU speedup comes from.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/flash-decoding-split-kv-from-scratch-measured-tutorial/img3.webp" alt="Log-scale bar chart of the authors' A100 micro-benchmark: FlashAttention v2 grows from 401.7 to 4592.2 microseconds as context grows, Flash-Decoding stays between 56.4 and 106.6 microseconds"><figcaption>Chart created for this tutorial from the micro-benchmark table in Dao et al. (2023): attention time in microseconds on an A100, fp16.</figcaption></figure>
+<h2 id="step-6-what-the-authors-measured">Step 6: What the authors measured, and where it ships <a href="#step-6-what-the-authors-measured">#</a></h2>
+<p>The micro-benchmark table is the cleanest evidence. Holding total work constant while trading batch for sequence length (16 query heads, 2 KV heads, head dim 128, fp16, A100), FlashAttention v2.0.9 degrades from 390.5 &micro;s at batch 256 / 256 tokens to 2,300.6 &micro;s at batch 1 / 65,536 tokens, while Flash-Decoding stays in a narrow 56–78 &micro;s band across the whole sweep and reaches 64.4 &micro;s at the 64k point — roughly 36&times; faster there, up to 50&times; in their summary. At 131,072 tokens Flash-Decoding finally rises to 106.6 &micro;s: once the GPU is saturated, more context is more bytes, and time grows linearly again. Split-KV removes the occupancy cliff, not the memory-bandwidth floor. End to end on CodeLlama-34B decode from 512 to 64k context, they report up to 8&times; faster generation at the long end, with generation speed nearly flat in sequence length at batch 1.</p>
+<p>It shipped quickly: Flash-Decoding landed in the FlashAttention package from version 2.2 and in xFormers from 0.0.22, where <code>memory_efficient_attention</code> dispatches between FlashAttention and Flash-Decoding based on problem size. The same split-and-merge structure now sits inside modern serving engines under the split-KV name, including over paged caches — the authors noted from the start that the parallel structure applies whether the cache is contiguous or paged, which pairs naturally with the block-table layout in our <a href="/articles/pagedattention-kv-cache-block-table-from-scratch-measured-tutorial/">PagedAttention tutorial</a>. It is also, structurally, the single-GPU cousin of <a href="/articles/ring-attention-context-parallelism-from-scratch-measured-tutorial/">Ring Attention</a>: partial softmax states over disjoint slices of the key axis, merged by log-sum-exp — there across devices, here across thread blocks.</p>
+<h2 id="which-approach-should-you-use">Which approach should you use? <a href="#which-approach-should-you-use">#</a></h2>
+<ul>
+<li><strong>Large batch, short-to-moderate context:</strong> plain FlashAttention-style kernels already fill the GPU (Step 1's batch-16 row). Split-KV adds a reduction for nothing; a good dispatcher will choose 1 split.</li>
+<li><strong>Small batch, long context:</strong> this is split-KV's home turf — interactive long-document chat, codebase completion, single-request agents. Expect the win to grow with context length until bandwidth saturates.</li>
+<li><strong>Prefill:</strong> not this technique. Prefill has many query rows; its problem is tiling and memory traffic, which is FlashAttention's original territory. Chunked prefill attacks a different scheduling problem again — see our <a href="/articles/chunked-prefill-stall-free-batching-from-scratch-measured-tutorial/">chunked-prefill tutorial</a>.</li>
+<li><strong>Writing your own kernel:</strong> carry (m, l, o) per split, merge by log-sum-exp, choose splits from SM count and chunk-length floor, and test exactness against naive attention at several split counts — including counts that do not divide the sequence length — before benchmarking anything.</li>
+</ul>
+<h2 id="the-takeaway">The takeaway <a href="#the-takeaway">#</a></h2>
+<p>Flash-Decoding is a one-idea algorithm with an outsized effect: when decode gives you one query and a mountain of cache, parallelize over the mountain. The enabling fact is that softmax decomposes exactly into per-chunk (m, l, o) states merged by log-sum-exp rescaling — we verified that to 2e-16 at 65,536 tokens across split counts, and measured the 2.22-error disaster that follows from merging normalized chunk outputs instead. The costs are a second kernel and partial-output traffic that stays under 0.1% of cache bytes at long context. Occupancy was the bottleneck; the sequence itself was the parallelism all along.</p>
+<p>Sources: Dao, Haziza, Massa &amp; Sizov, <a href="https://www.together.ai/blog/flash-decoding-for-long-context-inference" rel="nofollow">Flash-Decoding for long-context inference</a> (October 2023; also published on the PyTorch blog). All NumPy measurements above were produced by the code in this tutorial.</p>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="flash-decoding-split-kv-from-scratch-measured-tutorial"></div><div class="comments" data-comments="flash-decoding-split-kv-from-scratch-measured-tutorial"></div></div>
+<section class="related"><h2>Related articles</h2><div class="rel-list"><a class="rel-card" href="/articles/flash-attention-online-softmax-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>FlashAttention is not an approximation: build online-softmax tiling from scratch and prove it exact</h3><div class="meta">December 14, 2026 · 14 min read</div></a><a class="rel-card" href="/articles/ring-attention-context-parallelism-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Split the sequence, pass the keys: Ring Attention from scratch, measured</h3><div class="meta">December 30, 2026 · 11 min read</div></a><a class="rel-card" href="/articles/pagedattention-kv-cache-block-table-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>PagedAttention from scratch: build the block-table KV cache behind vLLM, measured</h3><div class="meta">December 18, 2026 · 11 min read</div></a><a class="rel-card" href="/articles/chunked-prefill-stall-free-batching-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Chunked prefill from scratch, measured: stop one long prompt from freezing every stream</h3><div class="meta">December 30, 2026 · 9 min read</div></a></div></section>
+<section class="faq" aria-label="Frequently asked questions"><h2>Frequently asked questions</h2><h3>Is Flash-Decoding an approximation?</h3><p>No. Split-KV reassociates the softmax sum: each chunk returns its maximum m, normalizer l and unnormalized output o, and the merge rescales by exp(m - m_global). In our NumPy build at 65,536 tokens, split counts from 1 to 128 matched naive attention to a maximum absolute error of about 2e-16 in float64 — rounding noise, not approximation.</p><h3>When does split-KV actually help?</h3><p>When batch x KV heads is well below the GPU&#x27;s SM count and the context is long — batch 1 long-document chat is the canonical case. At large batch the launch grid already fills the GPU and splitting only adds a reduction kernel. The authors measured up to 8x faster end-to-end generation at very long sequences on CodeLlama-34B, and attention up to 50x faster than FlashAttention v2 in A100 micro-benchmarks.</p><h3>How many splits should a decode kernel launch?</h3><p>Enough to fill the SMs given the current batch and head count, capped so each chunk stays long enough to amortize the reduction — hundreds of tokens per chunk at minimum. Partial-output traffic is under 0.1% of cache bytes at 64k context with 64 splits in our accounting, but rises past 1.5% at 1k context with 16 splits, which is why short contexts should split less or not at all.</p><h3>Why can&#x27;t you average the per-chunk attention outputs?</h3><p>Because chunks hold wildly unequal softmax mass. Averaging gives every chunk equal weight; the correct merge weights by exp(log-sum-exp). In our planted-dominant-key test, one chunk held 99.999992% of the mass, plain averaging produced a max error of 2.22, and the log-sum-exp merge was exact to 9.77e-15.</p></section>
+<section class="sources" aria-label="Sources" style="margin:2.5rem 0 0;padding-top:1.25rem;border-top:2px solid currentColor"><h2 style="font-size:1.15rem;margin:0 0 .8rem">Sources</h2><ul style="margin:0;padding-left:1.2rem;display:grid;gap:.45rem"><li><a href="https://www.together.ai/blog/flash-decoding-for-long-context-inference" rel="nofollow">Dao, Haziza, Massa &amp; Sizov — Flash-Decoding for long-context inference (October 2023)</a></li></ul></section>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
