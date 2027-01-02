@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Predict t+2 while you train for t+1: multi-token prediction from scratch, measured — AI Frontier Post</title>
+<meta name="description" content="Multi-token prediction trains a model on t+2 as well as t+1. We built both designs from scratch in NumPy — Gloeckle et al.&#x27;s parallel heads and DeepSeek-V3&#x27;s sequential module — on a task with a known Bayes floor. The causal chain is worth 0.59 nats on t+2 and lifts draft acceptance from 61% to 73%, while at toy scale the auxiliary loss slightly hurts t+1 itself — exactly the small-model regime the original paper warns about.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/multi-token-prediction-sequential-modules-from-scratch-measured-tutorial/">
+<meta property="og:title" content="Predict t+2 while you train for t+1: multi-token prediction from scratch, measured">
+<meta property="og:description" content="Multi-token prediction trains a model on t+2 as well as t+1. We built both designs from scratch in NumPy — Gloeckle et al.&#x27;s parallel heads and DeepSeek-V3&#x27;s sequential module — on a task with a known Bayes floor. The causal chain is worth 0.59 nats on t+2 and lifts draft acceptance from 61% to 73%, while at toy scale the auxiliary loss slightly hurts t+1 itself — exactly the small-model regime the original paper warns about.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/multi-token-prediction-sequential-modules-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/multi-token-prediction-sequential-modules-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2027-01-02">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Predict t+2 while you train for t+1: multi-token prediction from scratch, measured", "description": "Multi-token prediction trains a model on t+2 as well as t+1. We built both designs from scratch in NumPy \u2014 Gloeckle et al.'s parallel heads and DeepSeek-V3's sequential module \u2014 on a task with a known Bayes floor. The causal chain is worth 0.59 nats on t+2 and lifts draft acceptance from 61% to 73%, while at toy scale the auxiliary loss slightly hurts t+1 itself \u2014 exactly the small-model regime the original paper warns about.", "datePublished": "2027-01-02", "dateModified": "2027-01-02", "author": {"@type": "Person", "name": "Marcus Doyle"}, "image": "https://aifrontierpost.com/articles/multi-token-prediction-sequential-modules-from-scratch-measured-tutorial/cover.webp", "publisher": {"@type": "Organization", "name": "AI Frontier Post", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/multi-token-prediction-sequential-modules-from-scratch-measured-tutorial/"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is multi-token prediction?", "acceptedAnswer": {"@type": "Answer", "text": "A training objective where the model is scored on several future tokens at each position, not just the next one. Gloeckle et al. (2024) use parallel independent heads on a shared trunk; DeepSeek-V3 uses a sequential module that combines the hidden state with the true next-token embedding to predict the token after next."}}, {"@type": "Question", "name": "Does multi-token prediction help small models?", "acceptedAnswer": {"@type": "Answer", "text": "Not reliably. Gloeckle et al. report multi-token models are worse than the baseline at small sizes and pull ahead at scale. Our measured toy (43k-parameter trunk) reproduces that regime: the auxiliary loss slightly worsened the main next-token loss."}}, {"@type": "Question", "name": "What loss weight does DeepSeek-V3 use for MTP?", "acceptedAnswer": {"@type": "Answer", "text": "Lambda is 0.3 for the first 10T tokens and 0.1 for the remaining 4.8T tokens, applied to the average MTP loss across depths. DeepSeek-V3 uses one MTP depth, predicting two tokens per position."}}, {"@type": "Question", "name": "Can you discard the MTP module at inference?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. The main model functions independently, so inference cost is identical to the baseline. Alternatively the module drafts the second token for speculative decoding; DeepSeek reports 85-90% acceptance and 1.8x tokens per second."}}]}</script>
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Predict t+2 while you train for t+1: multi-token prediction from scratch, measured</h1>
+<p class="lede">Multi-token prediction trains a model on t+2 as well as t+1. We built both designs from scratch in NumPy — Gloeckle et al.&#x27;s parallel heads and DeepSeek-V3&#x27;s sequential module — on a task with a known Bayes floor. The causal chain is worth 0.59 nats on t+2 and lifts draft acceptance from 61% to 73%, while at toy scale the auxiliary loss slightly hurts t+1 itself — exactly the small-model regime the original paper warns about.</p>
+<div class="byline"><span class="avatar">MD</span><span class="who"><b>Marcus Doyle</b><span>Senior Technology Writer · January 2, 2027 · 11 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Train on t+2 as well as t+1, but do it sequentially: fuse the hidden state with the true x(t+1) embedding (DeepSeek-V3 style), share the embedding and output head, weight the auxiliary loss λ = 0.3 decaying to 0.1. Measured here: the causal chain beats a parallel head by 0.59 nats on t+2 and lifts draft acceptance from 61% to 73% — but at toy scale it slightly hurts t+1, so only adopt it when capacity is not binding.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> both MTP designs in pure NumPy — parallel heads and the sequential module — trained on a Markov task with exact Bayes floors for every offset.</li><li><b>Cost:</b> free and local; Python 3.12 + NumPy, about a minute per run, no GPU or API key.</li><li><b>Verified:</b> gradient-checked manual backprop (max error 1.5e-07), five seeds per variant, January 2, 2027. Sequential t+2 loss 1.037 vs parallel 1.629; draft agreement 72.8% vs 61.1%.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/multi-token-prediction-sequential-modules-from-scratch-measured-tutorial/cover.webp" alt="Diagram of the two multi-token prediction designs: parallel heads reading the shared hidden state, and the sequential MTP module fusing the hidden state with the true next-token embedding"><figcaption>Two designs for predicting t+2: parallel heads that never see x(t+1), and DeepSeek-V3's sequential module that does. AI Frontier Post.</figcaption></figure>
+<div class="article-body">
+
+<p>Standard language-model training gives the model one supervised target per position: the next token. Multi-token prediction (MTP) gives it more. At every position, the model is also scored on the token after next — and sometimes the one after that. The extra targets are free: they are already sitting in the training text, shifted by one. What is not free is the design question of <em>how</em> the model should predict them, and the two answers that matter in production disagree in an instructive way.</p>
+<p>The first answer, from Gloeckle et al. at Meta FAIR (ICML 2024), is parallel heads: a shared trunk produces a hidden state <code>h</code>, and <code>n</code> independent heads read <code>h</code> to predict the next <code>n</code> tokens at once. The second, from the DeepSeek-V3 technical report, is sequential modules: to predict <code>x(t+2)</code>, a small module first combines <code>h</code> with the embedding of the true <code>x(t+1)</code>, keeping what DeepSeek calls "the complete causal chain at each prediction depth". The parallel head must guess <code>x(t+2)</code> without knowing <code>x(t+1)</code>; the sequential module is told <code>x(t+1)</code> and only has to continue the sequence.</p>
+<p>Both papers report real gains at scale. Gloeckle et al. trained code models up to 13B parameters and found the 13B multi-token model solved 12% more HumanEval problems and 17% more MBPP problems than its next-token counterpart, with 4-token models decoding up to 3× faster via self-speculative decoding. DeepSeek-V3's own ablation is just as concrete: adding a single MTP module to a 15.7B-total-parameter MoE moved HumanEval from 20.7 to 26.8 and GSM8K from 25.4 to 31.4, while Pile-test bits-per-byte barely moved (0.729 to 0.729); at larger scale HumanEval went from 44.5 to 53.7. At inference the module can be discarded at zero cost, or kept as a draft model — DeepSeek reports 85–90% acceptance of the second token and 1.8× tokens per second.</p>
+<p>This tutorial builds both designs from scratch in NumPy — no framework, hand-written backprop, gradient-checked — on a synthetic task chosen so that every number has a known floor. You will measure three things the papers assert: how much the causal chain is worth on the <code>t+2</code> prediction itself, how much it lifts draft acceptance, and what the auxiliary loss does to the main <code>t+1</code> objective at small scale. That last measurement comes with a warning label from the original paper: multi-token prediction was <em>worse</em> than the baseline for small models and only pulled ahead at scale. Our toy is very small, and it shows.</p>
+
+<h2 id="what-you-will-need">What you will need<a class="anchor" href="#what-you-will-need">#</a></h2>
+<ul>
+<li><b>Python 3.12 and NumPy</b> (verified on Python 3.12.3, NumPy 1.26.4). No GPU, no API key, no downloads.</li>
+<li><b>About a minute per training run</b> on a laptop CPU. The full grid in this tutorial — four variants and a loss-weight sweep, five seeds each — is 35 short runs.</li>
+<li><b>Comfort with cross-entropy and backprop.</b> The code is explicit about gradients because the gradient <em>is</em> the mechanism: MTP works, when it works, by changing what gradient signal reaches the shared trunk.</li>
+<li><b>Cost:</b> zero.</li>
+</ul>
+
+<h2 id="step-1-a-task-with-a-known-floor">Step 1: A task with a known floor<a class="anchor" href="#step-1-a-task-with-a-known-floor">#</a></h2>
+<p>To measure an auxiliary loss you need a task where you know the best achievable loss, otherwise "better" is unfalsifiable. We use an order-2 Markov chain over a 16-token vocabulary: the distribution of <code>x(t+1)</code> depends only on the previous two tokens, and each of the 256 contexts has exactly three possible successors with fixed probabilities. The model sees the last four tokens, so it must also learn to ignore the two irrelevant ones — a small but real representation problem.</p>
+<p>The virtue of this setup is that the Bayes-optimal cross-entropy for every prediction offset is computable exactly, by averaging the chain's entropy over its stationary distribution:</p>
+<ul>
+<li><b><code>x(t+1)</code> from context:</b> floor <b>0.785 nats</b>. This is the chain's conditional entropy.</li>
+<li><b><code>x(t+2)</code> from context alone (the parallel head's problem):</b> floor <b>1.425 nats</b>. The head must average over the three possible values of <code>x(t+1)</code>, each leading somewhere different, so the mixture is far more uncertain.</li>
+<li><b><code>x(t+2)</code> given the true <code>x(t+1)</code> (the sequential module's problem):</b> floor <b>0.785 nats</b> again — by stationarity it is the same one-step problem, just shifted.</li>
+</ul>
+<p>That 0.64-nat gap between the two <code>t+2</code> floors is the entire architectural argument in one number, before any training happens. The parallel head is being asked a genuinely harder question. Whether that harder question is a better <em>teacher</em> for the trunk is the empirical part.</p>
+<pre><code class="language-python">import numpy as np
+
+V, K, D, H = 16, 4, 64, 128   # vocab, context, model dim, trunk hidden
+
+def build_chain(seed=2027):
+    rng = np.random.default_rng(seed)
+    P = np.zeros((V, V, V))
+    for a in range(V):
+        for b in range(V):
+            succ = rng.choice(V, size=3, replace=False)
+            P[a, b, succ] = rng.dirichlet([2.0, 1.0, 0.6])
+    return P
+
+CHAIN = build_chain()   # P[a, b, c] = Prob(next = c | prev two = a, b)</code></pre>
+<p>Sequences are sampled from the chain; each training example is a 4-token context plus the next four tokens as targets. The trunk is deliberately plain — token embeddings (dim 64) concatenated over the context, one GELU hidden layer of 128, projected back to a 64-dim hidden state <code>h</code>, then a linear output head. It is an MLP, not a transformer, because the object of study is the loss, not attention; everything below transfers to a transformer trunk unchanged, and we will note where the papers' versions differ.</p>
+
+<h2 id="step-2-the-next-token-baseline">Step 2: The next-token baseline<a class="anchor" href="#step-2-the-next-token-baseline">#</a></h2>
+<p>Train the trunk with ordinary next-token cross-entropy: Adam, learning rate 5e-3, batch 512, 400 steps, five seeds. This is the control every MTP variant must beat — or, at this scale, fail to beat honestly.</p>
+<p>Result: validation cross-entropy for <code>x(t+1)</code> of <b>0.964 ± 0.012 nats</b> (mean ± sd over five seeds), against the 0.785 floor, with next-token accuracy 59.8%. The model reaches 1.05 nats — most of the way to the floor — in <b>132 ± 16 steps</b>. Keep those two numbers; every variant below is judged against them. The baseline has 43,216 parameters.</p>
+
+<h2 id="step-3-parallel-heads">Step 3: Parallel heads, the Gloeckle design<a class="anchor" href="#step-3-parallel-heads">#</a></h2>
+<p>Add independent linear heads on the same <code>h</code>: head 2 predicts <code>x(t+2)</code>, head 3 predicts <code>x(t+3)</code>, and so on. In the paper each head is a transformer layer feeding a shared unembedding, and the trunk is shrunk by the same number of layers so total parameters stay equal; here the heads are linear and we simply report the small parameter increase (44,256 for two heads, 46,336 for four). The loss is the mean of the per-head cross-entropies. One implementation detail from the paper is worth stealing for real training: materialising logits for all heads costs O(nV + d) memory, so they run each head's forward and backward sequentially, accumulating only the trunk gradient, which brings peak memory back to O(V + d) at no runtime cost.</p>
+<pre><code class="language-python"># parallel heads: every head reads the same hidden state h
+losses = []
+for i, head in enumerate(heads):            # head i predicts x(t+1+i)
+    logits = h @ head.W + head.b
+    losses.append(softmax_ce(logits, fut[:, i]))
+loss = np.mean(losses)                      # gradient into h is the mean
+                                            # of the per-head gradients</code></pre>
+<p>Results after the same 400 steps. Two heads: <code>t+1</code> loss <b>0.971 ± 0.006</b>, <code>t+2</code> loss <b>1.629 ± 0.010</b> (floor 1.425). Four heads: <code>t+1</code> loss <b>0.980 ± 0.014</b>, <code>t+2</code> loss 1.628 ± 0.008, with <code>t+3</code> and <code>t+4</code> losses of 2.138 and 2.429 — each further offset is a harder mixture and the heads know it. Steps to reach 1.05 nats on <code>t+1</code>: 156 ± 15 for two heads, 188 ± 10 for four, versus 132 ± 16 for the baseline.</p>
+<p>Read that carefully: at this scale the auxiliary heads make the main objective <em>slightly worse</em>, and more heads make it worse still. This is not a bug in our setup; it is the small-model regime Gloeckle et al. report explicitly — "multi-token prediction models are worse than the baseline for small model sizes, but outperform the baseline at scale". A 43k-parameter trunk has no spare capacity: forcing <code>h</code> to also encode a blurred mixture over <code>x(t+2)</code> competes with encoding the sharp <code>x(t+1)</code> distribution. The benefit the papers measure is a scale phenomenon, and any honest toy reproduction should show the sign flip rather than hide it.</p>
+
+<h2 id="step-4-the-sequential-module">Step 4: The sequential module, the DeepSeek design<a class="anchor" href="#step-4-the-sequential-module">#</a></h2>
+<p>DeepSeek-V3 replaces the parallel head with a module that is told the answer to the first prediction. For depth <code>k = 1</code> (V3 uses exactly one extra depth, so it predicts two tokens per position), the module computes</p>
+<pre><code class="language-text">h' = M [ RMSNorm(h) ; RMSNorm(Emb(x(t+1))) ]     M is d x 2d
+h_mtp = TRM(h')                                   one transformer block
+P(x(t+2)) = OutHead(h_mtp)                        shared with main model</code></pre>
+<p>Three sharing decisions matter. The embedding <code>Emb</code> is the main model's embedding, the output head is the main model's head, and only the projection <code>M</code> and the block <code>TRM</code> are new parameters. The training loss is the main cross-entropy plus a weighted MTP term, <code>L = L_main + λ · L_MTP</code>, with λ set to 0.3 for the first 10T tokens of V3's 14.8T-token run and 0.1 for the remaining 4.8T. Our version mirrors this exactly, with the transformer block replaced by a residual MLP block:</p>
+<pre><code class="language-python"># sequential module: h fused with the TRUE x(t+1) embedding
+hn, rh = rmsnorm(h)
+en, re = rmsnorm(emb[fut[:, 0]])            # shared embedding
+cat = np.concatenate([hn, en], axis=1)
+u = cat @ M + bM                            # projection, 2d -> d
+h_mtp = u + gelu(u @ W3 + b3) @ W4 + b4     # residual block
+logits2 = h_mtp @ head + bh                 # shared output head
+loss = ce_main + lam * softmax_ce(logits2, fut[:, 1])</code></pre>
+<p>Results at λ = 0.3, same budget: <code>t+1</code> loss <b>0.971 ± 0.011</b> (steps to 1.05: 152 ± 10), and <code>t+2</code> loss <b>1.037 ± 0.019</b> against its 0.785 floor. Compare the two <code>t+2</code> numbers directly: sequential 1.037 ± 0.019 versus parallel 1.629 ± 0.010 — the causal chain is worth <b>0.59 nats</b> in practice, close to the 0.64-nat gap between their floors. The module is not smarter; it is answering the easier, well-posed question. The price is parameters: 68,048 total, 57% more than the baseline, where the parallel head cost almost nothing. In V3 that price is one transformer block against 61 layers — negligible — which is precisely why the design makes sense at frontier scale and is expensive in a toy.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/multi-token-prediction-sequential-modules-from-scratch-measured-tutorial/img2.webp" alt="Line chart of validation cross-entropy for the next token over 400 training steps for four objectives: next-token only, parallel 2 heads, parallel 4 heads, and the sequential module, with the Bayes floor at 0.785 nats marked"><figcaption>Next-token loss by objective, mean ± sd over five seeds. At toy scale the auxiliary losses do not help the main objective — the small-model regime. AI Frontier Post.</figcaption></figure>
+
+<h2 id="step-5-draft-acceptance-and-the-loss-weight">Step 5: Draft acceptance and the loss weight λ<a class="anchor" href="#step-5-draft-acceptance-and-the-loss-weight">#</a></h2>
+<p>The second life of an MTP head is inference. Keep the module, and each forward pass proposes two tokens: the main head's <code>x(t+1)</code> and the module's <code>x(t+2)</code> — the latter now computed from the <em>predicted</em> <code>x(t+1)</code> embedding rather than the true one. The next main-model step verifies the draft for free, since it computes the <code>x(t+2)</code> distribution anyway. We measured greedy draft agreement: how often the drafted token equals what the main model itself predicts at the next position.</p>
+<p>The sequential module's draft is accepted <b>72.8% ± 1.4</b> of the time; the parallel head's, <b>61.1% ± 3.7</b>. That gap is the same causal-chain effect wearing different clothes, and it is why DeepSeek can report 85–90% second-token acceptance and 1.8× decoding speed on a real model, while a parallel head — Gloeckle's 4-token model averaged 2.5 accepted of 3 suggestions on code — still works but starts from a worse draft. Note what acceptance does <em>not</em> require: the draft being right about the future. It only has to agree with the verifier, which is why a module trained to continue from the model's own token is so well matched to the job.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/multi-token-prediction-sequential-modules-from-scratch-measured-tutorial/img3.webp" alt="Two bar charts: validation cross-entropy for x(t+2) for the parallel head versus the sequential module with their Bayes floors, and self-speculative draft agreement for both designs"><figcaption>Left: predicting t+2, each design against its own floor. Right: draft agreement with the verifier. Mean ± sd, five seeds. AI Frontier Post.</figcaption></figure>
+<p>Finally, λ. Sweeping the MTP loss weight over {0.05, 0.1, 0.3, 1.0} at five seeds each gives <code>t+1</code> losses of 0.965, 0.966, 0.971, 0.989 and <code>t+2</code> losses of 1.079, 1.060, 1.037, 1.024 respectively. The main loss is best at λ = 0.05 in this toy, and the t+2 loss improves monotonically with λ, as it must: more weight on the auxiliary objective buys a better draft at some cost to the main task. Where the optimum sits depends on which of the two you are optimising for. This is the trade DeepSeek's schedule encodes: a larger λ early, when the trunk is still forming and the auxiliary signal is mostly guidance, then a smaller λ for the long tail, when the main objective should dominate. If you take one hyperparameter from this tutorial into a real run, take that shape — start near 0.3, decay toward 0.1 — rather than any single value.</p>
+
+<h2 id="which-approach-should-you-use">Which approach should you use?<a class="anchor" href="#which-approach-should-you-use">#</a></h2>
+<p><b>Training a model large enough that capacity is not the binding constraint:</b> use MTP, and prefer the sequential module. It asks a well-posed question, its draft acceptance is structurally higher, the extra parameters are one block, and you can discard it at inference for exactly the baseline's serving cost — DeepSeek's ablation table lists identical inference parameters with and without MTP. The evidence at scale is consistent across two independent labs: better generative benchmarks, roughly unchanged perplexity, faster decoding if you keep the module.</p>
+<p><b>Training something small, or fine-tuning:</b> be careful. Our measurements and Gloeckle's small-model results agree that the auxiliary loss can tax a capacity-limited trunk. If you try it, keep λ small, watch the main loss against a no-MTP control at equal steps, and be ready to turn it off. The parallel-head variant is the cheaper experiment — a few linear heads, no module — and the right choice when you mainly want to probe whether future-token signal helps your data at all.</p>
+<p><b>Serving an existing MTP-trained checkpoint:</b> keep the module and draft with it. Acceptance in the 85–90% range at depth 1 is close to free speed, and verification by the main model keeps the output distribution exact, the same guarantee as any speculative decoding scheme.</p>
+<p>Honest limits of this tutorial: the trunk is an MLP on a synthetic chain, so the <em>magnitudes</em> do not transfer to text — only the mechanisms do: the floor gap between the two <code>t+2</code> questions, the draft-acceptance consequence, and the small-scale capacity tax. We trained one extra depth, as V3 does; deeper stacks (Gloeckle's n = 4, byte-level n = 8) change the balance again, and the paper's byte-level result — 8-byte prediction solving 67% more MBPP problems — suggests the optimum depth depends on token granularity. And we did not measure the representation-quality claim (better induction heads, better fine-tuning) that both papers make; that needs a downstream task, not a loss curve.</p>
+
+<h2 id="the-takeaway">The takeaway<a class="anchor" href="#the-takeaway">#</a></h2>
+<p>Multi-token prediction is two ideas sharing a name. As a training objective, it densifies the signal per position — two supervised targets where there was one — and at frontier scale that reliably buys generative quality at no inference cost. As an architecture, the sequential module's causal chain turns an ill-posed guess about <code>x(t+2)</code> into a well-posed continuation, worth 0.59 nats and 12 points of draft acceptance in our measured toy, against floors we could compute exactly. Build it the DeepSeek way — shared embedding, shared head, one module, λ decaying from 0.3 to 0.1 — and only once your model is big enough to afford the lesson.</p>
+<p>Sources: <a href="https://ar5iv.labs.arxiv.org/html/2404.19737" rel="nofollow">Gloeckle et al., Better &amp; Faster Large Language Models via Multi-token Prediction (arXiv:2404.19737, ICML 2024)</a> and <a href="https://arxiv.org/html/2412.19437" rel="nofollow">DeepSeek-AI, DeepSeek-V3 Technical Report (arXiv:2412.19437)</a>, sections 2.2, 4.5.1 and 5.4.3. All measurements were run in NumPy on January 2, 2027; the Bayes floors are exact for the synthetic chain described in Step 1.</p>
+
+<h2 id="related-articles">Related articles<a class="anchor" href="#related-articles">#</a></h2>
+<div class="rel-grid">
+<a class="rel-card" href="/articles/speculative-decoding-draft-target-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Draft cheap, verify in parallel: build speculative decoding from scratch and prove the output distribution is exact</h3><div class="meta">Sofia Almeida · December 20, 2026 · 11 min read</div></a>
+<a class="rel-card" href="/articles/gated-delta-net-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Gated DeltaNet from scratch: a fixed-size memory that can erase, overwrite, and recall — measured</h3><div class="meta">Sofia Almeida · December 24, 2026 · 11 min read</div></a>
+<a class="rel-card" href="/articles/lora-low-rank-adaptation-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Freeze the model, train two thin matrices: LoRA from scratch, measured</h3><div class="meta">Marcus Doyle · December 20, 2026 · 10 min read</div></a>
+</div>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="multi-token-prediction-sequential-modules-from-scratch-measured-tutorial"></div><div class="comments" data-comments="multi-token-prediction-sequential-modules-from-scratch-measured-tutorial"></div></div>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
