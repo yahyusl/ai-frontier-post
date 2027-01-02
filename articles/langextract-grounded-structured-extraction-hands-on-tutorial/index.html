@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>LangExtract, hands-on: structured data with a receipt for every field — AI Frontier Post</title>
+<meta name="description" content="Google&#x27;s LangExtract (40,202 GitHub stars, +422 in the last week of December) extracts structured data with LLM few-shot examples and maps every field back to its exact character span in the source. We installed 1.7.3, ran the full pipeline offline with a stub model, grounded 4 of 5 extractions with byte-exact spans, and caught a planted hallucination returning char_interval=None.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/langextract-grounded-structured-extraction-hands-on-tutorial/">
+<meta property="og:title" content="LangExtract, hands-on: structured data with a receipt for every field">
+<meta property="og:description" content="Google&#x27;s LangExtract (40,202 GitHub stars, +422 in the last week of December) extracts structured data with LLM few-shot examples and maps every field back to its exact character span in the source. We installed 1.7.3, ran the full pipeline offline with a stub model, grounded 4 of 5 extractions with byte-exact spans, and caught a planted hallucination returning char_interval=None.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/langextract-grounded-structured-extraction-hands-on-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/langextract-grounded-structured-extraction-hands-on-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2027-01-02">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "LangExtract, hands-on: structured data with a receipt for every field", "description": "Google's LangExtract (40,202 GitHub stars, +422 in the last week of December) extracts structured data with LLM few-shot examples and maps every field back to its exact character span in the source. We installed 1.7.3, ran the full pipeline offline with a stub model, grounded 4 of 5 extractions with byte-exact spans, and caught a planted hallucination returning char_interval=None.", "datePublished": "2027-01-02", "dateModified": "2027-01-02", "author": {"@type": "Person", "name": "Sofia Almeida"}, "image": "https://aifrontierpost.com/articles/langextract-grounded-structured-extraction-hands-on-tutorial/cover.webp", "publisher": {"@type": "Organization", "name": "AI Frontier Post", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/langextract-grounded-structured-extraction-hands-on-tutorial/"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does LangExtract need an API key?", "acceptedAnswer": {"@type": "Answer", "text": "For cloud models such as Gemini, yes: set LANGEXTRACT_API_KEY in your environment. For local models, no: the built-in Ollama provider runs against http://localhost:11434 with a pulled model such as gemma2:2b and no key."}}, {"@type": "Question", "name": "How does LangExtract catch hallucinated extractions?", "acceptedAnswer": {"@type": "Answer", "text": "Every extraction is aligned back to the source text. Located extractions carry a char_interval with start and end positions and an alignment_status; anything the model invents that cannot be found in the source returns char_interval=None, so filtering on char_interval keeps only grounded rows."}}, {"@type": "Question", "name": "What Python version does LangExtract need?", "acceptedAnswer": {"@type": "Answer", "text": "Python 3.10 or newer. This tutorial verified langextract 1.7.3 from PyPI on Python 3.12, installed with pip install langextract==1.7.3 in a virtual environment."}}, {"@type": "Question", "name": "Is LangExtract an official Google product?", "acceptedAnswer": {"@type": "Answer", "text": "No. The repository disclaimer states it is not an officially supported Google product. It is open source under the Apache 2.0 licence, and health-related use is subject to additional Health AI Developer Foundations terms."}}]}</script>
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>LangExtract, hands-on: structured data with a receipt for every field</h1>
+<p class="lede">Google&#x27;s LangExtract (40,202 GitHub stars, +422 in the last week of December) extracts structured data with LLM few-shot examples and maps every field back to its exact character span in the source. We installed 1.7.3, ran the full pipeline offline with a stub model, grounded 4 of 5 extractions with byte-exact spans, and caught a planted hallucination returning char_interval=None.</p>
+<div class="byline"><span class="avatar">SA</span><span class="who"><b>Sofia Almeida</b><span>Tutorials &amp; Reviews Lead · January 2, 2027 · 11 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> <code>pip install "langextract==1.7.3"</code>, define one verbatim few-shot example, call <code>lx.extract(...)</code>, then keep only <code>[e for e in result.extractions if e.char_interval]</code> — every kept field slices back to its exact source span, and invented fields return <code>char_interval=None</code>.</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> a grounded extraction pipeline — few-shot task definition, offline stub-model test, span filter, JSONL output and an HTML review visualization, then Gemini or Ollama in one argument swap.</li><li><b>Cost:</b> library is free (Apache 2.0); cloud models bill per token, Ollama runs locally with no key.</li><li><b>Verified:</b> langextract 1.7.3 on Python 3.12, January 2, 2027 — 4 of 5 extractions grounded byte-exact, planted hallucination rejected, prompt-validation failure, 5-chunk long-document run, JSONL round-trip. Live model calls not run.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/langextract-grounded-structured-extraction-hands-on-tutorial/cover.webp" alt="Diagram showing a grounded LangExtract field with char_interval 4 to 20 beside a hallucinated field with char_interval None"><figcaption>Grounded fields carry their source span; invented ones do not. AI Frontier Post.</figcaption></figure>
+<div class="article-body">
+<p>Ask an LLM to turn a support ticket into JSON and you get JSON. Whether every field in that JSON actually appears in the ticket is a separate question, and most extraction pipelines never ask it. LangExtract, Google's open-source Python library (<code>google/langextract</code>, Apache 2.0), is built around asking it: every extraction it returns carries the exact character span it came from in the source text, and anything the model invents comes back with <code>char_interval = None</code> so you can drop it mechanically. The repository passed 40,202 stars and 2,867 forks by January 2, 2027, gaining about 422 stars in the last week of December on GitHub Trending's weekly list — steady growth for a library released in July 2025, driven by the one feature hand-rolled prompt-and-parse code does not have: a receipt for every field. This tutorial installs LangExtract 1.7.3, runs a complete extraction pipeline offline against a stub model so every line executes without an API key, proves the grounding spans are byte-exact, catches a deliberately hallucinated field, and then shows the two one-line swaps that point the same code at Gemini or a local Ollama model. Everything below was executed on Linux with Python 3.12.</p>
+
+<h2 id="what-you-will-need">What you will need<a class="anchor" href="#what-you-will-need">#</a></h2>
+<ul>
+<li>Python 3.10 or newer. We verified on Python 3.12 with <code>langextract==1.7.3</code> from PyPI.</li>
+<li>No GPU and no API key for Steps 1–5: a 20-line stub model stands in for the LLM so the pipeline, alignment, and output formats are testable in CI.</li>
+<li>For a real model in Step 6, one of: a Gemini API key (cloud, per-token cost), an OpenAI key with the <code>langextract[openai]</code> extra, or Ollama running locally with a pulled model such as <code>gemma2:2b</code> (about 1.6 GB, no key, no per-request cost).</li>
+<li>About 10 minutes. The install is a pure-Python wheel; there is no native build.</li>
+</ul>
+
+<h2 id="step-1-install-and-pin">Step 1: Install and pin<a class="anchor" href="#step-1-install-and-pin">#</a></h2>
+<pre><code class="language-bash">python3 -m venv .venv
+.venv/bin/pip install "langextract==1.7.3"
+.venv/bin/pip show langextract</code></pre>
+<pre><code class="language-text">Name: langextract
+Version: 1.7.3
+Summary: LangExtract: A library for extracting structured data from language models</code></pre>
+<p>Pin the version. LangExtract is moving fast — the default model in 1.7.3 is <code>gemini-3.5-flash</code>, and the older <code>language_model_type</code> parameter is already deprecated in favour of <code>model</code>, <code>config</code>, or <code>model_id</code> — so an unpinned install can change behaviour under a pipeline you have already validated. The public surface you need is small: <code>lx.extract</code> to run, <code>lx.data.ExampleData</code> and <code>lx.data.Extraction</code> to teach, <code>lx.io.save_annotated_documents</code> to persist, and <code>lx.visualize</code> to review.</p>
+
+<h2 id="step-2-define-the-task-with-one-example">Step 2: Define the task with one example<a class="anchor" href="#step-2-define-the-task-with-one-example">#</a></h2>
+<p>LangExtract is few-shot by design: instead of a JSON schema, you give a prompt plus at least one worked example, and the example defines your extraction classes and attributes. Two rules from the README matter more than everything else: each <code>extraction_text</code> in your example must appear verbatim in the example text, and extractions are listed in order of appearance. Break the first rule and the grounding machinery has nothing to align against.</p>
+<pre><code class="language-python">import textwrap
+import langextract as lx
+
+prompt = textwrap.dedent("""\
+    Extract products and reported problems in order of appearance.
+    Use exact text for extractions. Do not paraphrase or overlap entities.
+    Provide a severity attribute for each problem.""")
+
+examples = [
+    lx.data.ExampleData(
+        text="My Orbit Phone screen cracked after a drop.",
+        extractions=[
+            lx.data.Extraction(
+                extraction_class="product",
+                extraction_text="Orbit Phone",
+                attributes={"issue": "cracked screen"},
+            ),
+            lx.data.Extraction(
+                extraction_class="problem",
+                extraction_text="screen cracked after a drop",
+                attributes={"severity": "medium"},
+            ),
+        ],
+    )
+]</code></pre>
+<p>Note what the example teaches beyond the class names: <code>product</code> extractions carry an <code>issue</code> attribute, <code>problem</code> extractions carry a <code>severity</code>, and the spans are copied, not summarised — "screen cracked after a drop", not "cracked screen". Attributes are where inference is allowed to live; the extraction text itself stays literal. That split is the whole design.</p>
+
+<h2 id="step-3-run-it-offline-with-a-stub-model">Step 3: Run it offline with a stub model<a class="anchor" href="#step-3-run-it-offline-with-a-stub-model">#</a></h2>
+<p>Before spending API tokens, test the pipeline deterministically. LangExtract accepts any pre-built model object via <code>model=</code>; subclassing <code>BaseLanguageModel</code> and implementing <code>infer</code> is the documented extension point, and it doubles as a test double. Our stub returns a fixed JSON payload in the resolver's expected format — an <code>extractions</code> list where each entry maps a class name to its text, with attributes under <code>&lt;class&gt;_attributes</code> — including one field, "free replacement shipped", that does not appear in the input. That planted hallucination is the test.</p>
+<pre><code class="language-python">import json
+from langextract.core import base_model, types
+
+class StubModel(base_model.BaseLanguageModel):
+    def infer(self, batch_prompts, **kwargs):
+        out = {"extractions": [
+            {"product": "Aurora X2 laptop",
+             "product_attributes": {"issue": "battery swelling"}},
+            {"problem": "battery swelled after two weeks",
+             "problem_attributes": {"severity": "high"}},
+            {"product": "Nebula Dock",
+             "product_attributes": {"issue": "USB-C port stopped working"}},
+            {"problem": "USB-C port stopped working",
+             "problem_attributes": {"severity": "medium"}},
+            {"hallucinated": "free replacement shipped",
+             "hallucinated_attributes": {"severity": "low"}},
+        ]}
+        text = "```json\n" + json.dumps(out) + "\n```"
+        for _ in batch_prompts:
+            yield [types.ScoredOutput(score=1.0, output=text)]
+
+input_text = (
+    "The Aurora X2 laptop battery swelled after two weeks. "
+    "Separately, my Nebula Dock USB-C port stopped working yesterday."
+)
+
+result = lx.extract(
+    text_or_documents=input_text,
+    prompt_description=prompt,
+    examples=examples,
+    model=StubModel(),
+    show_progress=False,
+)
+
+for e in result.extractions:
+    print(e.extraction_class, repr(e.extraction_text),
+          e.char_interval, e.alignment_status, e.attributes)</code></pre>
+<pre><code class="language-text">product 'Aurora X2 laptop' CharInterval(start_pos=4, end_pos=20) AlignmentStatus.MATCH_EXACT {'issue': 'battery swelling'}
+problem 'battery swelled after two weeks' CharInterval(start_pos=21, end_pos=52) AlignmentStatus.MATCH_EXACT {'severity': 'high'}
+product 'Nebula Dock' CharInterval(start_pos=69, end_pos=80) AlignmentStatus.MATCH_EXACT {'issue': 'USB-C port stopped working'}
+problem 'USB-C port stopped working' CharInterval(start_pos=81, end_pos=107) AlignmentStatus.MATCH_EXACT {'severity': 'medium'}
+hallucinated 'free replacement shipped' None None {'severity': 'low'}</code></pre>
+<p>Four extractions aligned exactly; the planted fifth came back with <code>char_interval = None</code> and no alignment status. That is the behaviour you are buying: the model can propose anything, but only text that can be located in the source survives with a span attached. One warning to expect on this path: passing <code>model=</code> makes <code>use_schema_constraints</code> irrelevant, and LangExtract says so with a <code>UserWarning</code> — harmless, and a useful reminder that schema configuration belongs to the model object when you supply one.</p>
+<figure class="inline-art"><img class="story-image" src="/articles/langextract-grounded-structured-extraction-hands-on-tutorial/img2.webp" alt="Diagram of LangExtract grounding: prompt and few-shot example, LLM JSON output, resolver alignment to source text, then a char_interval or None"><figcaption>The grounding pipeline, and the filter that keeps only located extractions. AI Frontier Post.</figcaption></figure>
+
+<h2 id="step-4-keep-only-grounded-rows-and-prove-it">Step 4: Keep only grounded rows, and prove it<a class="anchor" href="#step-4-keep-only-grounded-rows-and-prove-it">#</a></h2>
+<p>The production rule is one list comprehension, and it should be an assertion in your test suite, not a hope:</p>
+<pre><code class="language-python">grounded = [e for e in result.extractions if e.char_interval]
+print("grounded", len(grounded), "of", len(result.extractions))
+
+for e in grounded:
+    assert input_text[e.char_interval.start_pos:e.char_interval.end_pos] \
+        == e.extraction_text
+print("span-check OK")</code></pre>
+<pre><code class="language-text">grounded 4 of 5
+span-check OK</code></pre>
+<p>Every kept span slices the original text back to exactly the extracted string. In a real pipeline this is where you log the drop rate: if a model or prompt change starts producing ungrounded fields, the count moves before bad data reaches your database. Alignment is not only exact matching — the resolver also supports fuzzy alignment (on by default, threshold 0.75) for near-misses like whitespace or punctuation drift, tunable through <code>resolver_params</code> — but treat fuzzy matches as a signal to inspect, since <code>alignment_status</code> tells you which rows needed it.</p>
+<p>Your examples get the same treatment. By default, prompt validation warns when an example extraction cannot be aligned to its own text; turn it into a hard failure in CI so a sloppy example never ships:</p>
+<pre><code class="language-python">from langextract import prompt_validation as pv
+
+result = lx.extract(
+    text_or_documents=input_text,
+    prompt_description=prompt,
+    examples=examples,
+    model=StubModel(),
+    show_progress=False,
+    prompt_validation_level=pv.PromptValidationLevel.ERROR,
+)</code></pre>
+<p>We verified the failure mode by corrupting the example to extract "Galaxy Phone" from a text about an Orbit Phone: it raises <code>PromptAlignmentError: Prompt alignment validation failed: 1 extraction(s) could not be aligned</code> before any model call is made. That ordering matters — example bugs are caught for free, model bugs are caught by the span filter, and neither reaches your storage layer.</p>
+
+<h2 id="step-5-save-jsonl-and-visualize">Step 5: Save JSONL and visualize<a class="anchor" href="#step-5-save-jsonl-and-visualize">#</a></h2>
+<pre><code class="language-python">lx.io.save_annotated_documents(
+    [result], output_name="extraction_results.jsonl", output_dir=".")
+
+html = lx.visualize("extraction_results.jsonl")
+html = html.data if hasattr(html, "data") else html
+with open("visualization.html", "w", encoding="utf-8") as f:
+    f.write(html)</code></pre>
+<p>Our run wrote a 1,484-byte JSONL file — one line per document, each extraction carrying its class, text, <code>char_interval</code>, <code>alignment_status</code>, and attributes — and a 9,105-byte self-contained HTML visualization that highlights each span in context for human review. The JSONL round-trips: <code>lx.io.load_annotated_documents_jsonl</code> reloaded the file with all 5 extractions and their intervals intact, which makes it a sane interchange format between an extraction job and whatever loads your database. Review the visualization before you trust a new prompt on real documents; it is the fastest way to see systematic over- or under-extraction.</p>
+
+<h2 id="step-6-point-it-at-a-real-model">Step 6: Point it at a real model<a class="anchor" href="#step-6-point-it-at-a-real-model">#</a></h2>
+<p>Nothing above changes except the model argument. For Gemini, set <code>LANGEXTRACT_API_KEY</code> in your environment (or a <code>.env</code> file kept out of git) and pass a model ID — <code>gemini-3.5-flash</code> is the recommended default in 1.7.3, with a Flash-Lite model as the cheaper high-volume option:</p>
+<pre><code class="language-python">result = lx.extract(
+    text_or_documents=input_text,
+    prompt_description=prompt,
+    examples=examples,
+    model_id="gemini-3.5-flash",
+)</code></pre>
+<p>For a fully local run with no key, start Ollama, pull a model, and pass its name with the local endpoint; LangExtract auto-selects the Ollama provider and configures JSON mode itself, so leave <code>fence_output</code> and <code>use_schema_constraints</code> unset on this path:</p>
+<pre><code class="language-bash">ollama pull gemma2:2b
+ollama serve</code></pre>
+<pre><code class="language-python">result = lx.extract(
+    text_or_documents=input_text,
+    prompt_description=prompt,
+    examples=examples,
+    model_id="gemma2:2b",
+    model_url="http://localhost:11434",
+)</code></pre>
+<p>We did not run a live Gemini or Ollama extraction for this tutorial — no key and no multi-gigabyte model download on the verification machine — so treat model quality as unmeasured here and the pipeline behaviour as measured. The stub-model test is what makes that distinction safe: swap the model, keep the span filter and the assertions, and the first real run tells you its own drop rate. OpenAI models work the same way with <code>pip install "langextract[openai]"</code> and a GPT model ID, and custom providers can be registered as plugins without forking the library.</p>
+
+<h2 id="step-7-scale-to-long-documents">Step 7: Scale to long documents<a class="anchor" href="#step-7-scale-to-long-documents">#</a></h2>
+<p>Long inputs are chunked at <code>max_char_buffer</code> characters (default 1,000), processed in parallel batches, and optionally re-run for recall. We verified the chunking arithmetic with the stub: a 2,280-character text at <code>max_char_buffer=500</code> produced 5 chunks delivered in a single batched <code>infer</code> call, returning 5 extractions with spans mapped back into the full document. The knobs that matter in production:</p>
+<ul>
+<li><code>max_char_buffer</code> — smaller chunks mean more calls and more chances to split an entity across a boundary; larger chunks mean more context per call. Start at the default and measure.</li>
+<li><code>extraction_passes</code> — sequential re-runs that merge non-overlapping results, first pass wins. Recall improves; cost multiplies by the pass count. The README's full-text <em>Romeo and Juliet</em> example (147,843 characters from Project Gutenberg) uses 3 passes.</li>
+<li><code>max_workers</code> and <code>batch_length</code> — parallelism across chunks, bounded by your provider's rate limits, not by LangExtract.</li>
+<li><code>context_window_chars</code> — carries preceding text into each chunk so pronouns and references near a boundary still resolve.</li>
+<li><code>fetch_urls=True</code> — lets a URL string be fetched as the document. It is off by default for a reason: the fetch is unsanitized, so only enable it for trusted URLs in a sandbox.</li>
+</ul>
+<figure class="inline-art"><img class="story-image" src="/articles/langextract-grounded-structured-extraction-hands-on-tutorial/img3.webp" alt="Diagram of LangExtract scaling knobs: max_char_buffer chunking, extraction_passes, max_workers, and context_window_chars"><figcaption>The four scaling knobs, with the chunking numbers from our verified run. AI Frontier Post.</figcaption></figure>
+<p>Cost discipline follows from the same parameters: every pass reprocesses every token, and chunk count sets your call count, so estimate on a small sample before a corpus run. Parse failures inside a chunk are suppressed by default — the chunk is omitted with a warning — which keeps one malformed response from killing a long job, but also means silent recall loss; set <code>resolver_params={"suppress_parse_errors": False}</code> while developing so failures are loud.</p>
+
+<h2 id="when-to-use-this-vs-alternatives">When to use this vs alternatives<a class="anchor" href="#when-to-use-this-vs-alternatives">#</a></h2>
+<p>Against hand-rolled prompt-and-parse code: you can get JSON out of an LLM in an afternoon, but you will not get span grounding, alignment statuses, chunking with span remapping, prompt validation, and a review visualization without rebuilding this library. If your extraction feeds a database, an audit trail, or anything a human may later dispute, the grounding alone justifies the dependency. Against schema-first structured outputs (provider JSON modes, Pydantic-validated responses): those guarantee shape, not provenance — a perfectly schema-valid field can still be invented. LangExtract's few-shot approach trades strict schema control for located evidence, though Gemini and OpenAI paths also support an <code>output_schema</code> when you need enum-style constraints. Against classic NER and rule-based extractors: they are cheaper, deterministic, and better for closed entity types at scale, but every new domain means new training data or new regexes; LangExtract adapts with one example and no fine-tuning, at per-token LLM cost.</p>
+<p>Honest limits: extraction quality is the model's quality — grounding proves a field exists in the text, not that it is the right field, and attributes can still be wrong inferences attached to correct spans. Fuzzy alignment can rescue near-misses you would rather have rejected, so check <code>alignment_status</code> distributions. The library is not an officially supported Google product, per its own disclaimer, and health-related use carries additional terms. And a small local model will extract noticeably worse than a frontier cloud model; the span filter catches invention, not omission.</p>
+
+<h2 id="the-takeaway">The takeaway<a class="anchor" href="#the-takeaway">#</a></h2>
+<p>LangExtract's contribution is a contract: structured fields in, located evidence attached, inventions flagged with <code>char_interval = None</code> instead of silently stored. Define the task with one verbatim example, validate that example in CI, test the pipeline offline with a stub model, keep only grounded rows, and review the HTML visualization before scaling. Our verified run grounded 4 of 5 extractions with byte-exact spans and rejected the planted hallucination mechanically — that filter, plus the drop-rate logging it enables, is what turns LLM extraction from a demo into a pipeline you can defend.</p>
+<p>Sources: <a href="https://github.com/google/langextract" rel="nofollow">google/langextract on GitHub</a> and its README (40,202 stars, 2,867 forks, Apache 2.0, checked January 2, 2027), <a href="https://pypi.org/project/langextract/1.0.5/" rel="nofollow">langextract on PyPI</a>, and the installed 1.7.3 package source. All commands above were executed on Linux on January 2, 2027 against a stub model; live Gemini and Ollama extractions were not run and are shown from the project documentation.</p>
+
+<h2 id="related-articles">Related articles<a class="anchor" href="#related-articles">#</a></h2>
+<div class="rel-grid">
+<a class="rel-card" href="/articles/lvdou-tts-89kb-offline-chinese-speech-hands-on-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Lvdou TTS, hands-on: an 89 KB Chinese voice that runs offline in your browser</h3><div class="meta">Sofia Almeida · January 2, 2027 · 9 min read</div></a>
+<a class="rel-card" href="/articles/kurlo-api-client-yaml-ci-mcp-hands-on-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Kurlo, hands-on: API requests as YAML your agent and CI can run</h3><div class="meta">Sofia Almeida · January 1, 2027 · 10 min read</div></a>
+<a class="rel-card" href="/articles/open-artifacts-editable-agent-files-local-daemon-hands-on-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Open Artifacts, hands-on: editable decks, docs and sheets from any coding agent</h3><div class="meta">Sofia Almeida · January 1, 2027 · 10 min read</div></a>
+</div>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="langextract-grounded-structured-extraction-hands-on-tutorial"></div><div class="comments" data-comments="langextract-grounded-structured-extraction-hands-on-tutorial"></div></div>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
