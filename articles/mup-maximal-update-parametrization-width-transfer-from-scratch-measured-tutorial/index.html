@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/assets/favicon.png">
+<title>Tune small, train wide: μP and μTransfer from scratch, measured — AI Frontier Post</title>
+<meta name="description" content="The best learning rate moves when you widen a network — unless you parametrize it in μP. We implement maximal update parametrization in NumPy, run the coordinate check, and sweep width 64 to 512: the standard optimum slides from η=0.03 to η=0.003, while μP&#x27;s stays at η=0.03 at every width, so hyperparameters tuned on the small proxy transfer to the wide model unchanged.">
+<link rel="canonical" href="https://aifrontierpost.com/articles/mup-maximal-update-parametrization-width-transfer-from-scratch-measured-tutorial/">
+<meta property="og:title" content="Tune small, train wide: μP and μTransfer from scratch, measured">
+<meta property="og:description" content="The best learning rate moves when you widen a network — unless you parametrize it in μP. We implement maximal update parametrization in NumPy, run the coordinate check, and sweep width 64 to 512: the standard optimum slides from η=0.03 to η=0.003, while μP&#x27;s stays at η=0.03 at every width, so hyperparameters tuned on the small proxy transfer to the wide model unchanged.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://aifrontierpost.com/articles/mup-maximal-update-parametrization-width-transfer-from-scratch-measured-tutorial/">
+<meta property="og:site_name" content="AI Frontier Post">
+<meta property="og:image" content="https://aifrontierpost.com/articles/mup-maximal-update-parametrization-width-transfer-from-scratch-measured-tutorial/cover.webp">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="article:published_time" content="2027-01-02">
+<meta property="article:section" content="Tutorials">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "NewsArticle", "headline": "Tune small, train wide: μP and μTransfer from scratch, measured", "description": "The best learning rate moves when you widen a network — unless you parametrize it in μP. We implement maximal update parametrization in NumPy, run the coordinate check, and sweep width 64 to 512: the standard optimum slides from η=0.03 to η=0.003, while μP's stays at η=0.03 at every width, so hyperparameters tuned on the small proxy transfer to the wide model unchanged.", "datePublished": "2027-01-02", "dateModified": "2027-01-02", "author": {"@type": "Person", "name": "Priya Nair"}, "image": "https://aifrontierpost.com/articles/mup-maximal-update-parametrization-width-transfer-from-scratch-measured-tutorial/cover.webp", "publisher": {"@type": "Organization", "name": "AI Frontier Post", "logo": {"@type": "ImageObject", "url": "https://aifrontierpost.com/assets/og-card.png"}}, "mainEntityOfPage": "https://aifrontierpost.com/articles/mup-maximal-update-parametrization-width-transfer-from-scratch-measured-tutorial/"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is μP (maximal update parametrization)?", "acceptedAnswer": {"@type": "Answer", "text": "A rescaling of initialization and per-layer learning rates with model width so that every layer's activations move by a width-independent amount per optimizer step. Under Adam, hidden and output weights get learning rate η/m (m = width over base width) and the output layer's init variance shrinks by an extra factor of m, while input weights and biases are unchanged."}}, {"@type": "Question", "name": "What is μTransfer?", "acceptedAnswer": {"@type": "Answer", "text": "The workflow μP enables: parametrize the target model in μP, tune hyperparameters on a smaller proxy model, and copy them to the full-sized model without tuning it. Yang et al. transferred from 13M parameters to outperform published BERT-large numbers, and from 40M to outperform the published 6.7B GPT-3 model."}}, {"@type": "Question", "name": "Why does the optimal learning rate change with width under standard parametrization?", "acceptedAnswer": {"@type": "Answer", "text": "Adam updates are aligned with the activations they multiply, so a hidden layer's preactivation change sums n same-signed terms and grows like n·η. Wider models therefore need smaller learning rates, roughly like 1/width, while input layers with fixed fan-in do not — no single rate suits both."}}, {"@type": "Question", "name": "Which hyperparameters do not transfer under μP?", "acceptedAnswer": {"@type": "Answer", "text": "Regularization hyperparameters such as weight decay and dropout, whose optima depend on the model-to-data ratio. μTransfer covers optimization hyperparameters — learning rate, momentum, Adam betas, schedule, init scales and multipliers — most rigorously across width."}}]}</script>
+<link rel="alternate" type="application/rss+xml" title="AI Frontier Post" href="/feed.xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;0,9..144,680;0,9..144,760;1,9..144,560;1,9..144,680&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<script>try{var __t=localStorage.getItem('afp-theme');if(__t)document.documentElement.dataset.theme=__t;}catch(e){}</script>
+</head>
+<body>
+<header class="masthead"><div class="wrap masthead-in">
+<a class="wordmark" href="/">AI <em>Frontier</em> Post</a>
+<nav class="mastnav" aria-label="Sections"><a href="/">Latest</a><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/" class="active">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a><a href="/about/">About</a></nav>
+<div class="mast-actions"><button class="icon-btn" id="themeBtn" aria-label="Toggle color theme"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9 6 6 0 0 1-9-9Z"/></svg></button><a class="btn-brief" href="/#newsletter"><span>Get the&nbsp;</span>Briefing</a></div>
+</div></header>
+<main><div class="wrap">
+<nav class="crumb"><a href="/">Home</a> / <a href="/category/tutorials/">Tutorials</a></nav>
+<article class="post">
+<header class="post-header">
+<div class="chip-row"><span class="chip tutorials">Tutorials</span></div>
+<h1>Tune small, train wide: μP and μTransfer from scratch, measured</h1>
+<p class="lede">The best learning rate moves when you widen a network — unless you parametrize it in μP. We implement maximal update parametrization in NumPy, run the coordinate check, and sweep width 64 to 512: the standard optimum slides from η=0.03 to η=0.003, while μP&#x27;s stays at η=0.03 at every width, so hyperparameters tuned on the small proxy transfer to the wide model unchanged.</p>
+<div class="byline"><span class="avatar">PN</span><span class="who"><b>Priya Nair</b><span>Research Editor · January 2, 2027 · 11 min read</span></span></div>
+<div class="tldr" style="margin:1.5rem 0;padding:1rem 1.25rem;border-left:3px solid currentColor;opacity:.92"><b>TL;DR:</b> Rescale per layer, not globally: hidden and output Adam rates divided by the width multiplier m, readout init variance divided by m, input and biases untouched. Measured here, widths 64-512: the standard optimum slides from η=0.03 to η=0.003, μP&#x27;s stays at η=0.03, and the proxy-tuned rate transferred unchanged beats SP&#x27;s directly tuned wide optimum (0.0011 vs 0.0030).</div>
+<ul class="key-facts" style="margin:0 0 1.5rem;padding-left:1.2rem;display:grid;gap:.35rem"><li><b>What you build:</b> μP in pure NumPy - manual backprop, manual Adam, a three-hidden-layer MLP swept over widths 64-512 under both parametrizations.</li><li><b>Cost:</b> free and local; Python + NumPy on CPU, no GPU or API key. The width-512 sweep is the slow part.</li><li><b>Verified:</b> gradient-checked backprop, three seeds per configuration, January 2, 2027. Coordinate check flat under μP, hidden-layer movement 12.5x larger under SP at width 512; ablation shows learning-rate scaling carries most of the effect.</li></ul>
+</header>
+<figure class="hero-art"><img class="story-image" src="/articles/mup-maximal-update-parametrization-width-transfer-from-scratch-measured-tutorial/cover.webp" alt="Two-panel chart of train loss versus base learning rate by width: under standard parametrization the loss minima shift left as width grows, under muP they align at the same learning rate"><figcaption>Loss versus base learning rate at widths 64–512. Left: standard parametrization, minima sliding with width. Right: μP, minima aligned. AI Frontier Post, from the runs in this tutorial.</figcaption></figure>
+<div class="article-body">
+
+<p>Every scaling run starts with the same gamble. You tune the learning rate on a model you can afford to sweep, widen it by 8× or 64× for the real run, and hope the number still works. Under the default parametrization of every framework — call it SP, standard parametrization — it does not: the optimal learning rate slides as width grows, and a rate that was perfect on the proxy can be destructive on the target. The maximal update parametrization, μP, is the fix with a theorem behind it. Rescale initialization and per-layer learning rates with width in exactly the right way, and the optimum stops moving. Tune the small model, copy the hyperparameters to the large one, train once. Yang, Hu and co-authors call that workflow μTransfer, and they used it to beat published BERT-large numbers by tuning a 13M-parameter proxy, and published 6.7B GPT-3 numbers by tuning a 40M one at 7% of the pretraining cost.</p>
+<p>This tutorial builds μP from scratch in NumPy — no framework, manual backprop, manual Adam — and measures the three things that define it: the coordinate check (activations move by a width-independent amount), the learning-rate sweep (the optimum stays put), and the transfer test (the proxy's best rate, applied unchanged at 8× the width). Along the way we ablate the two halves of the recipe to see which one carries the effect. Everything below was run on January 2, 2027; the code is the code that produced the numbers.</p>
+
+<h2 id="what-you-will-need">What you will need<a class="anchor" href="#what-you-will-need">#</a></h2>
+<ul>
+<li>Python 3.10+ and NumPy. No GPU, no PyTorch, no downloads — the dataset is synthetic and generated in the script.</li>
+<li>About ten minutes of CPU for the full sweep (widths 64–512, six learning rates, three seeds, two parametrizations). The width-512 runs dominate; drop them and it finishes in under a minute.</li>
+<li>Familiarity with backprop and Adam at the level of “Adam's per-coordinate step is roughly the learning rate.” That one fact is the engine of the whole derivation.</li>
+</ul>
+<p>The task is deliberately boring: regress a fixed teacher network. Inputs are 192 training vectors in 32 dimensions; targets come from a frozen two-layer tanh network of width 128, standardized to unit variance. Boring is the point — the only thing that changes across runs is width and parametrization, so any movement in the optimum is attributable to those two knobs. Our student is a three-hidden-layer tanh MLP trained full-batch with Adam for 40 steps. Forty steps is early — losses are still falling — and that is also deliberate: μP is a claim about training dynamics, and dynamics are easiest to read before every configuration has converged to the same floor.</p>
+
+<h2 id="step-1-why-the-optimum-moves">Step 1: Why the optimum moves — aligned updates add up<a class="anchor" href="#step-1-why-the-optimum-moves">#</a></h2>
+<p>Standard parametrization is designed for initialization. Weights with variance <code>1/fan_in</code> keep preactivations Θ(1) at any width, because a sum of <code>n</code> independent terms each of size <code>1/√n</code> has size Θ(1) — the central limit theorem doing quiet work. The trouble starts at the first optimizer step, because updates are not independent of the activations they multiply.</p>
+<p>Take a hidden weight matrix <code>W</code> of shape <code>n × n</code> and one Adam step. Adam normalizes each coordinate, so every entry of <code>ΔW</code> has size about η, the learning rate. But <code>ΔW</code> was computed from the gradient, which contains the incoming activation <code>h</code> as a factor — so <code>ΔW</code> is aligned with <code>h</code>, sign by sign. The change in the next layer's preactivation is <code>ΔW·h</code>, a sum of <code>n</code> terms that now mostly share a sign instead of cancelling. Aligned sums do not get the CLT discount: <code>(ΔW·h)ᵢ = Θ(nη)</code>. Double the width and the same learning rate moves activations twice as far. To keep the movement constant under SP you must shrink η like <code>1/n</code> — which is exactly the slide we will measure — but shrinking the global rate also starves the layers whose fan-in does not grow, like the input embedding. Some layers blow up, others freeze; no single η fixes both. That imbalance, not width itself, is SP's defect.</p>
+<p>μP's design goal follows directly: every layer's preactivations should move by Θ(1) per step at any width — maximal feature learning that stays stable, hence the name. For Adam that means hidden and output weights, whose updates sum over a growing fan-in, get learning rate <code>η/m</code> where <code>m = n/n₀</code> is the width multiplier over a base width <code>n₀</code>. Input weights and biases, whose fan-in is fixed, keep η. One more change: the output layer's initialization variance drops from <code>1/n</code> to <code>1/(n·m)</code>, so random features do not leak into the logits at a width-dependent scale. At the base width (<code>m = 1</code>) μP and SP coincide exactly, which is what makes the comparison honest: both parametrizations are the same network at width 64, and diverge only in how they scale.</p>
+
+<h2 id="step-2-the-scaling-table">Step 2: The scaling table (Adam)<a class="anchor" href="#step-2-the-scaling-table">#</a></h2>
+<p>Here is the whole recipe, in the base-width form of Yang et al.'s Table 3. You tune the base values — η, and optionally an init scale σ and output multiplier — on the proxy; the width-dependent factors are never tuned, they are computed.</p>
+<table>
+<thead><tr><th>Parameter</th><th>Init variance</th><th>Adam learning rate</th><th>Why</th></tr></thead>
+<tbody>
+<tr><td>Input weights, biases</td><td><code>σ²/fan_in</code></td><td><code>η</code></td><td>Fan-in does not grow with width</td></tr>
+<tr><td>Hidden weights</td><td><code>σ²/fan_in</code></td><td><code>η/m</code></td><td>Aligned update sums <code>n</code> terms</td></tr>
+<tr><td>Output weights</td><td><code>σ²/(fan_in·m)</code></td><td><code>η/m</code></td><td>Same sum, plus smaller init for the logits</td></tr>
+<tr><td>Attention logits (Transformers)</td><td>—</td><td>scale <code>1/d</code>, not <code>1/√d</code></td><td>Trained queries and keys align, so <code>q·k</code> grows like <code>d</code></td></tr>
+</tbody>
+</table>
+<p>Two warnings before the code. First, the table is optimizer-specific: under SGD the learning-rate column is different (input weights and biases scale <em>up</em> with width), because SGD steps are proportional to gradient size rather than normalized per coordinate. Copying the Adam column into an SGD run is a real and common bug. Second, the output row has an equivalent formulation used by the <code>mup</code> PyTorch package: keep the readout weights at constant init variance and instead multiply the readout's input by <code>α/m</code> in the forward pass (that is what <code>MuReadout</code> does). Same dynamics, different bookkeeping — and the forward-multiplier form is the one that stays compatible with tied input/output embeddings.</p>
+
+<h2 id="step-3-implement-it">Step 3: Implement it — init and per-layer rates are the whole change<a class="anchor" href="#step-3-implement-it">#</a></h2>
+<p>Notice how little code μP is. The network, the loss, and Adam are untouched; only <code>init</code> knows about width, through two numbers: the output layer's standard deviation and a per-layer learning-rate multiplier.</p>
+<pre><code class="language-python">import numpy as np
+
+def init(n, mode, seed, d_in=32, d_out=10, base=64):
+    r = np.random.default_rng(seed)
+    m = n / base                                   # width multiplier
+    std_out = 1/np.sqrt(n*m) if mode == 'mup' else 1/np.sqrt(n)
+    lr_mult = [1, 1/m, 1/m, 1/m] if mode == 'mup' else [1, 1, 1, 1]
+    Ws = [r.standard_normal((n, d_in)) / np.sqrt(d_in),   # input
+          r.standard_normal((n, n))    / np.sqrt(n),      # hidden
+          r.standard_normal((n, n))    / np.sqrt(n),      # hidden
+          r.standard_normal((d_out, n)) * std_out]        # output
+    bs = [np.zeros(n), np.zeros(n), np.zeros(n), np.zeros(d_out)]
+    return Ws, bs, lr_mult</code></pre>
+<p>Training is textbook full-batch Adam with manual backprop through tanh layers. The one μP-aware line is the update, where each parameter's step is scaled by its multiplier (biases keep multiplier 1 — their fan-in is 1, so they are “input-like”):</p>
+<pre><code class="language-python">def forward(Ws, bs, X):
+    hs, pre, h = [X], [], X
+    for i in range(3):
+        z = h @ Ws[i].T + bs[i]; pre.append(z)
+        h = np.tanh(z); hs.append(h)
+    return h @ Ws[3].T + bs[3], hs, pre
+
+def backprop(Ws, bs, X, Y):
+    out, hs, pre = forward(Ws, bs, X)
+    dout = 2*(out - Y) / out.size
+    g = [None]*8
+    g[3] = dout.T @ hs[3]; g[7] = dout.sum(0)
+    dh = dout @ Ws[3]
+    for i in (2, 1, 0):
+        dz = dh * (1 - np.tanh(pre[i])**2)
+        g[i] = dz.T @ hs[i]; g[4+i] = dz.sum(0)
+        if i &gt; 0: dh = dz @ Ws[i]
+    return g
+
+def train(n, mode, eta, X, Y, seed=1, steps=40):
+    Ws, bs, lr_mult = init(n, mode, seed)
+    params = Ws + bs
+    mult = lr_mult + [1, 1, 1, 1]                  # biases: no scaling
+    ma = [np.zeros_like(p) for p in params]
+    va = [np.zeros_like(p) for p in params]
+    for t in range(1, steps + 1):
+        grads = backprop(Ws, bs, X, Y)             # manual, tanh MLP
+        for j, p in enumerate(params):
+            ma[j] = 0.9*ma[j] + 0.1*grads[j]
+            va[j] = 0.999*va[j] + 0.001*grads[j]**2
+            mh = ma[j] / (1 - 0.9**t)
+            vh = va[j] / (1 - 0.999**t)
+            p -= eta * mult[j] * mh / (np.sqrt(vh) + 1e-8)
+    return np.mean((forward(Ws, bs, X)[0] - Y)**2)</code></pre>
+<p>We gradient-checked the manual backprop against finite differences before trusting any of this (agreement to ~1e-7 on sampled entries of the input, hidden, and output matrices). If you adapt the code, keep that check — a subtly wrong gradient still trains, and it will happily produce a plausible-looking sweep that measures your bug instead of the parametrization.</p>
+
+<h2 id="step-4-coordinate-check">Step 4: The coordinate check — verify before you sweep<a class="anchor" href="#step-4-coordinate-check">#</a></h2>
+<p>Before sweeping anything, run the diagnostic the μP authors recommend: train a handful of steps at several widths and plot how far each layer's activations move. Correct μP is flat in width; SP grows. This catches implementation errors (a missed multiplier, a wrong fan-in) in seconds, instead of after a full sweep. Here is the RMS change in the third hidden layer's preactivations and in the output, after 10 Adam steps at η = 0.03:</p>
+<table>
+<thead><tr><th>Width</th><th>SP hidden Δ</th><th>μP hidden Δ</th><th>SP output Δ</th><th>μP output Δ</th></tr></thead>
+<tbody>
+<tr><td>64</td><td>1.066</td><td>1.066</td><td>1.046</td><td>1.046</td></tr>
+<tr><td>128</td><td>1.654</td><td>1.073</td><td>1.081</td><td>1.018</td></tr>
+<tr><td>256</td><td>4.657</td><td>1.008</td><td>1.076</td><td>0.998</td></tr>
+<tr><td>512</td><td>12.867</td><td>1.032</td><td>1.488</td><td>0.988</td></tr>
+</tbody>
+</table>
+<figure class="inline-art"><img class="story-image" src="/articles/mup-maximal-update-parametrization-width-transfer-from-scratch-measured-tutorial/img2.webp" alt="Line chart of RMS activation change after 10 Adam steps versus width: standard parametrization curves rise with width while muP curves stay flat"><figcaption>Coordinate check: under SP, activations move farther as width grows; under μP the movement is width-independent. AI Frontier Post, from the runs in this tutorial.</figcaption></figure>
+<p>At width 64 the two parametrizations are identical by construction, and the table shows it. By width 512 the SP third hidden layer has moved 12.5× farther than μP's in the same ten steps, while μP's movement is unchanged from width 64 — the aligned-sum effect from Step 1, measured. If your own implementation's μP curve is not flat, stop and fix it here; no sweep downstream can rescue a wrong multiplier.</p>
+
+<h2 id="step-5-sweep-the-widths">Step 5: Sweep the widths — the optimum slides, then stops<a class="anchor" href="#step-5-sweep-the-widths">#</a></h2>
+<p>Now the main experiment: six base learning rates from 0.0003 to 0.1, four widths, three seeds each, 40 steps, train loss. The cover chart plots every curve; the table extracts the optima and, for contrast, what the proxy's best rate (η = 0.03) does at each width under both parametrizations.</p>
+<table>
+<thead><tr><th>Width</th><th>SP best η</th><th>SP best loss</th><th>μP best η</th><th>μP best loss</th><th>SP at η=0.03</th><th>μP at η=0.03</th></tr></thead>
+<tbody>
+<tr><td>64</td><td>0.03</td><td>0.0047</td><td>0.03</td><td>0.0047</td><td>0.0047</td><td>0.0047</td></tr>
+<tr><td>128</td><td>0.01</td><td>0.0027</td><td>0.03</td><td>0.0019</td><td>0.0045</td><td>0.0019</td></tr>
+<tr><td>256</td><td>0.01</td><td>0.0028</td><td>0.03</td><td>0.0013</td><td>0.0140</td><td>0.0013</td></tr>
+<tr><td>512</td><td>0.003</td><td>0.0030</td><td>0.03</td><td>0.0011</td><td>0.0882</td><td>0.0011</td></tr>
+</tbody>
+</table>
+<p>Read the SP column first. The optimum starts at η = 0.03 at width 64 and slides down to η = 0.003 by width 512 — a 10× shift over an 8× widening, on its way to the <code>1/n</code> asymptote the derivation predicts. The cost of ignoring the slide is in the second-to-last column: apply the proxy's η = 0.03 at width 512 under SP and the loss is 0.0882, against 0.0030 for the rate you would have found by sweeping the wide model directly. That gap is the gamble from the introduction, priced.</p>
+<p>Under μP the optimum is η = 0.03 at width 64, 0.03 at 128, 0.03 at 256, and 0.03 at 512 — it does not move. Just as important, the loss at that fixed rate improves monotonically with width (0.0047 → 0.0011): wider is reliably better, which is false under SP at any fixed rate. And μP's best loss at width 512 (0.0011) beats SP's best loss at the same width (0.0030) even though SP got to tune its rate on the wide model itself. That last point is the one people miss: μTransfer is not merely a way to predict SP's optimum. Because SP's single rate must compromise between layers that want different speeds, its tuned optimum is worse than μP's transferred one.</p>
+
+<h2 id="step-6-transfer-and-ablation">Step 6: The transfer test, and which half of μP matters<a class="anchor" href="#step-6-transfer-and-ablation">#</a></h2>
+<p>Put the workflow together the way you would actually use it. Tune on the width-64 proxy: both parametrizations pick η = 0.03 there, since they are the same network at base width. Copy that rate to width 512 without touching it. Under SP you land at loss 0.0882; under μP, 0.0011 — and μP's number is its own optimum at that width, found without a single wide sweep. The proxy sweep cost a few seconds of CPU; the wide sweep it replaced is the expensive part of any real scaling run.</p>
+<p>Which ingredient does the work — the per-layer learning rates, or the smaller readout initialization? Ablate at width 512, η = 0.03:</p>
+<figure class="inline-art"><img class="story-image" src="/articles/mup-maximal-update-parametrization-width-transfer-from-scratch-measured-tutorial/img3.webp" alt="Bar chart of train loss at width 512 for standard parametrization, muP learning rates only, muP readout initialization only, and full muP"><figcaption>Ablation at width 512, η = 0.03: learning-rate scaling alone recovers most of the gap; readout init alone does not. Full μP is best. AI Frontier Post.</figcaption></figure>
+<p>Learning-rate scaling alone reaches 0.0033, most of the way from SP's 0.0882 to full μP's 0.0011. Readout-init scaling alone reaches only 0.0534 — barely better than SP, because it fixes the logits' starting scale while leaving the update imbalance untouched. If you can only change one thing in an existing codebase, change the per-layer rates. But note the ordering flips in importance for Transformers with tied embeddings, where the readout formulation is what keeps the shared matrix consistent; implement the whole table when you can.</p>
+
+<h2 id="step-7-in-practice">Step 7: Using it in practice — PyTorch, Transformers, and the caveats<a class="anchor" href="#step-7-in-practice">#</a></h2>
+<p>For a real model, do not hand-roll multipliers. The authors' <code>mup</code> package (<code>pip install mup</code>) implements the table by tracking each tensor's base shape: replace the final linear layer with <code>MuReadout</code> (or <code>MuSharedReadout</code> when tying embeddings), call <code>set_base_shapes</code> with a base and a delta model so it knows which dimensions scale, and use <code>MuAdam</code> or <code>MuSGD</code> in place of the framework optimizers. Two integration details bite people. Attention must use <code>1/d</code> logit scaling instead of <code>1/√d</code> (the package suggests <code>8/d</code> for backward compatibility at the common head dimension 64). And learning-rate schedulers must scale each parameter group's rate <em>relatively</em> (<code>pg['lr'] *= 2</code>), never set it absolutely, or they silently overwrite μP's per-group rates. Then run the coordinate check — the package ships one as <code>mup.coord_check</code> — before trusting a transfer.</p>
+<p>Know the boundary of the claim. μTransfer covers optimization hyperparameters: learning rate, momentum and Adam betas, schedule shape, init scales, and multipliers. It does not cover regularization — weight decay and dropout optima depend on the model-to-data ratio, so they do not transfer cleanly, and fine-tuning on small datasets is exactly where that matters. Transfer across depth, batch size, sequence length, and training time is empirically supported in the paper but with more caveats than width, which is the theoretically grounded axis. And μP is a statement about a family of models that differ only in width: change the architecture between proxy and target and you have left the theorem behind. Within those bounds, the practical recipe is short: parametrize in μP from the start, sweep the proxy hard, copy the base hyperparameters up, and spend the saved compute on one good wide run instead of a wide sweep.</p>
+
+<h2 id="which-approach-should-you-use">Which approach should you use?<a class="anchor" href="#which-approach-should-you-use">#</a></h2>
+<p>If you train one model at one size and can afford to sweep it directly, parametrization is a second-order concern — though even there, μP's tuned optimum beat SP's in our sweep, because balanced per-layer speeds are simply a better-conditioned problem. If you train a family — proxy experiments feeding a flagship run, a ladder of model sizes, architecture search at small scale that must predict large-scale behavior — μP is close to free insurance: two scaling rules and a coordinate check, in exchange for hyperparameters that mean the same thing at every width. The failure mode to avoid is the half-adoption: scaling the global learning rate by <code>1/width</code> under SP and calling it done. That keeps the logits stable by freezing the embeddings, and our ablation shows the readout-only version of the same mistake. Scale per layer, or expect the optimum to keep moving.</p>
+
+<h2 id="the-takeaway">The takeaway<a class="anchor" href="#the-takeaway">#</a></h2>
+<p>The best learning rate is not a property of your task; under standard parametrization it is a property of your width, sliding roughly like <code>1/n</code> because aligned Adam updates sum over fan-in. μP removes the width dependence by construction — hidden and output rates divided by the width multiplier, readout init shrunk to match — and in our measured sweep the optimum stayed at η = 0.03 from width 64 to 512 while SP's slid 10×, with the transferred rate beating even SP's directly-tuned wide optimum. Tune small, train wide, and verify with the coordinate check before you believe any of it.</p>
+<p>Sources: <a href="https://arxiv.org/abs/2203.03466" rel="nofollow">Yang et al., Tensor Programs V: Tuning Large Neural Networks via Zero-Shot Hyperparameter Transfer (arXiv:2203.03466, NeurIPS 2021)</a>, Table 3 and Sections 3–6; <a href="https://github.com/microsoft/mup/" rel="nofollow">microsoft/mup</a> README for <code>MuReadout</code>, <code>set_base_shapes</code>, <code>MuAdam</code>, the <code>8/d</code> attention convention, and the relative-scheduler rule. All measurements were run in NumPy on January 2, 2027, on the synthetic teacher task described above; losses are means over three seeds.</p>
+
+<h2 id="related-articles">Related articles<a class="anchor" href="#related-articles">#</a></h2>
+<div class="rel-grid">
+<a class="rel-card" href="/articles/adamw-decoupled-weight-decay-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>AdamW from scratch, measured: why weight decay belongs outside the gradient</h3><div class="meta">Sofia Almeida · December 21, 2026 · 10 min read</div></a>
+<a class="rel-card" href="/articles/muon-optimizer-newton-schulz-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>Muon from scratch: orthogonalize the momentum, measured against AdamW and SGD</h3><div class="meta">Sofia Almeida · December 18, 2026 · 12 min read</div></a>
+<a class="rel-card" href="/articles/chinchilla-scaling-laws-isoflop-compute-optimal-from-scratch-measured-tutorial/"><span class="chip tutorials">Tutorials</span><h3>20 tokens per parameter is a fit, not a law: Chinchilla scaling laws from scratch, measured</h3><div class="meta">Sofia Almeida · December 27, 2026 · 12 min read</div></a>
+</div>
+
+</div>
+<div class="post-engage"><div class="reactions" data-reactions="mup-maximal-update-parametrization-width-transfer-from-scratch-measured-tutorial"></div><div class="comments" data-comments="mup-maximal-update-parametrization-width-transfer-from-scratch-measured-tutorial"></div></div>
+</article>
+</div></main>
+<footer class="footer"><div class="wrap">
+<div class="foot-grid">
+<div class="foot-brand"><a class="wordmark" href="/">AI <em>Frontier</em> Post</a><p>Dispatches from the AI frontier — research explained, labs decoded, tools tested. Independent and reader-first.</p><a class="foot-mail" href="mailto:contact@aifrontierpost.com">contact@aifrontierpost.com</a></div>
+<nav class="foot-col" aria-label="Sections"><h4>Sections</h4><a href="/category/ai-news/">AI News</a><a href="/category/research/">Research</a><a href="/category/frontier-labs/">Frontier Labs</a><a href="/category/tutorials/">Tutorials</a><a href="/category/reviews/">Reviews</a><a href="/podcasts/">Podcasts</a></nav>
+<nav class="foot-col" aria-label="Publication"><h4>Publication</h4><a href="/about/">About</a><a href="/about/">Editorial standards</a><a href="/about/">Corrections policy</a><a href="/about/">Affiliate disclosure</a></nav>
+<div class="foot-col"><h4>The briefing</h4><p>One sharp email a week. The research that matters, the lab moves that count, the tools worth your time.</p><a class="btn-accent" href="/#newsletter">Get the briefing</a></div>
+</div>
+<div class="foot-base"><span>© 2026 AI Frontier Post. All rights reserved.</span><span>Some links are affiliate links; we may earn a commission.</span><span>Sponsored stories are clearly labeled.</span></div>
+</div></footer>
+<script>(function(){var b=document.getElementById('themeBtn');if(b)b.addEventListener('click',function(){var c=document.documentElement.dataset.theme,n=c==='dark'?'light':c==='light'?'dark':(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'light':'dark');document.documentElement.dataset.theme=n;try{localStorage.setItem('afp-theme',n)}catch(e){}});})();</script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
